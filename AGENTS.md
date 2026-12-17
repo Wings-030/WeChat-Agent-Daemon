@@ -17,7 +17,7 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 - **Stage 2 (P0)**: `AgentRuntime` + `agy` adapter (isolated `--app-data-dir`, long-lived sessions), two-profile security & hard denylist, nanobanana output bridge, local MCP server.
 - **Stage 3 (P0)**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands, Shadow mode.
 - **Stage 4 (P0)**: Embedded P0 WebUI, memory import tooling and rollout verification.
-- **Stage 5–6 (P1)**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), 38-image local meme pack, group enhancements, full admin WebUI, backups/alerts.
+- **Stage 5–6 (P1)**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), native sticker tools (Saved/packs/prepare via `agent-wechat-native`), group enhancements, full admin WebUI, backups/alerts.
 - **Stage 7 (Deferred)**: `codex` and `claude` runtime adapters & per-session CLI routing.
 - **Stage 8 (P2)**: Admin write ops (groups/contacts/moments), CLI fallback, import/export, idle icebreaker.
 
@@ -30,8 +30,8 @@ docs/{requirements.md,roadmap.md} # Requirements v1.0 & phased roadmap
 internal/
   channel/{native,weixinoc}/      # Unified Channel adapters
   config/                         # Loading, validation, hot-reload
-  mcp/                            # Local MCP server (WeChat, memory, voice, meme, schedule)
-  media/                          # STT/TTS HTTP clients & local meme store
+  mcp/                            # Local MCP server (WeChat, memory, voice, sticker, schedule)
+  media/                          # STT/TTS HTTP clients & per-session media sandbox
   memory/                         # Scoped SQLite memory (Profile, FTS5, in-memory vectors)
   pipeline/                       # ACL, wake/probability, debounce, STT, humanization, Shadow
   runtime/{agy,codex,claude}/     # Agent CLI adapters (agy active; codex/claude deferred)

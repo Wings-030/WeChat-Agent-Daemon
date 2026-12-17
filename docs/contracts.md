@@ -162,7 +162,8 @@
 | | `POST /v1/accounts/{a}/sends` | send(+read) | 统一发送入口（必带 `Idempotency-Key`，返回 202 `NativeSendIntent` 或 `MediaJob`） |
 | | `GET /v1/accounts/{a}/sends/{id}` | send | 查询发送状态（`queued`/`submitting`/`accepted`/`failed`/`needs_review`/`cancelled`） |
 | | `GET /v1/accounts/{a}/sends/by-idempotency-key?key=...` | send | 按幂等键反查既有发送任务 |
-| P1 交互增强 | `POST /v1/accounts/{a}/sticker-preparations` | send | 预处理图片/GIF 为原生表情（202 `MediaJob`） |
+| P1 交互增强 | `GET /v1/accounts/{a}/sticker-collections` / `custom-stickers` / `sticker-packs` | media | 查询 Saved 自定义表情与已添加官方表情包（不自建本地图库） |
+| | `POST /v1/accounts/{a}/sticker-preparations` / `custom-stickers` | send | 预处理图片/GIF 为原生表情或加入 Saved 收藏（202 `MediaJob`） |
 | | `PUT /v1/accounts/{a}/threads/{id}/typing` | send | 私聊发送/取消输入状态（best-effort） |
 | | `POST /v1/accounts/{a}/threads/{thread}/read-state` | read-state | 按 `expectedVersion` 标记已读 |
 | | `POST /v1/accounts/{a}/messages/{id}/recall` | send | 撤回己方消息（必带 `Idempotency-Key` 与 `serverId`） |
