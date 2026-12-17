@@ -1,0 +1,40 @@
+# Build artifacts
+/dist/
+/bin/
+*.exe
+*.out
+*.test
+coverage.*
+
+# Local runtime data & secrets
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+configs/*.toml
+configs/*.yaml
+configs/*.yml
+configs/*.json
+!configs/*.example.*
+.env
+.env.*
+*token*
+*secret*
+
+# Logs & temporary media
+*.log
+/logs/
+/tmp/
+/cache/
+
+# Frontend build deps
+/web/node_modules/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
