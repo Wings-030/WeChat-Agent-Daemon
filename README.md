@@ -24,7 +24,7 @@ WeChat-Agent-Daemon/
 │   │   └── weixinoc/           # weixin_oc (ilinkai) 渠道适配器
 │   ├── config/                 # 配置加载与校验
 │   ├── mcp/                    # 本地 MCP Server（微信/记忆/语音/表情/定时工具）
-│   ├── media/                  # STT / TTS 外设适配与轻量本地表情图库
+│   ├── media/                  # STT / TTS 外设适配与入站媒体沙箱
 │   ├── memory/                 # 自研 SQLite 长期记忆（Profile + FTS5 + 内存向量）
 │   ├── pipeline/               # 白名单、群唤醒/概率插话、防抖、拟人化输出、试运行模式
 │   ├── runtime/
