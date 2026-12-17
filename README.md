@@ -6,6 +6,7 @@
 
 - 需求规格方案：[docs/requirements.md](docs/requirements.md)
 - 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
+- 外部协议契约：[docs/contracts.md](docs/contracts.md)
 
 ## 目录规划
 
