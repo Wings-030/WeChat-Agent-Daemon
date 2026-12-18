@@ -51,6 +51,20 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch q.Action {
+	case "preview":
+		var next int64
+		now := time.Now()
+		if q.At != "" {
+			var local time.Time
+			local, err = time.ParseInLocation("2006-01-02T15:04", q.At, time.Local)
+			if err != nil || local.Format("2006-01-02T15:04") != q.At {
+				writeJSONError(w, 400, "请选择有效的服务器时间")
+				return
+			}
+			q.At = local.Format(time.RFC3339)
+		}
+		next, err = scheduler.Next(now, q.At, q.Cron)
+		result = map[string]any{"at": q.At, "next": time.UnixMilli(next).Format("2006-01-02 15:04 MST -07:00")}
 	case "list":
 		if q.Offset < 0 {
 			writeJSONError(w, 400, "无效页码")
@@ -63,34 +77,57 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 			tasks = tasks[:30]
 		}
 		filter := logging.NewSecretRegistry(cfg.Secrets()...)
+		dates := map[string]string{}
 		for i, t := range tasks {
+			dates[t.ID] = time.UnixMilli(t.Next).Format("2006-01-02 15:04 MST -07:00")
 			tasks[i].Prompt = filter.Redact(t.Prompt)
 			if !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdminPrivate) || !memory.SafeInput(t.Prompt) {
 				tasks[i].Prompt = "正文受限"
 			}
 		}
 		zone, offset := time.Now().Zone()
-		result = map[string]any{"tasks": tasks, "more": more, "zone": zone, "offset": offset}
+		result = map[string]any{"tasks": tasks, "dates": dates, "more": more, "zone": zone, "offset": offset}
 	case "history":
 		result, err = s.store.TaskRuns(ctx, q.ID)
+	case "edit":
+		t, e := s.store.TaskByID(ctx, q.ID)
+		q.Prompt = strings.TrimSpace(q.Prompt)
+		if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdminPrivate) || !memory.SafeInput(t.Prompt) || logging.NewSecretRegistry(cfg.Secrets()...).Redact(t.Prompt) != t.Prompt || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
+			s.logAdmin(r, "schedule_edit", false)
+			writeJSONError(w, 403, "无法编辑该任务，请检查权限与内容")
+			return
+		}
+		_, err = s.store.EditTask(ctx, t, q.Prompt, q.At, q.Cron, time.Now())
 	case "create":
 		t := scheduler.Target{Channel: q.Channel, Chat: q.Chat, Owner: q.Chat, Account: cfg.Channels.Native.AccountID}
 		if t.Channel == "weixinoc" {
 			t.Account = cfg.Channels.WeixinOC.BotID
 		}
 		group := strings.HasSuffix(t.Chat, "@chatroom")
-		if group && len(cfg.Admins.NativeIDs) > 0 {
+		if t.Channel == "native" && runtime.DetermineProfile(cfg.Admins, t.Channel, t.Chat, group) != runtime.ProfileAdminPrivate {
+			if len(cfg.Admins.NativeIDs) == 0 {
+				writeJSONError(w, 403, "请先绑定微信管理员")
+				return
+			}
 			t.Owner = cfg.Admins.NativeIDs[0]
 		}
-		t.Profile = string(runtime.DetermineProfile(cfg.Admins, t.Channel, t.Owner, group))
+		t.Profile = string(runtime.DetermineProfile(cfg.Admins, t.Channel, t.Chat, group))
 		q.Prompt = strings.TrimSpace(q.Prompt)
 		if !mcp.ScheduleAllowed(cfg, t) || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
 			s.logAdmin(r, "schedule_create", false)
 			writeJSONError(w, 403, "请检查提示词，并选择管理员私聊或已授权的会话")
 			return
 		}
-		_, err = s.store.CreateTask(ctx, t, q.Prompt, q.At, q.Cron, time.Now())
+		_, err = s.store.CreateTaskFrom(ctx, t, q.Prompt, q.At, q.Cron, time.Now(), "web")
 	case "pause", "resume", "run", "delete":
+		if q.Action == "run" {
+			t, e := s.store.TaskByID(ctx, q.ID)
+			if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdminPrivate) || !memory.SafeInput(t.Prompt) {
+				s.logAdmin(r, "schedule_run", false)
+				writeJSONError(w, 403, "无法核对任务内容或权限")
+				return
+			}
+		}
 		err = s.store.ManageTask(ctx, q.ID, q.Action)
 	default:
 		writeJSONError(w, 400, "未知操作")

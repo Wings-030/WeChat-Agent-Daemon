@@ -153,7 +153,7 @@ func (s *Store) TaskRuns(ctx context.Context, id string) ([]TaskRun, error) {
 	return out, rows.Err()
 }
 func (s *Store) ManageTask(ctx context.Context, id, action string) error {
-	q := map[string]string{"pause": "UPDATE schedules SET paused=1 WHERE paused=0 AND next_ms>0 AND id=?", "resume": "UPDATE schedules SET paused=0 WHERE paused=1 AND id=?", "run": "UPDATE schedules SET next_ms=1,status='pending' WHERE paused=0 AND next_ms<>1 AND id=?", "delete": "DELETE FROM schedules WHERE id=?"}[action]
+	q := map[string]string{"pause": "UPDATE schedules SET paused=1 WHERE paused=0 AND next_ms>0 AND id=?", "resume": "UPDATE schedules SET paused=0 WHERE paused=1 AND id=?", "run": "UPDATE schedules SET next_ms=1,status='pending' WHERE paused=0 AND next_ms>1 AND status<>'unconfirmed' AND id=?", "delete": "DELETE FROM schedules WHERE id=?"}[action]
 	if q == "" || id == "" {
 		return sql.ErrNoRows
 	}

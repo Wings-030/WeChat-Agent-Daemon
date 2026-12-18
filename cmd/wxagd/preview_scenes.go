@@ -158,7 +158,7 @@ func seedPreviewScenes(ctx context.Context, env *previewEnv, now time.Time) erro
 			}
 			at = time.Date(local.Year(), local.Month(), local.Day()+days, hour, minute, 0, 0, local.Location()).Format(time.RFC3339)
 		}
-		if _, err := env.Store.CreateTask(ctx, target, t.prompt, at, t.cron, now); err != nil {
+		if _, err := env.Store.CreateTask(ctx, target, t.prompt, at, t.cron, local); err != nil {
 			return err
 		}
 	}
