@@ -48,6 +48,7 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 
 var immutableCredentialDenylist = []string{
 	"/opt/wechat-native/*token*",
+	"api-token",
 	"/root/.gemini/*oauth*",
 	"*antigravity-oauth-token*",
 }
@@ -429,7 +430,7 @@ func Parse(data []byte) (*Config, error) {
 // Secrets returns all configured non-empty secret tokens and API keys.
 func (c *Config) Secrets() []string {
 	candidates := []string{
-		c.Channels.Native.Token,
+		c.Channels.Native.NativeToken(),
 		c.Channels.WeixinOC.BotToken,
 		c.Peripherals.STT.APIKey,
 		c.Peripherals.Embedding.APIKey,
@@ -485,10 +486,10 @@ func (c *Config) Validate() error {
 	}
 
 	if c.Channels.Native.Enabled {
-		if err := validateEndpointURL("channels.native.base_url", c.Channels.Native.BaseURL, true); err != nil {
+		if err := c.Channels.Native.ValidateEndpoint(); err != nil {
 			errs = append(errs, err)
 		}
-		if strings.TrimSpace(c.Channels.Native.Token) == "" {
+		if !c.Channels.Native.UsesLocalToken() && strings.TrimSpace(c.Channels.Native.Token) == "" {
 			errs = append(errs, errors.New("channels.native.token is required when native channel is enabled"))
 		}
 		if strings.TrimSpace(c.Channels.Native.AccountID) == "" {
@@ -693,6 +694,10 @@ func validateHTTPPeripheral(errs *[]error, prefix string, p PeripheralHTTPConfig
 	if p.Timeout <= 0 {
 		*errs = append(*errs, fmt.Errorf("%s.timeout must be > 0", prefix))
 	}
+}
+
+func (c NativeChannelConfig) ValidateEndpoint() error {
+	return validateEndpointURL("channels.native.base_url", c.BaseURL, true)
 }
 
 func validateEndpointURL(field, raw string, requireLoopbackForHTTP bool) error {

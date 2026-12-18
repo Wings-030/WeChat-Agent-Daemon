@@ -300,6 +300,8 @@
     memoryQuery = "";
     overviewRequest++;
     currentOverview = null;
+    $("native-account").replaceChildren();
+    $("native-login-state").textContent="";
     uptimeStart = null;
     liveModels = [];
     clearDraft();
@@ -422,7 +424,9 @@
       renderChannelCard("weixinoc", states.find(c => c.channel === "weixinoc"), data.weixinocEnabled);
       $("connected").textContent = states.filter(c => c.connected).length + " / 2 在线";
       $("updated").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN");
-      $("btn-native-connect").disabled = $("btn-native-qr").disabled = !data.nativeEnabled;
+      $("btn-native-connect").hidden = !data.nativeEnabled;
+      $("btn-native-connect").disabled = !data.nativeEnabled || data.preview;
+      refreshNativeLogin(data, request);
       $("btn-weixinoc-toggle").disabled = false;
       $("btn-weixinoc-toggle").textContent = data.weixinocEnabled ? "停用渠道" : "启用渠道";
     } catch (err) {
@@ -443,6 +447,44 @@
       loadOverview();
     }
   }, 5000);
+
+  async function refreshNativeLogin(data, request) {
+    const pick = $("native-account"), info = $("native-login-state");
+    const toggle = $("btn-native-toggle"), scan = $("btn-native-qr");
+    toggle.textContent = data.nativeEnabled ? "停用渠道" : "启用渠道";
+    const bound = data.channels?.find(c => c.channel === "native")?.accountId;
+    toggle.dataset.account = bound || "";
+    toggle.disabled = data.preview || !data.nativeEnabled || !bound;
+    scan.disabled = true;
+    if (data.preview) { info.textContent = "演示模式不连接 Agent WeChat"; return; }
+    try {
+      const {items, selected, bound: saved} = await api("/api/channels/native/account");
+      if (request !== overviewRequest) return;
+      const previous = pick.value;
+      pick.replaceChildren(new Option("选择微信账号", ""), ...items.map(a =>
+        new Option(a.id + (a.authenticated ? " · 已登录" : " · 未登录"), a.id)));
+      pick.hidden = data.nativeEnabled || (items.length <= 1 && !saved) || (items.length === 1 && !!selected);
+      pick.value = !data.nativeEnabled && items.some(a => a.id === previous) ? previous : selected;
+      pick.onchange = () => {
+        const account = items.find(a => a.id === pick.value);
+        const create = !items.length && !saved;
+        info.textContent = account ? account.id + (account.authenticated ? " · 已登录" :
+          account.connection === "reconnecting" ? " · 正在重连" : " · 未登录") :
+          create ? "尚未创建 Agent WeChat 账号" : "请选择要使用的 Agent WeChat 账号";
+        toggle.dataset.account = data.nativeEnabled ? saved : pick.value;
+        toggle.disabled = !toggle.dataset.account;
+        scan.hidden = !!account?.authenticated;
+        scan.disabled = !create && !account;
+        scan.textContent = create ? "创建账号并扫码" : "扫码登录";
+        scan.dataset.create = create ? "1" : "0";
+      };
+      pick.onchange();
+    } catch (err) {
+      if (request !== overviewRequest) return;
+      pick.hidden = true;
+      info.textContent = err.message;
+    }
+  }
 
   function renderChannelCard(name, st, enabled) {
     const badge = $(`${name}-status-badge`);
@@ -1372,6 +1414,13 @@
     await api(currentOverview?.paused ? "/api/control/resume" : "/api/control/pause", { method: "POST" });
     await loadOverview();
   });
+  action("btn-native-toggle", async () => {
+    const account = $("btn-native-toggle").dataset.account;
+    const enabled = !currentOverview.nativeEnabled;
+    if (!account || (enabled && !confirm("启用 " + account + " 后可真实收发微信消息。已确认回复范围？"))) return;
+    await adminPost("channels/native/toggle", {account, enabled});
+    await loadOverview();
+  });
   action("btn-native-connect", async () => {
     await api("/api/channels/native/connect", { method: "POST" });
     showToast("已发送重连请求");
@@ -1409,24 +1458,39 @@
     state.textContent = "正在获取登录信息…";
     qr.showModal();
     try {
-      const result = await api(path, { method: "POST", signal });
+      const nativeLogin = name === "native";
+      const query = nativeLogin ? "?" + new URLSearchParams({account:$("native-account").value, create:$("btn-native-qr").dataset.create}) : "";
+      const result = await api(path + query, { method: "POST", signal, headers: {"X-Wxagd-Action":"admin"} });
       if (id !== qrRequest || !qr.open) return;
+      if (nativeLogin && result.status === "succeeded") {
+        state.textContent = "Agent WeChat 已登录，无需重复扫码";
+        await loadOverview();
+        return;
+      }
       if (result.qrCodeUrl) {
         link.hidden = false;
         link.textContent = result.qrCodeUrl;
         if (/^https?:\/\//i.test(result.qrCodeUrl)) link.href = result.qrCodeUrl;
       }
       if (!result.operationId) throw new Error("渠道没有返回登录操作 ID");
+      const pollURL = path + "/" + encodeURIComponent(result.operationId) +
+        (nativeLogin ? "?account=" + encodeURIComponent(result.account) : "");
+      const deadline = Date.now() + 190000;
       const poll = async () => {
         try {
-          const data = await api(path + "/" + encodeURIComponent(result.operationId), { signal });
+          if (nativeLogin && Date.now() > deadline) {
+            $("qr-img").hidden = true;
+            state.textContent = "登录超时，请重新获取二维码";
+            return;
+          }
+          const data = await api(pollURL, { signal });
           retries = 0;
           if (id !== qrRequest || !qr.open) return;
           if (data.qrPngBase64) {
             $("qr-img").src = "data:image/png;base64," + data.qrPngBase64;
             $("qr-img").hidden = false;
           }
-          const done = { succeeded: "登录成功", confirmed: "登录成功", expired: "二维码已过期", failed: "登录失败", cancel: "已取消" };
+          const done = { succeeded: "登录成功", confirmed: "登录成功", expired: "二维码已过期", failed: "登录失败", cancel: "已取消", cancelled: "已取消", canceled: "已取消", timed_out: "登录超时" };
           if (Object.hasOwn(done, data.status)) {
             state.textContent = done[data.status];
             link.hidden = $("qr-img").hidden = true;
@@ -1434,7 +1498,9 @@
             if (name === "weixinoc" && data.status === "confirmed") setOwner(data.userId);
             return;
           }
-          state.textContent = "请使用微信扫码并确认登录";
+          if (nativeLogin && data.status !== "awaiting_scan") $("qr-img").hidden = true;
+          state.textContent = data.status === "awaiting_approval" ? "请在手机微信上确认登录" :
+            nativeLogin && !data.qrPngBase64 ? "正在恢复登录或获取二维码…" : "请使用微信扫码并确认登录";
           polling = setTimeout(poll, 3000);
         } catch (err) {
           if (id !== qrRequest || !qr.open || signal.aborted) return;
