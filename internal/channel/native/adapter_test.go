@@ -745,3 +745,52 @@ func TestStickerSendAvailableJobIsConfirmed(t *testing.T) {
 		t.Fatalf("sticker send: %+v %v", res, err)
 	}
 }
+
+func TestSendConfirmationWindowIsConfigurable(t *testing.T) {
+	run := func(t *testing.T, window config.Duration, pollsBeforeAccept int) (mcp.SendResult, error) {
+		t.Helper()
+		polls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/a/sends":
+				if r.Header.Get("Idempotency-Key") == "" {
+					t.Error("missing idempotency key")
+				}
+				io.WriteString(w, `{"id":"job-t","state":"queued"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/a/sends/job-t":
+				polls++
+				if polls < pollsBeforeAccept {
+					io.WriteString(w, `{"id":"job-t","state":"running"}`)
+					return
+				}
+				io.WriteString(w, `{"id":"job-t","state":"accepted"}`)
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		a := New(Options{Config: config.NativeChannelConfig{Enabled: true, AccountID: "a", BaseURL: srv.URL, SendConfirmTimeout: window}})
+		return a.SendText(t.Context(), mcp.SendTextRequest{ChatID: "wxid_x", Text: "hi"})
+	}
+	t.Run("slow acknowledgement within the window is confirmed", func(t *testing.T) {
+		start := time.Now()
+		res, err := run(t, config.Duration(3*time.Second), 4)
+		if err != nil || res.Status != "accepted" || res.TaskID != "job-t" {
+			t.Fatalf("send should be confirmed: %+v %v", res, err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("confirmation took too long: %v", elapsed)
+		}
+	})
+	t.Run("acknowledgement outside the window stays unconfirmed", func(t *testing.T) {
+		start := time.Now()
+		_, err := run(t, config.Duration(300*time.Millisecond), 1<<30)
+		if err == nil {
+			t.Fatal("expected an unconfirmed send error")
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("the configured window was not honoured: %v", elapsed)
+		}
+	})
+}

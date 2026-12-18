@@ -1490,7 +1490,14 @@ func (a *Adapter) submitSend(ctx context.Context, body map[string]any, kind stri
 	res.IdempotencyKey = key
 	if err == nil && res.TaskID != "" {
 		path := base + "/sends/" + url.PathEscape(res.TaskID)
-		poll, cancel := context.WithTimeout(ctx, 5*time.Second)
+		// Slow WeChat acknowledgements took longer than the old fixed 5s window
+		// and made delivered messages look unconfirmed; the window is now
+		// configurable with a generous default.
+		window := a.cfg.SendConfirmTimeout.Std()
+		if window <= 0 {
+			window = 20 * time.Second
+		}
+		poll, cancel := context.WithTimeout(ctx, window)
 		defer cancel()
 		for res.Status == "queued" || res.Status == "submitting" || res.Status == "running" || res.Status == "pending" {
 			select {

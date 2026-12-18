@@ -95,13 +95,14 @@ type ChannelsConfig struct {
 
 // NativeChannelConfig configures the agent-wechat-native adapter.
 type NativeChannelConfig struct {
-	Enabled        bool     `yaml:"enabled"`
-	BaseURL        string   `yaml:"base_url"`
-	Token          string   `yaml:"token"`
-	AccountID      string   `yaml:"account_id"`
-	ConsumerID     string   `yaml:"consumer_id"`
-	SSEIdleTimeout Duration `yaml:"sse_idle_timeout"`
-	EventWindow    Duration `yaml:"event_window"`
+	Enabled            bool     `yaml:"enabled"`
+	BaseURL            string   `yaml:"base_url"`
+	Token              string   `yaml:"token"`
+	AccountID          string   `yaml:"account_id"`
+	ConsumerID         string   `yaml:"consumer_id"`
+	SSEIdleTimeout     Duration `yaml:"sse_idle_timeout"`
+	EventWindow        Duration `yaml:"event_window"`
+	SendConfirmTimeout Duration `yaml:"send_confirm_timeout"`
 }
 
 // WeixinOCChannelConfig configures the ilinkai long-polling adapter.
@@ -273,11 +274,12 @@ func Default() *Config {
 		},
 		Channels: ChannelsConfig{
 			Native: NativeChannelConfig{
-				Enabled:        false,
-				BaseURL:        "http://127.0.0.1:6174",
-				ConsumerID:     "wxagd",
-				SSEIdleTimeout: Duration(45 * time.Second),
-				EventWindow:    Duration(24 * time.Hour),
+				Enabled:            false,
+				BaseURL:            "http://127.0.0.1:6174",
+				ConsumerID:         "wxagd",
+				SSEIdleTimeout:     Duration(45 * time.Second),
+				EventWindow:        Duration(24 * time.Hour),
+				SendConfirmTimeout: Duration(20 * time.Second),
 			},
 			WeixinOC: WeixinOCChannelConfig{
 				Enabled:     false,
