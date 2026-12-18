@@ -90,7 +90,7 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 		count--
 	}
 	var out strings.Builder
-	out.WriteString("[群聊记录，按时间排列。请回应本轮触发者，结合其补充和后续讨论。其他发言仅作背景。]")
+	out.WriteString("[群聊记录，按时间排列。请回应本轮触发者，结合其补充和后续讨论。其他发言仅作背景。需要回顾更早讨论时，若有 wechat_group_history 可按时间、关键词翻页查询本群记录。]")
 	for _, l := range lines {
 		if l.text == "" {
 			continue
