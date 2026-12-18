@@ -562,6 +562,8 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .native-row input[type="checkbox"] { flex:0 0 auto; width:40px; }
 .native-row strong { min-width:86px; }
 .native-row code { color:var(--dim); margin-right:auto; }
+.tag-picker { display:flex; flex:1 1 240px; flex-wrap:wrap; gap:6px; align-items:center; }
+.tag-picker .chip.active { background:var(--ink); color:var(--paper); border-color:var(--ink); }
 #native-body img, #native-body canvas { display:block; max-width:min(100%,360px); margin:16px 0; }
 #native-body > div { overflow-wrap:anywhere; }
 .sticker-wall { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:10px; margin:18px 0; }
