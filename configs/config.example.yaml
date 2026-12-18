@@ -64,6 +64,7 @@ persona:
     面向管理员私聊任务时可直接、高效地执行并反馈结果。
 
 security:
+  schedule_chats: [] # Additional Native chat IDs, subject to normal admission rules.
   public_rate_limit_per_min: 12
   image_gen_rate_limit_per_hour: 6
   credential_denylist_patterns: []

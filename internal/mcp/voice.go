@@ -56,7 +56,7 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 		return denied()
 	}
 	window := memory.Window(b.Channel, cfg.Channels.Native.AccountID, b.ChatID)
-	allowed, err := s.quota.ReserveVoice(ctx, window, time.Now(), c.Cooldown.Std(), c.DailyLimit)
+	allowed, err := s.state.ReserveVoice(ctx, window, time.Now(), c.Cooldown.Std(), c.DailyLimit)
 	if err != nil || !allowed {
 		return fallback("quota")
 	}
