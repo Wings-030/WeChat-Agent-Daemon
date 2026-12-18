@@ -144,7 +144,50 @@ func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) 
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sticker_vectors WHERE account=? AND id IN(SELECT id FROM saved_stickers WHERE account=? AND removed=1)`, account, account); err != nil {
 		return err
 	}
+	if err = migrateExclusions(ctx, tx, account); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// Move legacy hashes to the matching picture's annotation so unchecking it
+// actually removes the rule. Keep unknown hashes until a matching sync.
+func migrateExclusions(ctx context.Context, tx *sql.Tx, account string) error {
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT json_extract(settings,'$.Exclude') FROM sticker_settings
+ WHERE account=? AND json_array_length(settings,'$.Exclude')>0`, account).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var hashes []string
+	if err = json.Unmarshal([]byte(raw), &hashes); err != nil {
+		return err
+	}
+	pending := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		res, err := tx.ExecContext(ctx, `UPDATE saved_stickers SET annotation=json_set(annotation,'$.Excluded',json('true'))
+ WHERE account=? AND (id=? COLLATE NOCASE OR id COLLATE NOCASE IN
+ (SELECT content FROM sticker_hits WHERE account=? AND hash=?))`, account, hash, account, hash)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			pending = append(pending, hash)
+		}
+	}
+	if len(pending) == len(hashes) {
+		return nil
+	}
+	data, _ := json.Marshal(pending)
+	_, err = tx.ExecContext(ctx, `UPDATE sticker_settings SET settings=json_set(settings,'$.Exclude',json(?)) WHERE account=?`, string(data), account)
+	return err
 }
 
 func (s *Store) Saved(ctx context.Context, account string) ([]Sticker, error) {

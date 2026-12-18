@@ -38,6 +38,12 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 			if err = json.Unmarshal(q.Data, &p); err != nil {
 				return
 			}
+			current, e := s.store.StickerSettings(r.Context(), q.Account)
+			if e != nil {
+				err = e
+				return
+			}
+			p.Exclude = current.Exclude
 			if err = s.store.SetStickerSettings(r.Context(), q.Account, p); err != nil {
 				return
 			}

@@ -146,3 +146,41 @@ func TestPruneStickerHitsInactiveAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestPictureCanUndoLegacyExclusion(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := s.StickerSettings(ctx, "a")
+	check(err)
+	p.Exclude = []string{"hash", "unmatched"}
+	check(s.SetStickerSettings(ctx, "a", p))
+	_, err = s.CountSticker(ctx, StickerHit{Account: "a", Hash: "hash", Content: "alias", At: time.Now().Unix(), Message: "m"}, p)
+	check(err)
+	snapshot := []Sticker{{ID: "ALIAS"}}
+	check(s.SyncSaved(ctx, "a", snapshot))
+	items, err := s.Saved(ctx, "a")
+	check(err)
+	if len(items) != 1 || !items[0].Excluded {
+		t.Fatal(items)
+	}
+	items[0].Excluded = false
+	check(s.Annotate(ctx, "a", items))
+	check(s.SyncSaved(ctx, "a", snapshot))
+	items, err = s.Saved(ctx, "a")
+	check(err)
+	p, err = s.StickerSettings(ctx, "a")
+	check(err)
+	if items[0].Excluded || len(p.Exclude) != 1 || p.Exclude[0] != "unmatched" {
+		t.Fatal(items, p)
+	}
+}
