@@ -37,13 +37,18 @@ type StickerFrequency struct {
 // Apply the account-wide threshold before limiting previews or source messages.
 const frequencyThreshold = " GROUP BY hash HAVING COUNT(*) >= ? "
 
-func (s *Store) FrequentStickers(ctx context.Context, account string, p StickerSettings, limit int) ([]StickerFrequency, error) {
+func (s *Store) FrequentSavedStickers(ctx context.Context, account string, p StickerSettings, limit int) ([]StickerFrequency, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	since := time.Now().AddDate(0, 0, -p.Days).Unix()
-	rows, err := s.db.QueryContext(ctx, `SELECT hash,MAX(content),COUNT(*),MAX(at) FROM sticker_hits
- WHERE account=? AND at>=?`+frequencyThreshold+`ORDER BY COUNT(*) DESC,MAX(at) DESC,hash LIMIT ?`, account, since, p.Global, limit)
+	rows, err := s.db.QueryContext(ctx, `WITH counts AS (
+ SELECT hash,MAX(content) AS alias,COUNT(*) AS total,MAX(at) AS last_seen
+ FROM sticker_hits WHERE account=? AND at>=?`+frequencyThreshold+`),
+ saved AS (SELECT lower(id) FROM saved_stickers WHERE account=? AND removed=0)
+ SELECT hash,alias,total,last_seen FROM counts
+ WHERE lower(alias) IN saved OR lower(hash) IN saved
+ ORDER BY total DESC,last_seen DESC,hash LIMIT ?`, account, since, p.Global, account, limit)
 	if err != nil {
 		return nil, err
 	}

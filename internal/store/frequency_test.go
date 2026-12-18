@@ -73,7 +73,16 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 		}
 	}
 
-	got, e := db.FrequentStickers(ctx, "a", p, 10)
+	// Removed and unsaved hits outrank both visible stickers.
+	add("removed", "gone", now, "a", "a", "a", "a")
+	add("unsaved", "missing", now, "a", "a", "a", "a")
+	if e := db.SyncSaved(ctx, "a", []Sticker{{ID: "gone"}}); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.SyncSaved(ctx, "a", []Sticker{{ID: "CONTENT-global"}, {ID: "hash-chat"}, {ID: "content-low"}, {ID: "content-old"}}); e != nil {
+		t.Fatal(e)
+	}
+	got, e := db.FrequentSavedStickers(ctx, "a", p, 2)
 	if e != nil || len(got) != 2 {
 		t.Fatalf("FrequentStickers = %+v, %v", got, e)
 	}
@@ -83,7 +92,7 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 	if got[1].Hash != "hash-chat" || got[1].Total != 3 {
 		t.Fatalf("chat threshold result = %+v", got[1])
 	}
-	if one, e := db.FrequentStickers(ctx, "a", p, 1); e != nil || len(one) != 1 {
+	if one, e := db.FrequentSavedStickers(ctx, "a", p, 1); e != nil || len(one) != 1 {
 		t.Fatalf("limit result = %+v, %v", one, e)
 	}
 

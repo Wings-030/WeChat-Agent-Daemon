@@ -82,8 +82,8 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
           },()=>{ if (thumb.isConnected) thumb.textContent="无法预览"; });
           wall.append(card);
         }
-        if (!(frequent||[]).length) wall.append(node("p","最近 "+settings.Days+" 天内，还没有表情达到自动收藏门槛。"));
-        panel.append(node("h2","最近被频繁发送的表情"),
+        if (!(frequent||[]).length) wall.append(node("p","最近 "+settings.Days+" 天内，当前收藏中没有达到门槛的表情。"));
+        panel.append(node("h2","高频收藏（最多显示 24 个）"),
           node("p",settings.AutoSave?"最近 "+settings.Days+" 天内达到自动收藏门槛、并且已经进入收藏的表情。":"自动收藏目前关闭；可在下方「高级规则」里开启。最近 "+settings.Days+" 天内达到门槛且仍在收藏中的表情如下。"),
           wall);
 
