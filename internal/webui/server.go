@@ -221,6 +221,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
 
 	// Overview & controls
+	mux.HandleFunc("/api/memory/pair", s.requireAuth(s.pair))
 	mux.HandleFunc("/api/memory/change", s.requireAuth(s.handleMemoryChange))
 	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("/api/memory/export", s.requireAuth(s.exportMemory))
@@ -844,7 +845,7 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "记忆查询失败，请刷新")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"center": center, "pending": pending})
+	writeJSON(w, 200, map[string]any{"center": center, "pending": pending, "pairs": ownerPairs(cfg), "paired": cfg.Admins.MemoryOwner != [4]string{}})
 }
 
 func (s *Server) handleMemoryChange(w http.ResponseWriter, r *http.Request) {
