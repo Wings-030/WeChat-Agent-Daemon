@@ -446,3 +446,56 @@ func TestUnconfirmedImageIsRetained(t *testing.T) {
 		t.Fatal("image from previous turn accepted")
 	}
 }
+
+func TestMemoryDisputeConfirmationAndForget(t *testing.T) {
+	ctx := t.Context()
+	m, err := memory.Open(ctx, ":memory:", memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	s := &Server{memory: m}
+	a := memory.Audience{Person: "alice", Window: "dm", Source: "first", Text: "居住上海"}
+	old, err := m.Remember(ctx, a, a.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := SessionBinding{Audience: &a}
+	a.Text = "居住杭州"
+	a.Source = "claim"
+	args := map[string]any{"content": a.Text, "conflicts_with": old.ID}
+	if _, _, err = s.callMemorySave(ctx, b, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Remember(ctx, a, "居住杭州推断"); err == nil {
+		t.Fatal("relearned pending source")
+	}
+	for _, history := range []bool{false, true} {
+		r, err := m.Search(ctx, a.Access(), memory.SearchRequest{Query: "居住", HistoryOnly: history})
+		if err != nil || len(r.Hits) != 0 {
+			t.Fatal(r, err)
+		}
+	}
+	delete(args, "conflicts_with")
+	args["replaces"] = old.ID
+	if _, _, err = s.callMemorySave(ctx, b, args); err == nil {
+		t.Fatal("unconfirmed correction")
+	}
+	a.Source = "confirmed"
+	a.Text = "更正为：居住杭州"
+	if _, _, err = s.callMemorySave(ctx, b, args); err != nil {
+		t.Fatal(err)
+	}
+	for history, content := range map[bool]string{false: "居住杭州", true: "居住上海"} {
+		r, err := m.Search(ctx, a.Access(), memory.SearchRequest{Query: "居住", HistoryOnly: history})
+		if err != nil || len(r.Hits) != 1 || r.Hits[0].Memory.Content != content {
+			t.Fatal(r, err)
+		}
+	}
+	if err = m.Delete(ctx, a.Access(), old.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err := m.Forgotten(ctx, a.Window, "claim"); err != nil || !blocked {
+		t.Fatal(blocked, err)
+	}
+}

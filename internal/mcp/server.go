@@ -490,11 +490,12 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 				Name:        "memory_save",
 				Description: "Save an atomic fact into scoped long-term memory.",
 				InputSchema: objectSchema(map[string]any{
-					"content":    stringProp("Concise factual memory statement."),
-					"replaces":   stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
-					"scope":      stringProp("Memory scope (defaults to current chat scope for chat_public)."),
-					"category":   stringProp("Optional category such as fact, preference, or schedule."),
-					"importance": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+					"content":        stringProp("Concise factual memory statement."),
+					"conflicts_with": stringProp("Current ID contradicted by an unconfirmed statement. Quote the exact claim as content. Ask for confirmation with 更正为： followed by the new statement."),
+					"replaces":       stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
+					"scope":          stringProp("Memory scope (defaults to current chat scope for chat_public)."),
+					"category":       stringProp("Optional category such as fact, preference, or schedule."),
+					"importance":     map[string]any{"type": "number", "minimum": 0, "maximum": 1},
 				}, []string{"content"}),
 			},
 			toolDefinition{
@@ -793,6 +794,17 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	content := strings.TrimSpace(strArg(args, "content"))
 	if content == "" {
 		return nil, "invalid_arguments", errors.New("content is required")
+	}
+	if _, ok := args["conflicts_with"]; ok {
+		_, alsoReplacing := args["replaces"]
+		if b.Audience == nil || alsoReplacing {
+			return nil, "scope_forbidden", memory.ErrScopeForbidden
+		}
+		id := strArg(args, "conflicts_with")
+		if err := s.memory.FlagConflict(ctx, *b.Audience, id, content); err != nil {
+			return nil, "scope_forbidden", err
+		}
+		return map[string]any{"pending_confirmation": true, "memory_id": id}, "", nil
 	}
 	if _, ok := args["replaces"]; ok {
 		if b.Audience == nil || strings.TrimSpace(b.Audience.Text) != "更正为："+content {

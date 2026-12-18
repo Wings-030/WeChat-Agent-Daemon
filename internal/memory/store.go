@@ -204,6 +204,11 @@ func (s *Store) getEmbedder() Embedder {
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS disputes(
+ memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ window TEXT NOT NULL, source_id TEXT NOT NULL, claim TEXT NOT NULL, created_ms INTEGER NOT NULL,
+ PRIMARY KEY(window,source_id));
+CREATE INDEX IF NOT EXISTS disputes_target ON disputes(memory_id);
 CREATE TABLE IF NOT EXISTS exposed(window TEXT NOT NULL,memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,PRIMARY KEY(memory_id,window));
 CREATE TABLE IF NOT EXISTS pending_reset(window TEXT PRIMARY KEY,token TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -488,7 +493,7 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 				return Memory{}, ErrScopeForbidden
 			}
 			var blocked bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forgotten WHERE window=? AND source_id=?)`, e.Window, e.Source).Scan(&blocked); err != nil {
+			if err := tx.QueryRowContext(ctx, blockedSourceSQL, e.Window, e.Source).Scan(&blocked); err != nil {
 				return Memory{}, err
 			}
 			if blocked {
@@ -611,7 +616,8 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 		for _, q := range []string{
 			`INSERT OR REPLACE INTO pending_reset(window,token)
    SELECT window,hex(randomblob(16)) FROM (
-   SELECT window FROM evidence WHERE memory_id=?1 UNION SELECT window FROM exposed WHERE memory_id=?1)`,
+   SELECT window FROM evidence WHERE memory_id=?1 UNION SELECT window FROM disputes WHERE memory_id=?1 UNION SELECT window FROM exposed WHERE memory_id=?1)`,
+			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM disputes WHERE memory_id=?`,
 			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM evidence WHERE memory_id=? AND source_id<>''`,
 			"DELETE FROM memories_fts WHERE memory_id=?",
 			"DELETE FROM evidence WHERE memory_id=?",
@@ -785,10 +791,12 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 // Apply validity before ranking and limiting, including vector-only candidates.
 func versionFilter(history bool) string {
 	predicate := " NOT EXISTS"
+	prefix := " AND NOT EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)"
 	if history {
 		predicate = " EXISTS"
+		prefix = ""
 	}
-	return " AND" + predicate + " (SELECT 1 FROM evidence e WHERE e.memory_id=m.id AND e.expires>0 AND e.expires<=?)"
+	return prefix + " AND" + predicate + " (SELECT 1 FROM evidence e WHERE e.memory_id=m.id AND e.expires>0 AND e.expires<=?)"
 }
 
 func (s *Store) queryFTS(ctx context.Context, ftsQuery string, allowedScopes []string, unrestricted bool, limit int, history bool) ([]SearchHit, error) {
