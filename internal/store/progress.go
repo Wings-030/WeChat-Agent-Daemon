@@ -61,6 +61,9 @@ func (s *Store) RecordReply(ctx context.Context, ch, chat string, through int64)
 
 // PruneInbox never deletes pending work or retries ambiguous deliveries.
 func (s *Store) PruneInbox(ctx context.Context, now time.Time) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM learning WHERE done=1 AND id < (SELECT max(id)-10000 FROM learning)"); err != nil {
+		return err
+	}
 	if _, err := s.PruneDedupe(ctx, now); err != nil {
 		return err
 	}

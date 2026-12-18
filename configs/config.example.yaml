@@ -81,6 +81,8 @@ access:
     allowed_groups: []
 
 pipeline:
+  memory_dm_rounds: 10
+  memory_group_messages: 50
   debounce_window: 3s
   max_bubbles: 4
   long_text_threshold: 250

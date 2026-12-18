@@ -46,6 +46,9 @@ func (s *Store) Receive(ctx context.Context, cur ChannelCursor, records []Receip
 			if r.MessageID == "" {
 				continue
 			}
+			if _, err = tx.ExecContext(ctx, "UPDATE learning SET done=1,body='' WHERE channel=? AND account=? AND chat=? AND message=?", cur.Channel, cur.AccountID, r.ChatID, r.MessageID); err != nil {
+				return nil, err
+			}
 			if _, err = tx.ExecContext(ctx, `DELETE FROM inbound_inbox WHERE channel=? AND account_id=? AND chat_id=? AND message_id=? AND state='pending'`, cur.Channel, cur.AccountID, r.ChatID, r.MessageID); err != nil {
 				return nil, err
 			}
@@ -244,6 +247,9 @@ func (s *Store) ResetPollingSession(ctx context.Context, channel, account string
 }
 
 func (s *Store) DiscardPending(ctx context.Context, ch, account string) error {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM learning WHERE channel=? AND account=? AND done=0", ch, account); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM inbound_inbox WHERE channel=? AND account_id=? AND state='pending'`, ch, account)
 	return err
 }

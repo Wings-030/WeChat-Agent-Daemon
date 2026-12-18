@@ -189,6 +189,8 @@ type ProbabilityReplyConfig struct {
 
 // PipelineConfig controls debounce and humanization output settings.
 type PipelineConfig struct {
+	MemoryDMRounds      int      `yaml:"memory_dm_rounds"`
+	MemoryGroupMessages int      `yaml:"memory_group_messages"`
 	DebounceWindow      Duration `yaml:"debounce_window"`
 	MaxBubbles          int      `yaml:"max_bubbles"`
 	LongTextThreshold   int      `yaml:"long_text_threshold"`
