@@ -122,6 +122,14 @@ CREATE TABLE recall_resets(channel TEXT NOT NULL,chat TEXT NOT NULL,token TEXT N
 ALTER TABLE schedules ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE schedule_runs(seq INTEGER PRIMARY KEY,task TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,started INTEGER NOT NULL,status TEXT NOT NULL);
 CREATE INDEX task_runs ON schedule_runs(task,seq DESC);
+`}, {version: 6, sql: `
+CREATE TABLE native_operations (
+ account TEXT NOT NULL, request_id TEXT NOT NULL, action TEXT NOT NULL,
+ digest TEXT NOT NULL, upstream_id TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL DEFAULT 'unknown', created_ms INTEGER NOT NULL,
+ PRIMARY KEY(account,request_id)
+);
+CREATE INDEX native_operations_recent ON native_operations(account,created_ms DESC);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {
