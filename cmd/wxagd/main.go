@@ -52,6 +52,9 @@ func run() error {
 	smokeProfile := flag.String("smoke-profile", string(runtime.ProfileChatPublic), "capability profile for -smoke-prompt (chat_public|admin_private)")
 	smokeChat := flag.String("smoke-chat", "smoke-test-chat", "chat ID for -smoke-prompt")
 	smokeModel := flag.String("smoke-model", "", "override model ID for -smoke-prompt (defaults to runtime.agy.default_model)")
+	preview := flag.Bool("preview", false, "run isolated WebUI test preview mode with seeded demo data")
+	previewAddr := flag.String("preview-addr", "127.0.0.1:8765", "WebUI listen address for -preview mode")
+	previewToken := flag.String("preview-token", "preview-admin-token", "WebUI admin token for -preview mode")
 	flag.Parse()
 	endpoint := os.Getenv("WXAGD_ALERT_URL")
 	os.Unsetenv("WXAGD_ALERT_URL")
@@ -66,6 +69,12 @@ func run() error {
 	if *showVersion {
 		fmt.Printf("wxagd %s (commit %s, built %s)\n", version, commit, buildTime)
 		return nil
+	}
+
+	if *preview {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runPreview(ctx, *previewAddr, *previewToken)
 	}
 
 	startedAt := time.Now().UTC()
