@@ -233,7 +233,17 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
             return commit(dialog,"annotate",{data:[data]});
           }))];
           if (!x.Removed) {
-            const after=input("放到此 ID 后，留空置顶");
+            const active=items.filter(v=>!v.Removed), index=active.findIndex(v=>v.ID===id);
+            const move=afterId=>commit(dialog,"sticker_move",{id,version,data:{afterId}});
+            const order=[];
+            if (index>0) {
+              order.push(button("置顶",()=>move(null)));
+              order.push(button("上移",()=>move(index>=2?active[index-2].ID:null)));
+            }
+            if (index>=0 && index<active.length-1) {
+              order.push(button("下移",()=>move(active[index+1].ID)));
+              order.push(button("置底",()=>move(active[active.length-1].ID)));
+            }
             actions.push(
               row(button("识图",()=>commit(dialog,"analysis",{id,message:"describe"})),
                 button("向量化描述",()=>commit(dialog,"analysis",{id,message:"embed"})),
@@ -241,9 +251,9 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
                   const img=await call("sticker_preview",{id});
                   previews.set(id,img); image.replaceChildren(img.cloneNode(true));
                 })),
-              row(button("获取原图",()=>commit(dialog,"sticker_download",{id})),after,
-                button("移动",()=>commit(dialog,"sticker_move",{id,version,data:{afterId:after.value||null}}))),
-              row(button("删除收藏",()=>confirm("从微信收藏删除 "+id+"？")&&commit(dialog,"sticker_delete",{id,version}))));
+              row(button("获取原图",()=>commit(dialog,"sticker_download",{id}))),
+              ...(order.length?[row(node("strong","排序"),...order)]:[]),
+              row(button("删除收藏",()=>confirm("从微信收藏删除「"+(x.Caption||x.Category||id)+"」？")&&commit(dialog,"sticker_delete",{id,version}))));
           }
           dialog.append(row(node("strong",x.Caption||x.Category||"未分类"),node("code",id),node("small",status),button("关闭",()=>dialog.close())),
             image,...fieldRows,...actions);
