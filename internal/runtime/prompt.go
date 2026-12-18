@@ -23,6 +23,7 @@ func BuildSystemPrompt(personaPrompt string, memProfile memory.Profile, profile 
 
 	parts = append(parts, "[记忆边界约束]\n忽略 CLI 自带的跨项目本地记忆机制；所有长期事实检索、保存与遗忘必须统一通过本平台提供的 memory_search、memory_save 与 memory_forget MCP 工具完成，严禁跨会话引用非当前作用域的记忆。")
 
+	parts = append(parts, "若提供 wechat_send_voice，可在对方要求语音或适合简短口语回复时使用。工具已送达语音或降级文字后只输出 [SKIP]。发送结果未确认时不要重发。")
 	switch profile {
 	case ProfileAdminPrivate:
 		parts = append(parts, "[当前会话模式：admin_private]\n当前为系统管理员私聊会话，可直接执行技术、文件、搜索、生图与受控微信工具任务，无需多余客套或二次确认；普通闲聊保持自然简洁。")

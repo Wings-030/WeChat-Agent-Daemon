@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
@@ -43,6 +44,8 @@ type SessionBinding struct {
 
 // ServerOptions configures the local HTTP JSON-RPC MCP server.
 type ServerOptions struct {
+	Config     func() *config.Config
+	Quota      *store.Store
 	ListenAddr string
 	Gateway    WeChatGateway
 	Memory     *memory.Store
@@ -53,6 +56,8 @@ type ServerOptions struct {
 
 // Server exposes controlled P0 WeChat and Memory tools over local HTTP JSON-RPC 2.0.
 type Server struct {
+	config     func() *config.Config
+	quota      *store.Store
 	listenAddr string
 	gateway    WeChatGateway
 	memory     *memory.Store
@@ -83,12 +88,13 @@ func NewServer(opts ServerOptions) *Server {
 	}
 	return &Server{
 		listenAddr: addr,
-		gateway:    gw,
-		memory:     opts.Memory,
-		images:     opts.Images,
-		audit:      opts.Audit,
-		logger:     logger,
-		sessions:   make(map[string]SessionBinding),
+		config:     opts.Config, quota: opts.Quota,
+		gateway:  gw,
+		memory:   opts.Memory,
+		images:   opts.Images,
+		audit:    opts.Audit,
+		logger:   logger,
+		sessions: make(map[string]SessionBinding),
 	}
 }
 
@@ -409,6 +415,9 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			}, []string{"text"}),
 		})
 	}
+	if caps.SendText && caps.SendVoice && s.config != nil && s.quota != nil && s.config().Peripherals.TTS.Enabled {
+		tools = append(tools, toolDefinition{Name: "wechat_send_voice", Description: "Speak a short reply in the current chat. May deliver text instead. Do not repeat a delivered or unconfirmed message.", InputSchema: objectSchema(map[string]any{"text": stringProp("Short plain spoken reply.")}, []string{"text"})})
+	}
 	if caps.SendImage {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_image",
@@ -536,6 +545,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	)
 
 	switch toolName {
+	case "wechat_send_voice":
+		payload, errCode, err = s.callSendVoice(ctx, b, args)
 	case "wechat_send_text":
 		payload, errCode, err = s.callSendText(ctx, b, args)
 	case "wechat_send_image":

@@ -135,6 +135,7 @@ var (
 	}
 
 	publicChatMCPAllowlist = map[string]struct{}{
+		"wechat_send_voice":    {},
 		"wechat_send_text":     {},
 		"wechat_send_image":    {},
 		"wechat_send_file":     {},

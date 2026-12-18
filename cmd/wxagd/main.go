@@ -141,6 +141,7 @@ func run() error {
 	}
 
 	mcpSrv := mcp.NewServer(mcp.ServerOptions{
+		Config: cfgMgr.Get, Quota: coreStore,
 		ListenAddr: mcpListenAddr,
 		Gateway:    chRegistry,
 		Memory:     memStore,

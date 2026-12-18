@@ -8,6 +8,7 @@ import (
 
 // Capabilities declares which WeChat operations a bound channel supports.
 type Capabilities struct {
+	SendVoice    bool `json:"sendVoice"`
 	SendText     bool `json:"sendText"`
 	SendQuote    bool `json:"sendQuote"`
 	SendImage    bool `json:"sendImage"`
