@@ -1,0 +1,1280 @@
+package native
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/media"
+	"wechat-agent-daemon/internal/store"
+)
+
+const (
+	channelName           = "native"
+	defaultMaxDownloadLen = 30 << 20 // 30 MiB
+)
+
+// Options configures the agent-wechat-native v4.10.1 adapter.
+type Options struct {
+	Config  config.NativeChannelConfig
+	Store   *store.Store
+	Sandbox *media.Sandbox
+	Logger  *slog.Logger
+}
+
+// Adapter connects wxagd to agent-wechat-native over loopback HTTP/SSE.
+type Adapter struct {
+	cfg        config.NativeChannelConfig
+	baseURL    string
+	store      *store.Store
+	sandbox    *media.Sandbox
+	logger     *slog.Logger
+	httpClient *http.Client
+	sseClient  *http.Client
+
+	statusMu sync.RWMutex
+	status   channel.HealthStatus
+
+	runMu  sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// New creates a native channel Adapter.
+func New(opts Options) *Adapter {
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	noRedirect := func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(opts.Config.BaseURL), "/")
+	return &Adapter{
+		cfg:     opts.Config,
+		baseURL: baseURL,
+		store:   opts.Store,
+		sandbox: opts.Sandbox,
+		logger:  logger,
+		httpClient: &http.Client{
+			Timeout:       20 * time.Second,
+			CheckRedirect: noRedirect,
+		},
+		sseClient: &http.Client{
+			// No overall Timeout on streaming SSE; idle timeout is enforced per-line.
+			CheckRedirect: noRedirect,
+		},
+		status: channel.HealthStatus{
+			Channel:   channelName,
+			Enabled:   opts.Config.Enabled,
+			AccountID: opts.Config.AccountID,
+			UpdatedAt: time.Now().UTC(),
+		},
+	}
+}
+
+// Name returns "native".
+func (a *Adapter) Name() string {
+	return channelName
+}
+
+// Capabilities declares P0 capabilities supported by agent-wechat-native.
+func (a *Adapter) Capabilities() mcp.Capabilities {
+	return mcp.DefaultP0Capabilities()
+}
+
+// Status returns the current connection health snapshot.
+func (a *Adapter) Status() channel.HealthStatus {
+	a.statusMu.RLock()
+	defer a.statusMu.RUnlock()
+	return a.status
+}
+
+func (a *Adapter) setStatus(connected, authReq bool, detail string) {
+	a.statusMu.Lock()
+	a.status.Connected = connected
+	a.status.AuthRequired = authReq
+	a.status.Detail = detail
+	a.status.UpdatedAt = time.Now().UTC()
+	a.statusMu.Unlock()
+}
+
+// Start launches the auto-connect, cursor catch-up, and SSE event loop in the background.
+func (a *Adapter) Start(ctx context.Context, handler channel.EventHandler) error {
+	if !a.cfg.Enabled {
+		return nil
+	}
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	if a.cancel != nil {
+		return nil
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	a.cancel = cancel
+	a.done = make(chan struct{})
+
+	go a.eventLoop(runCtx, handler)
+	return nil
+}
+
+// Close stops the background event loop cleanly.
+func (a *Adapter) Close() error {
+	a.runMu.Lock()
+	cancel := a.cancel
+	done := a.done
+	a.cancel = nil
+	a.done = nil
+	a.runMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	return nil
+}
+
+// Health probes GET /health (unauthenticated).
+func (a *Adapter) Health(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("native: health check: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("native: health check HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// Connect triggers POST /v1/accounts/{a}/connect using saved credentials.
+func (a *Adapter) Connect(ctx context.Context) error {
+	path := fmt.Sprintf("/v1/accounts/%s/connect", url.PathEscape(a.cfg.AccountID))
+	_, err := a.doJSON(ctx, http.MethodPost, path, map[string]any{}, "")
+	return err
+}
+
+// StartQRLogin initiates an interactive QR login operation for WebUI.
+func (a *Adapter) StartQRLogin(ctx context.Context, forceQR bool) (channel.QRLoginSession, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/auth/login", url.PathEscape(a.cfg.AccountID))
+	body := map[string]any{
+		"allowQr":        true,
+		"forceQr":        forceQR,
+		"timeoutSeconds": 180,
+	}
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("login"))
+	if err != nil {
+		return channel.QRLoginSession{}, err
+	}
+	var op struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return channel.QRLoginSession{}, fmt.Errorf("native: decode login op: %w", err)
+	}
+	return channel.QRLoginSession{
+		OperationID: op.ID,
+		Status:      op.Status,
+	}, nil
+}
+
+// PollAccountOperation polls GET /v1/accounts/{a}/account-operations/{id}.
+func (a *Adapter) PollAccountOperation(ctx context.Context, opID string) (string, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/account-operations/%s",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(opID))
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return "", err
+	}
+	var op struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return "", fmt.Errorf("native: decode op status: %w", err)
+	}
+	return op.Status, nil
+}
+
+// GetLoginQR fetches the PNG QR code for an awaiting_scan operation.
+func (a *Adapter) GetLoginQR(ctx context.Context, opID string) ([]byte, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/account-operations/%s/qr",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(opID))
+	req, err := a.newAuthedRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("native: fetch qr: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseNativeError(resp.StatusCode, resp.Body)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+}
+
+// LookupSendByIdempotencyKey queries GET /v1/accounts/{a}/sends/by-idempotency-key.
+func (a *Adapter) LookupSendByIdempotencyKey(ctx context.Context, key string) (mcp.SendResult, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/sends/by-idempotency-key?key=%s",
+		url.PathEscape(a.cfg.AccountID), url.QueryEscape(key))
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	return decodeSendIntent(raw), nil
+}
+
+// SendText sends a text/quote/mention message with an Idempotency-Key.
+func (a *Adapter) SendText(ctx context.Context, req mcp.SendTextRequest) (mcp.SendResult, error) {
+	body := map[string]any{
+		"kind":     "text",
+		"threadId": req.ChatID,
+		"text":     req.Text,
+	}
+	if strings.TrimSpace(req.QuoteMessageID) != "" {
+		body["quote"] = map[string]any{"messageId": req.QuoteMessageID}
+	}
+	if len(req.MentionUserIDs) > 0 {
+		body["mentions"] = map[string]any{"userIds": req.MentionUserIDs}
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("txt"))
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	return decodeSendIntent(raw), nil
+}
+
+// SendImage uploads a local image and sends it via POST /v1/accounts/{a}/sends.
+func (a *Adapter) SendImage(ctx context.Context, req mcp.SendImageRequest) (mcp.SendResult, error) {
+	sourceID, err := a.uploadFile(ctx, req.Path, filepath.Base(req.Path))
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	body := map[string]any{
+		"kind":         "image",
+		"threadId":     req.ChatID,
+		"sourceId":     sourceID,
+		"imageQuality": "standard",
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("img"))
+	if err != nil {
+		a.deleteUploadBestEffort(sourceID)
+		return mcp.SendResult{}, err
+	}
+	return decodeSendIntent(raw), nil
+}
+
+// SendFile uploads a local file and sends it via POST /v1/accounts/{a}/sends.
+func (a *Adapter) SendFile(ctx context.Context, req mcp.SendFileRequest) (mcp.SendResult, error) {
+	name := strings.TrimSpace(req.Filename)
+	if name == "" {
+		name = filepath.Base(req.Path)
+	}
+	sourceID, err := a.uploadFile(ctx, req.Path, name)
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	body := map[string]any{
+		"kind":     "file",
+		"threadId": req.ChatID,
+		"sourceId": sourceID,
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("file"))
+	if err != nil {
+		a.deleteUploadBestEffort(sourceID)
+		return mcp.SendResult{}, err
+	}
+	return decodeSendIntent(raw), nil
+}
+
+// SendSticker sends a native sticker (saved, pack, or prepared).
+func (a *Adapter) SendSticker(ctx context.Context, req mcp.SendStickerRequest) (mcp.SendResult, error) {
+	source := map[string]any{"kind": req.SourceKind}
+	if req.StickerID != "" {
+		source["stickerId"] = req.StickerID
+	}
+	if req.PackID != "" {
+		source["packId"] = req.PackID
+	}
+	if req.PreparedID != "" {
+		source["preparedId"] = req.PreparedID
+	}
+	body := map[string]any{
+		"kind":     "sticker",
+		"threadId": req.ChatID,
+		"source":   source,
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("stk"))
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	return decodeSendIntent(raw), nil
+}
+
+// ListMessages queries GET /v1/accounts/{a}/threads/{thread}/messages.
+func (a *Adapter) ListMessages(ctx context.Context, chatID string, limit int) ([]mcp.MessageSummary, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/threads/%s/messages?limit=%d",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(chatID), limit)
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Items []nativeMessage `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("native: decode messages: %w", err)
+	}
+	out := make([]mcp.MessageSummary, 0, len(resp.Items))
+	for _, m := range resp.Items {
+		out = append(out, m.toSummary())
+	}
+	return out, nil
+}
+
+// GetMessage fetches GET /v1/accounts/{a}/messages/{id}.
+func (a *Adapter) GetMessage(ctx context.Context, _, messageID string) (mcp.MessageSummary, error) {
+	msg, err := a.fetchMessage(ctx, messageID)
+	if err != nil {
+		return mcp.MessageSummary{}, err
+	}
+	return msg.toSummary(), nil
+}
+
+// ListChats fetches GET /v1/accounts/{a}/threads.
+func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/threads?limit=%d",
+		url.PathEscape(a.cfg.AccountID), limit)
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Items []struct {
+			ID         string `json:"id"`
+			Title      string `json:"title"`
+			Name       string `json:"name"`
+			LastActive string `json:"lastActivityAt"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("native: decode threads: %w", err)
+	}
+	out := make([]mcp.ChatSummary, 0, len(resp.Items))
+	for _, t := range resp.Items {
+		name := t.Title
+		if name == "" {
+			name = t.Name
+		}
+		var ts time.Time
+		if t.LastActive != "" {
+			ts, _ = time.Parse(time.RFC3339, t.LastActive)
+		}
+		out = append(out, mcp.ChatSummary{
+			ChatID:     t.ID,
+			Name:       name,
+			IsGroup:    strings.HasSuffix(t.ID, "@chatroom"),
+			LastActive: ts,
+		})
+	}
+	return out, nil
+}
+
+// SendTyping sends best-effort typing indicators on DMs.
+func (a *Adapter) SendTyping(ctx context.Context, chatID string, typing bool) error {
+	if strings.HasSuffix(chatID, "@chatroom") {
+		return nil
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/threads/%s/typing",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(chatID))
+	_, err := a.doJSON(ctx, http.MethodPut, path, map[string]any{"typing": typing}, "")
+	return err
+}
+
+func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler) {
+	defer close(a.done)
+
+	// Best-effort connect on startup.
+	if err := a.Connect(ctx); err != nil {
+		a.logger.Warn("native startup connect returned non-fatal error", "error", err)
+	}
+
+	backoff := time.Second
+	for {
+		if ctx.Err() != nil {
+			a.setStatus(false, false, "stopped")
+			return
+		}
+
+		cursor := a.loadCursor(ctx)
+		nextCursor, catchErr := a.catchUpEvents(ctx, cursor, handler)
+		if catchErr != nil {
+			if isCursorExpired(catchErr) {
+				a.logger.Warn("native event cursor expired during catch-up; resetting cursor")
+				a.saveCursor(ctx, "")
+				continue
+			}
+			a.setStatus(false, isAuthErr(catchErr), catchErr.Error())
+			a.logger.Warn("native catch-up failed; retrying", "backoff", backoff, "error", catchErr)
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
+			backoff = minDuration(backoff*2, 30*time.Second)
+			continue
+		}
+		cursor = nextCursor
+
+		streamErr := a.consumeSSE(ctx, cursor, handler)
+		if ctx.Err() != nil {
+			a.setStatus(false, false, "stopped")
+			return
+		}
+		if isCursorExpired(streamErr) {
+			a.logger.Warn("native event cursor expired on SSE; resetting cursor")
+			a.saveCursor(ctx, "")
+			backoff = time.Second
+			continue
+		}
+		if streamErr != nil {
+			a.setStatus(false, isAuthErr(streamErr), streamErr.Error())
+			a.logger.Warn("native SSE disconnected; reconnecting", "backoff", backoff, "error", streamErr)
+		}
+		if !sleepCtx(ctx, backoff) {
+			return
+		}
+		backoff = minDuration(backoff*2, 30*time.Second)
+	}
+}
+
+func (a *Adapter) catchUpEvents(ctx context.Context, cursor string, handler channel.EventHandler) (string, error) {
+	for {
+		q := url.Values{}
+		if cursor != "" {
+			q.Set("after", cursor)
+		}
+		q.Set("limit", "200")
+		path := fmt.Sprintf("/v1/accounts/%s/events?%s", url.PathEscape(a.cfg.AccountID), q.Encode())
+		raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+		if err != nil {
+			return cursor, err
+		}
+		var page struct {
+			Items      []nativeEvent `json:"items"`
+			NextCursor string        `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return cursor, fmt.Errorf("native: decode events page: %w", err)
+		}
+		a.setStatus(true, false, "connected")
+		for _, ev := range page.Items {
+			a.handleNativeEvent(ctx, ev, handler)
+			if ev.Cursor != "" {
+				cursor = ev.Cursor
+				a.saveCursor(ctx, cursor)
+				a.ackCursorBestEffort(ctx, cursor)
+			}
+		}
+		if page.NextCursor != "" && page.NextCursor != cursor {
+			cursor = page.NextCursor
+			a.saveCursor(ctx, cursor)
+			a.ackCursorBestEffort(ctx, cursor)
+		}
+		if len(page.Items) < 200 {
+			return cursor, nil
+		}
+	}
+}
+
+func (a *Adapter) consumeSSE(ctx context.Context, cursor string, handler channel.EventHandler) error {
+	path := fmt.Sprintf("/v1/accounts/%s/events/stream", url.PathEscape(a.cfg.AccountID))
+	if cursor != "" {
+		path += "?after=" + url.QueryEscape(cursor)
+	}
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	req, err := a.newAuthedRequest(reqCtx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if cursor != "" {
+		req.Header.Set("Last-Event-ID", cursor)
+	}
+
+	resp, err := a.sseClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("native: sse connect: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusGone {
+		return &mcp.GatewayError{Code: "event_cursor_expired", Message: "SSE cursor expired (410)", Retryable: true}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return parseNativeError(resp.StatusCode, resp.Body)
+	}
+
+	a.setStatus(true, false, "streaming")
+
+	idleTimeout := a.cfg.SSEIdleTimeout.Std()
+	if idleTimeout <= 0 {
+		idleTimeout = 45 * time.Second
+	}
+
+	var (
+		idleTimer = time.AfterFunc(idleTimeout, func() {
+			cancel()
+		})
+		reader    = bufio.NewReaderSize(resp.Body, 64*1024)
+		eventName string
+		eventID   string
+		dataLines []string
+	)
+	defer idleTimer.Stop()
+
+	flush := func() error {
+		if len(dataLines) == 0 {
+			eventName = ""
+			eventID = ""
+			return nil
+		}
+		payload := strings.Join(dataLines, "\n")
+		curName := eventName
+		curID := eventID
+		eventName = ""
+		eventID = ""
+		dataLines = dataLines[:0]
+
+		if curName == "error" {
+			var errObj struct {
+				Code   string `json:"code"`
+				Reason string `json:"reason"`
+				Error  *struct {
+					Code   string `json:"code"`
+					Reason string `json:"reason"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal([]byte(payload), &errObj)
+			code := errObj.Code
+			reason := errObj.Reason
+			if errObj.Error != nil {
+				code = errObj.Error.Code
+				reason = errObj.Error.Reason
+			}
+			if code == "" {
+				code = "sse_error"
+			}
+			return &mcp.GatewayError{Code: code, Message: reason, Retryable: true}
+		}
+
+		var ev nativeEvent
+		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+			a.logger.Warn("native SSE malformed event payload", "error", err)
+			return nil
+		}
+		if ev.Cursor == "" {
+			ev.Cursor = curID
+		}
+		a.handleNativeEvent(ctx, ev, handler)
+		if ev.Cursor != "" {
+			a.saveCursor(ctx, ev.Cursor)
+			a.ackCursorBestEffort(ctx, ev.Cursor)
+		}
+		return nil
+	}
+
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			idleTimer.Reset(idleTimeout)
+			trimmed := strings.TrimRight(line, "\r\n")
+			switch {
+			case trimmed == "":
+				if flushErr := flush(); flushErr != nil {
+					return flushErr
+				}
+			case strings.HasPrefix(trimmed, ":"):
+				// SSE comment heartbeat; timer already reset.
+			case strings.HasPrefix(trimmed, "event:"):
+				eventName = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+			case strings.HasPrefix(trimmed, "id:"):
+				eventID = strings.TrimSpace(strings.TrimPrefix(trimmed, "id:"))
+			case strings.HasPrefix(trimmed, "data:"):
+				dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(trimmed, "data:")))
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if reqCtx.Err() != nil {
+				return fmt.Errorf("native: sse idle timeout (%s)", idleTimeout)
+			}
+			if errors.Is(err, io.EOF) {
+				if flushErr := flush(); flushErr != nil {
+					return flushErr
+				}
+				return io.EOF
+			}
+			return fmt.Errorf("native: sse read: %w", err)
+		}
+	}
+}
+
+type nativeEvent struct {
+	ID      string          `json:"id"`
+	Cursor  string          `json:"cursor"`
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload"`
+	Data    json.RawMessage `json:"data"`
+}
+
+func (e nativeEvent) body() json.RawMessage {
+	if len(e.Payload) > 0 {
+		return e.Payload
+	}
+	return e.Data
+}
+
+func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler channel.EventHandler) {
+	if handler == nil {
+		return
+	}
+	switch ev.Kind {
+	case "message.committed":
+		var p struct {
+			Direction string `json:"direction"`
+			MessageID string `json:"messageId"`
+			ThreadID  string `json:"threadId"`
+		}
+		if err := json.Unmarshal(ev.body(), &p); err != nil || p.MessageID == "" {
+			return
+		}
+		msg, err := a.fetchMessage(ctx, p.MessageID)
+		if err != nil {
+			a.logger.Warn("native fetch committed message failed", "message_id", p.MessageID, "error", err)
+			return
+		}
+		inEv := a.convertMessage(ctx, ev, msg, p.Direction)
+		handler(ctx, inEv)
+
+	case "message.recalled":
+		var p struct {
+			MessageID string `json:"messageId"`
+			ServerID  string `json:"serverId"`
+			ThreadID  string `json:"threadId"`
+		}
+		if err := json.Unmarshal(ev.body(), &p); err != nil {
+			return
+		}
+		msgID := p.MessageID
+		if msgID == "" {
+			msgID = p.ServerID
+		}
+		handler(ctx, channel.InboundEvent{
+			Type:       channel.EventRecalled,
+			Channel:    channelName,
+			AccountID:  a.cfg.AccountID,
+			EventID:    ev.Cursor,
+			MessageID:  msgID,
+			ChatID:     p.ThreadID,
+			IsGroup:    strings.HasSuffix(p.ThreadID, "@chatroom"),
+			OccurredAt: time.Now().UTC(),
+		})
+
+	case "account.connection":
+		var p struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(ev.body(), &p); err != nil {
+			return
+		}
+		switch p.State {
+		case "renewed", "connected":
+			a.setStatus(true, false, p.State)
+		case "auth_required":
+			a.setStatus(false, true, p.State)
+		default:
+			a.setStatus(false, false, p.State)
+		}
+		handler(ctx, channel.InboundEvent{
+			Type:            channel.EventConnection,
+			Channel:         channelName,
+			AccountID:       a.cfg.AccountID,
+			EventID:         ev.Cursor,
+			ConnectionState: p.State,
+			OccurredAt:      time.Now().UTC(),
+		})
+	}
+}
+
+type nativeMessage struct {
+	ID             string `json:"id"`
+	ServerID       string `json:"serverId"`
+	ThreadID       string `json:"threadId"`
+	Direction      string `json:"direction"`
+	SenderID       string `json:"senderId"`
+	SenderName     string `json:"senderName"`
+	Type           int    `json:"type"`
+	AppMessageType int    `json:"appMessageType"`
+	Text           string `json:"text"`
+	Content        string `json:"content"`
+	DurationSec    int    `json:"durationSeconds"`
+	CreatedAt      string `json:"createdAt"`
+	TimestampMS    int64  `json:"timestampMs"`
+	Mentions       *struct {
+		State   string   `json:"state"`
+		UserIDs []string `json:"userIds"`
+		Self    *bool    `json:"self"`
+		All     *bool    `json:"all"`
+	} `json:"mentions"`
+	Quote *struct {
+		ServerID     string `json:"serverId"`
+		MessageID    string `json:"messageId"`
+		State        string `json:"state"`
+		SenderID     string `json:"senderId"`
+		SenderName   string `json:"senderName"`
+		EmbeddedText string `json:"embeddedText"`
+	} `json:"quote"`
+}
+
+func (m nativeMessage) resolvedText() string {
+	if m.Text != "" {
+		return m.Text
+	}
+	return m.Content
+}
+
+func (m nativeMessage) resolvedTime() time.Time {
+	if m.TimestampMS > 0 {
+		return time.UnixMilli(m.TimestampMS).UTC()
+	}
+	if m.CreatedAt != "" {
+		if ts, err := time.Parse(time.RFC3339, m.CreatedAt); err == nil {
+			return ts.UTC()
+		}
+	}
+	return time.Now().UTC()
+}
+
+func (m nativeMessage) kind() channel.MessageKind {
+	switch m.Type {
+	case 1:
+		return channel.KindText
+	case 3:
+		return channel.KindImage
+	case 34:
+		return channel.KindVoice
+	case 43:
+		return channel.KindVideo
+	case 47:
+		return channel.KindSticker
+	case 49:
+		switch m.AppMessageType {
+		case 6:
+			return channel.KindFile
+		case 57:
+			return channel.KindText
+		default:
+			return channel.KindOther
+		}
+	default:
+		return channel.KindOther
+	}
+}
+
+func (m nativeMessage) toSummary() mcp.MessageSummary {
+	return mcp.MessageSummary{
+		MessageID:  m.ID,
+		ChatID:     m.ThreadID,
+		SenderID:   m.SenderID,
+		SenderName: m.SenderName,
+		Type:       string(m.kind()),
+		Text:       m.resolvedText(),
+		Timestamp:  m.resolvedTime(),
+	}
+}
+
+func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMessage, eventDirection string) channel.InboundEvent {
+	dir := m.Direction
+	if dir == "" {
+		dir = eventDirection
+	}
+	eventKey := m.ID
+	if eventKey == "" {
+		eventKey = ev.Cursor
+	}
+	kind := m.kind()
+
+	out := channel.InboundEvent{
+		Type:       channel.EventMessage,
+		Channel:    channelName,
+		AccountID:  a.cfg.AccountID,
+		EventID:    eventKey,
+		MessageID:  m.ID,
+		ChatID:     m.ThreadID,
+		IsGroup:    strings.HasSuffix(m.ThreadID, "@chatroom"),
+		SenderID:   m.SenderID,
+		SenderName: m.SenderName,
+		IsFromSelf: strings.EqualFold(dir, "outgoing"),
+		Kind:       kind,
+		Text:       m.resolvedText(),
+		OccurredAt: m.resolvedTime(),
+	}
+
+	if m.Mentions != nil {
+		if m.Mentions.Self != nil {
+			out.MentionsSelf = *m.Mentions.Self
+		}
+		if m.Mentions.All != nil {
+			out.MentionsAll = *m.Mentions.All
+		}
+	}
+
+	if m.Quote != nil {
+		q := &channel.QuoteInfo{
+			MessageID:  m.Quote.MessageID,
+			SenderID:   m.Quote.SenderID,
+			SenderName: m.Quote.SenderName,
+			Recalled:   strings.EqualFold(m.Quote.State, "recalled"),
+		}
+		if q.MessageID == "" {
+			q.MessageID = m.Quote.ServerID
+		}
+		if !q.Recalled {
+			q.Text = m.Quote.EmbeddedText
+		}
+		out.Quote = q
+	}
+
+	// Download media for incoming image/voice/file messages into chat-isolated sandbox.
+	if !out.IsFromSelf && a.sandbox != nil && (kind == channel.KindImage || kind == channel.KindVoice || kind == channel.KindFile) {
+		att := a.downloadMessageMedia(ctx, m.ID, m.ThreadID, kind, m.DurationSec)
+		out.Attachments = append(out.Attachments, att)
+	}
+
+	return out
+}
+
+func (a *Adapter) downloadMessageMedia(ctx context.Context, messageID, chatID string, kind channel.MessageKind, durationSec int) channel.MediaAttachment {
+	att := channel.MediaAttachment{
+		Kind:        kind,
+		DurationSec: durationSec,
+	}
+
+	mediaPath := fmt.Sprintf("/v1/accounts/%s/messages/%s/media",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(messageID))
+	raw, err := a.doJSON(ctx, http.MethodGet, mediaPath, nil, "")
+	if err != nil {
+		att.DownloadErr = err.Error()
+		return att
+	}
+
+	var assetsResp struct {
+		Items []struct {
+			ID       string `json:"id"`
+			AssetID  string `json:"assetId"`
+			Cached   bool   `json:"cached"`
+			Status   string `json:"status"`
+			MimeType string `json:"mimeType"`
+			Filename string `json:"filename"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &assetsResp); err != nil || len(assetsResp.Items) == 0 {
+		// Also try top-level JSON array shape.
+		var arr []struct {
+			ID       string `json:"id"`
+			AssetID  string `json:"assetId"`
+			Cached   bool   `json:"cached"`
+			Status   string `json:"status"`
+			MimeType string `json:"mimeType"`
+			Filename string `json:"filename"`
+		}
+		if json.Unmarshal(raw, &arr) == nil && len(arr) > 0 {
+			assetsResp.Items = arr
+		}
+	}
+	if len(assetsResp.Items) == 0 {
+		att.DownloadErr = "no media asset found"
+		return att
+	}
+
+	asset := assetsResp.Items[0]
+	assetID := asset.AssetID
+	if assetID == "" {
+		assetID = asset.ID
+	}
+	att.MimeType = asset.MimeType
+	att.Filename = asset.Filename
+
+	if !asset.Cached && asset.Status != "ready" && asset.Status != "cached" {
+		if transferErr := a.triggerAndWaitMediaTransfer(ctx, messageID, assetID); transferErr != nil {
+			att.DownloadErr = transferErr.Error()
+			return att
+		}
+	}
+
+	contentPath := fmt.Sprintf("/v1/accounts/%s/media/%s/content",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(assetID))
+	req, err := a.newAuthedRequest(ctx, http.MethodGet, contentPath, nil)
+	if err != nil {
+		att.DownloadErr = err.Error()
+		return att
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		att.DownloadErr = err.Error()
+		return att
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		att.DownloadErr = parseNativeError(resp.StatusCode, resp.Body).Error()
+		return att
+	}
+
+	ct := resp.Header.Get("Content-Type")
+	if ct != "" {
+		att.MimeType = ct
+	}
+	ext := guessExtension(att.Filename, att.MimeType, kind)
+	savedPath, _, err := a.sandbox.SaveReader(channelName, chatID, ext, resp.Body, defaultMaxDownloadLen)
+	if err != nil {
+		att.DownloadErr = err.Error()
+		return att
+	}
+	att.LocalPath = savedPath
+	return att
+}
+
+func (a *Adapter) triggerAndWaitMediaTransfer(ctx context.Context, messageID, assetID string) error {
+	path := fmt.Sprintf("/v1/accounts/%s/messages/%s/media-transfers",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(messageID))
+	raw, err := a.doJSON(ctx, http.MethodPost, path, map[string]any{
+		"messageId": messageID,
+		"assetId":   assetID,
+		"quality":   "best",
+	}, "")
+	if err != nil {
+		return err
+	}
+	var job struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &job); err != nil || job.ID == "" {
+		return nil
+	}
+	if job.Status == "succeeded" || job.Status == "completed" {
+		return nil
+	}
+
+	pollPath := fmt.Sprintf("/v1/accounts/%s/media-jobs/%s",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(job.ID))
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if !sleepCtx(ctx, 250*time.Millisecond) {
+			return ctx.Err()
+		}
+		jRaw, err := a.doJSON(ctx, http.MethodGet, pollPath, nil, "")
+		if err != nil {
+			return err
+		}
+		var state struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		}
+		if err := json.Unmarshal(jRaw, &state); err != nil {
+			return err
+		}
+		switch state.Status {
+		case "succeeded", "completed":
+			return nil
+		case "failed", "cancelled":
+			return fmt.Errorf("media transfer %s: %s", state.Status, state.Error)
+		}
+	}
+	return fmt.Errorf("media transfer job %s timed out", job.ID)
+}
+
+func (a *Adapter) fetchMessage(ctx context.Context, messageID string) (nativeMessage, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/messages/%s",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(messageID))
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return nativeMessage{}, err
+	}
+	var msg nativeMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return nativeMessage{}, fmt.Errorf("native: decode message %s: %w", messageID, err)
+	}
+	return msg, nil
+}
+
+func (a *Adapter) uploadFile(ctx context.Context, filePath, filename string) (string, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", fmt.Errorf("native: read upload file: %w", err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return "", fmt.Errorf("native: create multipart file: %w", err)
+	}
+	if _, err := part.Write(data); err != nil {
+		return "", fmt.Errorf("native: write multipart file: %w", err)
+	}
+	if err := mw.Close(); err != nil {
+		return "", fmt.Errorf("native: close multipart: %w", err)
+	}
+
+	path := fmt.Sprintf("/v1/accounts/%s/uploads", url.PathEscape(a.cfg.AccountID))
+	req, err := a.newAuthedRequest(ctx, http.MethodPost, path, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("native: upload file: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", parseNativeError(resp.StatusCode, resp.Body)
+	}
+
+	var uploaded struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&uploaded); err != nil || uploaded.ID == "" {
+		return "", fmt.Errorf("native: invalid upload response")
+	}
+	return uploaded.ID, nil
+}
+
+func (a *Adapter) deleteUploadBestEffort(uploadID string) {
+	if uploadID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	path := fmt.Sprintf("/v1/accounts/%s/uploads/%s",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(uploadID))
+	_, _ = a.doJSON(ctx, http.MethodDelete, path, nil, "")
+}
+
+func (a *Adapter) loadCursor(ctx context.Context) string {
+	if a.store == nil {
+		return ""
+	}
+	cur, err := a.store.GetCursor(ctx, channelName, a.cfg.AccountID)
+	if err != nil {
+		return ""
+	}
+	return cur.Cursor
+}
+
+func (a *Adapter) saveCursor(ctx context.Context, cursor string) {
+	if a.store == nil {
+		return
+	}
+	_ = a.store.SaveCursor(ctx, store.ChannelCursor{
+		Channel:   channelName,
+		AccountID: a.cfg.AccountID,
+		Cursor:    cursor,
+	})
+}
+
+func (a *Adapter) ackCursorBestEffort(ctx context.Context, cursor string) {
+	if cursor == "" || strings.TrimSpace(a.cfg.ConsumerID) == "" {
+		return
+	}
+	path := fmt.Sprintf("/v1/accounts/%s/consumers/%s/ack",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(a.cfg.ConsumerID))
+	_, _ = a.doJSON(ctx, http.MethodPost, path, map[string]any{"cursor": cursor}, "")
+}
+
+func (a *Adapter) newAuthedRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(a.cfg.Token) != "" {
+		req.Header.Set("Authorization", "Bearer "+a.cfg.Token)
+	}
+	return req, nil
+}
+
+func (a *Adapter) doJSON(ctx context.Context, method, path string, body any, idempotencyKey string) ([]byte, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("native: marshal request: %w", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+
+	req, err := a.newAuthedRequest(ctx, method, path, reader)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("native: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseNativeError(resp.StatusCode, resp.Body)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+}
+
+func parseNativeError(status int, body io.Reader) error {
+	raw, _ := io.ReadAll(io.LimitReader(body, 64<<10))
+	var parsed struct {
+		Error *struct {
+			Code      string `json:"code"`
+			Retryable bool   `json:"retryable"`
+			Reason    string `json:"reason"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &parsed) == nil && parsed.Error != nil && parsed.Error.Code != "" {
+		return &mcp.GatewayError{
+			Code:      parsed.Error.Code,
+			Message:   parsed.Error.Reason,
+			Retryable: parsed.Error.Retryable,
+		}
+	}
+	code := "native_http_" + strconv.Itoa(status)
+	if status == http.StatusGone {
+		code = "event_cursor_expired"
+	} else if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		code = "auth_required"
+	}
+	return &mcp.GatewayError{
+		Code:      code,
+		Message:   strings.TrimSpace(string(raw)),
+		Retryable: false,
+	}
+}
+
+func decodeSendIntent(raw []byte) mcp.SendResult {
+	var intent struct {
+		ID        string `json:"id"`
+		MessageID string `json:"messageId"`
+		Status    string `json:"status"`
+	}
+	_ = json.Unmarshal(raw, &intent)
+	msgID := intent.MessageID
+	if msgID == "" {
+		msgID = intent.ID
+	}
+	status := intent.Status
+	if status == "" {
+		status = "accepted"
+	}
+	return mcp.SendResult{MessageID: msgID, Status: status}
+}
+
+func isCursorExpired(err error) bool {
+	var gwErr *mcp.GatewayError
+	return errors.As(err, &gwErr) && gwErr.Code == "event_cursor_expired"
+}
+
+func isAuthErr(err error) bool {
+	var gwErr *mcp.GatewayError
+	return errors.As(err, &gwErr) && (gwErr.Code == "auth_required" || gwErr.Code == "unauthorized")
+}
+
+func newIdempotencyKey(prefix string) string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	return fmt.Sprintf("wxagd-%s-%d-%s", prefix, time.Now().UTC().UnixMilli(), hex.EncodeToString(raw[:]))
+}
+
+func guessExtension(filename, mimeType string, kind channel.MessageKind) string {
+	if ext := filepath.Ext(filename); ext != "" {
+		return ext
+	}
+	if mimeType != "" {
+		if mediaType, _, err := mime.ParseMediaType(mimeType); err == nil {
+			if exts, _ := mime.ExtensionsByType(mediaType); len(exts) > 0 {
+				return exts[0]
+			}
+		}
+	}
+	switch kind {
+	case channel.KindImage:
+		return ".jpg"
+	case channel.KindVoice:
+		return ".silk"
+	default:
+		return ".bin"
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}

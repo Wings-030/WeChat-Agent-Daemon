@@ -1,0 +1,454 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+)
+
+type stubChannel struct {
+	name string
+	mu   sync.Mutex
+	sent []mcp.SendTextRequest
+}
+
+func (c *stubChannel) Name() string                                      { return c.name }
+func (c *stubChannel) Capabilities() mcp.Capabilities                    { return mcp.DefaultP0Capabilities() }
+func (c *stubChannel) Start(context.Context, channel.EventHandler) error { return nil }
+func (c *stubChannel) Close() error                                      { return nil }
+func (c *stubChannel) Status() channel.HealthStatus {
+	return channel.HealthStatus{Channel: c.name, Enabled: true, Connected: true, Detail: "ok"}
+}
+func (c *stubChannel) SendTyping(context.Context, string, bool) error { return nil }
+func (c *stubChannel) SendImage(context.Context, mcp.SendImageRequest) (mcp.SendResult, error) {
+	return mcp.SendResult{Status: "sent"}, nil
+}
+func (c *stubChannel) SendFile(context.Context, mcp.SendFileRequest) (mcp.SendResult, error) {
+	return mcp.SendResult{Status: "sent"}, nil
+}
+func (c *stubChannel) SendSticker(context.Context, mcp.SendStickerRequest) (mcp.SendResult, error) {
+	return mcp.SendResult{Status: "sent"}, nil
+}
+func (c *stubChannel) ListMessages(context.Context, string, int) ([]mcp.MessageSummary, error) {
+	return nil, nil
+}
+func (c *stubChannel) GetMessage(context.Context, string, string) (mcp.MessageSummary, error) {
+	return mcp.MessageSummary{}, nil
+}
+func (c *stubChannel) ListChats(context.Context, int) ([]mcp.ChatSummary, error) { return nil, nil }
+func (c *stubChannel) SendText(_ context.Context, req mcp.SendTextRequest) (mcp.SendResult, error) {
+	c.mu.Lock()
+	c.sent = append(c.sent, req)
+	c.mu.Unlock()
+	return mcp.SendResult{MessageID: "out-1", Status: "sent"}, nil
+}
+func (c *stubChannel) Sent() []mcp.SendTextRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]mcp.SendTextRequest, len(c.sent))
+	copy(out, c.sent)
+	return out
+}
+
+type stubRuntime struct {
+	mu          sync.Mutex
+	turns       []runtime.PromptInput
+	replyFn     func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error)
+	resetCalls  atomic.Int32
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+}
+
+func (r *stubRuntime) Name() string { return "stub" }
+func (r *stubRuntime) RunTurn(_ context.Context, spec runtime.SessionSpec, input runtime.PromptInput, _ func(runtime.TurnEvent)) (runtime.TurnResult, error) {
+	cur := r.inFlight.Add(1)
+	for {
+		prev := r.maxInFlight.Load()
+		if cur <= prev || r.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer r.inFlight.Add(-1)
+
+	r.mu.Lock()
+	r.turns = append(r.turns, input)
+	fn := r.replyFn
+	r.mu.Unlock()
+
+	txt := "ok"
+	var err error
+	if fn != nil {
+		txt, err = fn(spec, input)
+	}
+	return runtime.TurnResult{SessionID: "s1", Text: txt, StopReason: "end_turn"}, err
+}
+func (r *stubRuntime) ResetSession(context.Context, string, string) error {
+	r.resetCalls.Add(1)
+	return nil
+}
+func (r *stubRuntime) CancelTurn(context.Context, string, string) error { return nil }
+func (r *stubRuntime) Close() error                                     { return nil }
+func (r *stubRuntime) Turns() []runtime.PromptInput {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]runtime.PromptInput, len(r.turns))
+	copy(out, r.turns)
+	return out
+}
+
+type failingSTT struct{}
+
+func (failingSTT) Transcribe(context.Context, string) (string, error) {
+	return "", errors.New("stt timeout")
+}
+
+func TestHumanizePipelineRules(t *testing.T) {
+	cfg := config.Default().Pipeline
+	cfg.StripTrailingPeriod = true
+
+	// 1. [SKIP] silence
+	if out := Humanize(" [SKIP] ", cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 }); !out.Skipped || len(out.Bubbles) != 0 {
+		t.Fatalf("expected [SKIP] skipped, got %+v", out)
+	}
+
+	// 2. >250 char exemption
+	longText := strings.Repeat("今天天气真不错", 40) // 280 runes
+	longOut := Humanize(longText, cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 })
+	if len(longOut.Bubbles) != 1 || longOut.Bubbles[0] != longText {
+		t.Fatalf("expected long text sent as single intact bubble, got %d bubbles", len(longOut.Bubbles))
+	}
+
+	// 3. Admin technical output exemption preserves markdown code fence
+	tech := "巡检结果如下：\n```bash\ndf -h\n```"
+	techOut := Humanize(tech, cfg, runtime.ProfileAdminPrivate, func() float64 { return 0.5 })
+	if len(techOut.Bubbles) != 1 || !strings.Contains(techOut.Bubbles[0], "```bash") {
+		t.Fatalf("expected admin technical output preserved intact, got %+v", techOut)
+	}
+
+	// 4. Markdown strip + max bubble cap (4) + trailing period strip + logarithmic delay bounds
+	raw := "## 标题\n**第一句**。`第二句`！- 第三句？第四句！第五句。第六句。"
+	out := Humanize(raw, cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 })
+	if out.Skipped || len(out.Bubbles) != 4 {
+		t.Fatalf("expected 4 capped bubbles, got %+v", out)
+	}
+	joined := strings.Join(out.Bubbles, " ")
+	for _, forbidden := range []string{"##", "**", "`"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("expected markdown %q stripped, got %q", forbidden, joined)
+		}
+	}
+	if strings.HasSuffix(out.Bubbles[1], "。") {
+		t.Fatalf("expected trailing Chinese period stripped: %+v", out.Bubbles)
+	}
+	for i := 1; i < len(out.Delays); i++ {
+		if out.Delays[i] < cfg.DelayMin.Std() || out.Delays[i] > cfg.DelayMax.Std() {
+			t.Fatalf("delay[%d]=%v outside [%v, %v]", i, out.Delays[i], cfg.DelayMin.Std(), cfg.DelayMax.Std())
+		}
+	}
+}
+
+func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Default()
+	cfg.Shadow.Enabled = false
+	cfg.Access.DMMode = "whitelist"
+	cfg.Access.DMWhitelist = []string{"alice"}
+	cfg.Pipeline.DebounceWindow = config.Duration(80 * time.Millisecond)
+	cfg.Pipeline.DelayMin = 0
+	cfg.Pipeline.DelayMax = 0
+
+	ch := &stubChannel{name: "native"}
+	reg := channel.NewRegistry()
+	reg.Register(ch)
+
+	doneCh := make(chan struct{}, 2)
+	rt := &stubRuntime{
+		replyFn: func(_ runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+			doneCh <- struct{}{}
+			return "收到啦", nil
+		},
+	}
+
+	voiceFile := filepath.Join(t.TempDir(), "v.wav")
+	_ = os.WriteFile(voiceFile, []byte("wav"), 0o600)
+
+	eng := NewEngine(Options{
+		Config:   func() *config.Config { return cfg },
+		Store:    st,
+		Runtime:  rt,
+		Channels: reg,
+		STT:      failingSTT{},
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer eng.Close()
+
+	now := time.Now().UTC()
+	// Send 3 messages quickly: m1, m2 (recalled!), m3 (voice with failing STT), plus duplicate of m1.
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "m1", MessageID: "m1",
+		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "第一条", OccurredAt: now,
+	})
+	// Duplicate m1 must be deduped.
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "m1", MessageID: "m1",
+		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "第一条", OccurredAt: now,
+	})
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "m2", MessageID: "m2",
+		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "发错了撤回", OccurredAt: now,
+	})
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventRecalled, Channel: "native", MessageID: "m2", ChatID: "alice",
+	})
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "m3", MessageID: "m3",
+		ChatID: "alice", SenderID: "alice", Kind: channel.KindVoice,
+		Attachments: []channel.MediaAttachment{{Kind: channel.KindVoice, LocalPath: voiceFile, DurationSec: 5}},
+		OccurredAt:  now,
+	})
+
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for debounced turn")
+	}
+
+	turns := rt.Turns()
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 coalesced turn, got %d", len(turns))
+	}
+	gotText := turns[0].Text
+	if !strings.Contains(gotText, "第一条") || !strings.Contains(gotText, "[语音消息（5秒，转写失败）]") {
+		t.Fatalf("expected ordered text + STT fallback placeholder, got %q", gotText)
+	}
+	if strings.Contains(gotText, "发错了撤回") {
+		t.Fatalf("recalled message leaked into coalesced batch: %q", gotText)
+	}
+	if strings.Count(gotText, "第一条") != 1 {
+		t.Fatalf("duplicate event was not deduped: %q", gotText)
+	}
+}
+
+func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Default()
+	cfg.Shadow.Enabled = true
+	cfg.Admins.NativeIDs = []string{"admin1"}
+	cfg.Access.GroupMode = "mention_or_prefix"
+	cfg.Pipeline.DebounceWindow = 0
+	cfg.Pipeline.DelayMin = 0
+	cfg.Pipeline.DelayMax = 0
+
+	ch := &stubChannel{name: "native"}
+	reg := channel.NewRegistry()
+	reg.Register(ch)
+
+	rt := &stubRuntime{
+		replyFn: func(_ runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+			return "哈哈确实！你们聊啥呢？", nil
+		},
+	}
+
+	eng := NewEngine(Options{
+		Config:   func() *config.Config { return cfg },
+		Store:    st,
+		Runtime:  rt,
+		Channels: reg,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer eng.Close()
+
+	// 1. Un-triggered group message is logged, not sent to runtime.
+	now := time.Now().UTC()
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "g1", MessageID: "g1",
+		ChatID: "grp@chatroom", IsGroup: true, SenderID: "u1", SenderName: "小明",
+		Kind: channel.KindText, Text: "今晚去吃拉面吗", OccurredAt: now.Add(-2 * time.Second),
+	})
+	if len(rt.Turns()) != 0 {
+		t.Fatalf("un-triggered group message should not invoke runtime")
+	}
+
+	// 2. Mention triggers runtime with incremental group script context, intercepted by Shadow mode!
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "g2", MessageID: "g2",
+		ChatID: "grp@chatroom", IsGroup: true, SenderID: "u2", SenderName: "小红",
+		MentionsSelf: true, Kind: channel.KindText, Text: "@bot 你觉得呢", OccurredAt: now,
+	})
+
+	// Wait briefly for goroutine flush (window=0).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		shadows, _ := st.ListShadowRecords(ctx, 10, "grp@chatroom")
+		if len(shadows) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	turns := rt.Turns()
+	if len(turns) != 1 || !strings.Contains(turns[0].IncrementalContext, "小明: 今晚去吃拉面吗") {
+		t.Fatalf("expected incremental group context injected, got %+v", turns)
+	}
+	if len(ch.Sent()) != 0 {
+		t.Fatalf("Shadow mode must send 0 outbound messages, got %+v", ch.Sent())
+	}
+	shadows, err := st.ListShadowRecords(ctx, 10, "grp@chatroom")
+	if err != nil || len(shadows) != 1 || !strings.Contains(shadows[0].DraftReply, "你们聊啥呢") {
+		t.Fatalf("expected shadow record saved, got %+v err=%v", shadows, err)
+	}
+
+	// 3. Disable Shadow to test local commands (/reset, /pause, /resume, non-admin /status denied) without calling CLI.
+	cfg.Shadow.Enabled = false
+	cfg.Access.DMMode = "whitelist"
+	cfg.Access.DMWhitelist = []string{"normal_user"}
+
+	prevTurns := len(rt.Turns())
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "c1", MessageID: "c1",
+		ChatID: "normal_user", SenderID: "normal_user", Kind: channel.KindText, Text: "/status", OccurredAt: now,
+	})
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "c2", MessageID: "c2",
+		ChatID: "admin1", SenderID: "admin1", Kind: channel.KindText, Text: "/pause", OccurredAt: now,
+	})
+	if !eng.IsPaused() {
+		t.Fatalf("expected /pause by admin to pause engine")
+	}
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "c3", MessageID: "c3",
+		ChatID: "admin1", SenderID: "admin1", Kind: channel.KindText, Text: "/resume", OccurredAt: now,
+	})
+	if eng.IsPaused() {
+		t.Fatalf("expected /resume by admin to resume engine")
+	}
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "c4", MessageID: "c4",
+		ChatID: "normal_user", SenderID: "normal_user", Kind: channel.KindText, Text: "/reset", OccurredAt: now,
+	})
+	if rt.resetCalls.Load() != 1 || len(rt.Turns()) != prevTurns {
+		t.Fatalf("expected local commands not to invoke LLM turns, resetCalls=%d turns=%d", rt.resetCalls.Load(), len(rt.Turns()))
+	}
+	sent := ch.Sent()
+	if len(sent) < 4 || !strings.Contains(sent[0].Text, "权限不足") {
+		t.Fatalf("expected non-admin /status denied and admin commands replied, got %+v", sent)
+	}
+}
+
+func TestPerChatStrictSerialization(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.Default()
+	cfg.Shadow.Enabled = true
+	cfg.Access.DMMode = "open"
+	cfg.Pipeline.DebounceWindow = 0
+
+	var doneCount atomic.Int32
+	rt := &stubRuntime{
+		replyFn: func(_ runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+			time.Sleep(40 * time.Millisecond)
+			doneCount.Add(1)
+			return "ok", nil
+		},
+	}
+
+	eng := NewEngine(Options{
+		Config:  func() *config.Config { return cfg },
+		Runtime: rt,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer eng.Close()
+
+	// Fire two batches for the SAME chat concurrently -> must execute strictly serially (maxInFlight == 1).
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "s1", MessageID: "s1",
+		ChatID: "same-chat", SenderID: "u1", Kind: channel.KindText, Text: "a", OccurredAt: time.Now(),
+	})
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", EventID: "s2", MessageID: "s2",
+		ChatID: "same-chat", SenderID: "u1", Kind: channel.KindText, Text: "b", OccurredAt: time.Now(),
+	})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && doneCount.Load() < 2 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if doneCount.Load() != 2 {
+		t.Fatalf("expected 2 completed turns, got %d", doneCount.Load())
+	}
+	if rt.maxInFlight.Load() != 1 {
+		t.Fatalf("expected strict per-chat serialization (maxInFlight=1), got %d", rt.maxInFlight.Load())
+	}
+}
+
+func TestACLProbabilityReplyAndCooldown(t *testing.T) {
+	cfg := config.Default()
+	cfg.Access.GroupMode = "probability"
+	cfg.Access.ProbabilityReply = config.ProbabilityReplyConfig{
+		Enabled:       true,
+		Probability:   0.3,
+		Cooldown:      config.Duration(3 * time.Minute),
+		AllowedGroups: []string{"grp1@chatroom"},
+	}
+
+	acl := NewACL()
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	roll := 0.1
+	acl.SetTestHooks(func() time.Time { return now }, func() float64 { return roll })
+
+	ev := channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", ChatID: "grp1@chatroom",
+		IsGroup: true, SenderID: "u1", Text: "聊点啥", OccurredAt: now,
+	}
+
+	// First roll 0.1 < 0.3 triggers probability reply.
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); !res.Allowed || res.Reason != "group_probability" {
+		t.Fatalf("expected group_probability hit, got %+v", res)
+	}
+	// Second roll within 3m cooldown must be skipped even with low roll.
+	now = now.Add(1 * time.Minute)
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); res.Allowed {
+		t.Fatalf("expected cooldown to suppress probability reply, got %+v", res)
+	}
+	// After cooldown expires, roll 0.5 >= 0.3 skips; roll 0.2 < 0.3 triggers again.
+	now = now.Add(3 * time.Minute)
+	roll = 0.5
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); res.Allowed {
+		t.Fatalf("expected roll >= probability to skip, got %+v", res)
+	}
+	roll = 0.2
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); !res.Allowed || res.Reason != "group_probability" {
+		t.Fatalf("expected probability hit after cooldown, got %+v", res)
+	}
+	// Group outside allowed_groups never triggers probability reply.
+	evOther := ev
+	evOther.ChatID = "other@chatroom"
+	if res := acl.CheckAdmission(cfg, evOther, runtime.ProfileChatPublic); res.Allowed {
+		t.Fatalf("expected unlisted group denied probability reply, got %+v", res)
+	}
+}

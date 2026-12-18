@@ -1,0 +1,228 @@
+package native
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/media"
+	"wechat-agent-daemon/internal/store"
+)
+
+func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		mu             sync.Mutex
+		ackedCursors   []string
+		seenIdempKeys  []string
+		seenSendBodies []map[string]any
+		sseServed      bool
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" && r.Header.Get("Authorization") != "Bearer native-tok-1" {
+			http.Error(w, `{"error":{"code":"unauthorized","reason":"bad token"}}`, http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/health":
+			w.WriteHeader(http.StatusOK)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc1/connect":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "op-1", "status": "succeeded"})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/events":
+			// Return one image message in catch-up pagination.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{
+						"cursor": "10",
+						"kind":   "message.committed",
+						"payload": map[string]any{
+							"direction": "incoming",
+							"messageId": "m-img-1",
+							"threadId":  "group1@chatroom",
+						},
+					},
+				},
+				"nextCursor": "10",
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/events/stream":
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			mu.Lock()
+			already := sseServed
+			sseServed = true
+			mu.Unlock()
+			if !already {
+				fmt.Fprint(w, ": heartbeat\n\n")
+				fmt.Fprint(w, "id: 11\nevent: message\ndata: {\"cursor\":\"11\",\"kind\":\"message.recalled\",\"payload\":{\"messageId\":\"m-img-1\",\"threadId\":\"group1@chatroom\"}}\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			<-r.Context().Done()
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/messages/m-img-1":
+			selfTrue := true
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":         "m-img-1",
+				"threadId":   "group1@chatroom",
+				"direction":  "incoming",
+				"senderId":   "wxid_alice",
+				"senderName": "Alice",
+				"type":       3,
+				"text":       "",
+				"mentions":   map[string]any{"self": &selfTrue},
+				"quote":      map[string]any{"messageId": "q-1", "state": "recalled", "embeddedText": "should-be-dropped"},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/messages/m-img-1/media":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"assetId": "asset-1", "cached": true, "mimeType": "image/png", "filename": "pic.png"},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/media/asset-1/content":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("fake-png-bytes"))
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc1/consumers/wxagd/ack":
+			var body struct {
+				Cursor string `json:"cursor"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			ackedCursors = append(ackedCursors, body.Cursor)
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc1/uploads":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "up-1"})
+
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc1/sends":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			seenIdempKeys = append(seenIdempKeys, r.Header.Get("Idempotency-Key"))
+			seenSendBodies = append(seenSendBodies, body)
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "send-1", "status": "accepted"})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	sb, err := media.NewSandbox(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("NewSandbox: %v", err)
+	}
+
+	adapter := New(Options{
+		Config: config.NativeChannelConfig{
+			Enabled:        true,
+			BaseURL:        srv.URL,
+			Token:          "native-tok-1",
+			AccountID:      "acc1",
+			ConsumerID:     "wxagd",
+			SSEIdleTimeout: config.Duration(5 * time.Second),
+			EventWindow:    config.Duration(24 * time.Hour),
+		},
+		Store:   st,
+		Sandbox: sb,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+
+	eventsCh := make(chan channel.InboundEvent, 4)
+	if err := adapter.Start(ctx, func(_ context.Context, ev channel.InboundEvent) {
+		eventsCh <- ev
+	}); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer adapter.Close()
+
+	// Expect catch-up image message + SSE recall event.
+	var gotMsg, gotRecall channel.InboundEvent
+	for i := 0; i < 2; i++ {
+		select {
+		case ev := <-eventsCh:
+			if ev.Type == channel.EventMessage {
+				gotMsg = ev
+			} else if ev.Type == channel.EventRecalled {
+				gotRecall = ev
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for native events (received %d)", i)
+		}
+	}
+
+	if gotMsg.MessageID != "m-img-1" || !gotMsg.MentionsSelf || !gotMsg.IsGroup {
+		t.Fatalf("unexpected image message event: %+v", gotMsg)
+	}
+	if gotMsg.Quote == nil || !gotMsg.Quote.Recalled || gotMsg.Quote.Text != "" {
+		t.Fatalf("expected recalled quote text stripped, got %+v", gotMsg.Quote)
+	}
+	if len(gotMsg.Attachments) != 1 || gotMsg.Attachments[0].LocalPath == "" {
+		t.Fatalf("expected downloaded attachment in sandbox, got %+v", gotMsg.Attachments)
+	}
+	if gotRecall.MessageID != "m-img-1" {
+		t.Fatalf("unexpected recall event: %+v", gotRecall)
+	}
+
+	// Verify cursor persisted to store.
+	cur, err := st.GetCursor(ctx, "native", "acc1")
+	if err != nil || cur.Cursor != "11" {
+		t.Fatalf("expected persisted cursor 11, got %+v err=%v", cur, err)
+	}
+
+	// Test SendText & SendImage with Idempotency-Key.
+	res, err := adapter.SendText(ctx, mcp.SendTextRequest{
+		ChatID:         "group1@chatroom",
+		Text:           "hello native",
+		QuoteMessageID: "m-img-1",
+	})
+	if err != nil || res.Status != "accepted" {
+		t.Fatalf("SendText failed: %+v err=%v", res, err)
+	}
+
+	tmpImg := filepath.Join(t.TempDir(), "out.png")
+	_ = os.WriteFile(tmpImg, []byte("png"), 0o600)
+	if _, err := adapter.SendImage(ctx, mcp.SendImageRequest{ChatID: "group1@chatroom", Path: tmpImg}); err != nil {
+		t.Fatalf("SendImage failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenIdempKeys) != 2 || !strings.HasPrefix(seenIdempKeys[0], "wxagd-") || seenIdempKeys[0] == seenIdempKeys[1] {
+		t.Fatalf("expected unique valid Idempotency-Key headers, got %v", seenIdempKeys)
+	}
+	if len(ackedCursors) == 0 {
+		t.Fatalf("expected consumer ack calls")
+	}
+}

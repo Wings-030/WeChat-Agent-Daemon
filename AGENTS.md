@@ -15,8 +15,8 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 - **Stage 0 (Prep) [Done]**: Verify real contracts for `agy` 1.5.32, `agent-wechat-native` v4.10.1, and `weixin_oc`.
 - **Stage 1 (P0) [Done]**: Config/validation, redacting structured logging, static cross-compile, SQLite core store, scoped memory (`global` / `admin_private` / `chat:<id>`, FTS5 + in-memory cosine + fallback).
 - **Stage 2 (P0) [Done]**: `AgentRuntime` + `agy` adapter (isolated `--app-data-dir`, long-lived sessions), two-profile security & hard denylist, nanobanana output bridge, local MCP server.
-- **Stage 3 (P0) [Next]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands, Shadow mode.
-- **Stage 4 (P0)**: Embedded P0 WebUI, memory import tooling and rollout verification.
+- **Stage 3 (P0) [Done]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands, Shadow mode.
+- **Stage 4 (P0) [Next]**: Embedded P0 WebUI, memory import tooling and rollout verification.
 - **Stage 5–6 (P1)**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), native sticker tools (Saved/packs/prepare via `agent-wechat-native`), group enhancements, full admin WebUI, backups/alerts.
 - **Stage 7 (Deferred)**: `codex` and `claude` runtime adapters & per-session CLI routing.
 - **Stage 8 (P2)**: Admin write ops (groups/contacts/moments), CLI fallback, import/export, idle icebreaker.
