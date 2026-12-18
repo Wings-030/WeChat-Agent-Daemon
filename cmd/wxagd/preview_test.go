@@ -17,8 +17,19 @@ func TestBuildPreviewEnvSeedsAllSubsystems(t *testing.T) {
 
 	// Sessions, logs, audits, tasks, pending samples.
 	sessions, err := env.Store.ListChatSessions(ctx)
-	if err != nil || len(sessions) < 5 {
+	if err != nil || len(sessions) != len(previewChats())+1 {
 		t.Fatalf("expected seeded sessions, got %d err=%v", len(sessions), err)
+	}
+	for _, cs := range sessions {
+		history, err := env.Store.ListRecentChatLogs(ctx, cs.Channel, cs.ChatID, 100)
+		if err != nil || len(history) < 2 {
+			t.Fatalf("missing history %s %v", cs.ChatID, err)
+		}
+		for _, msg := range history {
+			if msg.AccountID == "" || msg.MessageID == "" || msg.Direction != "incoming" && msg.Direction != "outgoing" {
+				t.Fatalf("invalid message %+v", msg)
+			}
+		}
 	}
 	logs, err := env.Store.ListRecentChatLogs(ctx, "native", previewNativeOwner, 20)
 	if err != nil || len(logs) < 4 {
@@ -29,7 +40,7 @@ func TestBuildPreviewEnvSeedsAllSubsystems(t *testing.T) {
 		t.Fatalf("expected seeded denied audits, got %d err=%v", len(denied), err)
 	}
 	tasks, err := env.Store.TaskPage(ctx, 0)
-	if err != nil || len(tasks) < 4 {
+	if err != nil || len(tasks) < 12 {
 		t.Fatalf("expected seeded tasks, got %d err=%v", len(tasks), err)
 	}
 	pending, err := env.Store.PendingLearning(ctx)
