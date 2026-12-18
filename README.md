@@ -1,16 +1,23 @@
 # WeChat Agent Daemon
 
-English · [简体中文](README.zh-CN.md)
+English | [Simplified Chinese](README.zh-CN.md)
 
 Run an AI assistant for WeChat on your own Linux machine. It can answer questions in private chats and groups, remember preferences and send scheduled reminders. A built-in web console lets you choose who gets replies, review memories and pause the assistant.
 
 The daemon uses Antigravity CLI (`agy`) for conversations. It stores chat history, memories and tasks locally in SQLite. Prompts and relevant context go to the configured AI service. Optional speech and embedding services also receive the content they process.
 
+## Requirements
+
+WeChat Agent Daemon is a downstream project built on [Agent WeChat](https://github.com/thisnick/agent-wechat). Agent WeChat connects to WeChat and handles messages. This project adds AI replies, memory, scheduling and a web console.
+
+Install both tools yourself before running the installer. Use the same regular Linux account for all three services.
+
+- **Antigravity CLI** (`agy`) runs the AI assistant. Make sure `agy` is on your PATH.
+- **Agent WeChat** (`wx`) provides the Native connection for friends and groups. Follow the [Linux installation guide](https://thisnick.github.io/agent-wechat/start/install/). If the daemon is already running, keep it running. Otherwise, start it with `wx daemon install`.
+
+You also need Git, Go 1.27.4 or later, `flock` and a systemd user session.
+
 ## Install on Linux
-
-Use a regular account with a systemd user session, Git, Go 1.27.4 or later, `flock` and `agy` on your PATH. For group chats, you also need a running `agent-wechat-native` service. Weixin OC alone supports private messages with the linked administrator.
-
-Run these commands **inside the Linux VM**. You can use Windows just for the browser.
 
 ```bash
 git clone https://github.com/Wings-030/WeChat-Agent-Daemon.git
@@ -29,17 +36,17 @@ The installer builds the app, creates a [configuration](configs/config.example.y
    agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
    ```
 
-2. **Open the console** at [http://127.0.0.1:8765](http://127.0.0.1:8765). From Windows, replace `user@VM_IP` with your Linux username and VM address, then leave this PowerShell window open.
+2. **Open the console** at [http://127.0.0.1:8765](http://127.0.0.1:8765). For a remote Linux server, run this command on your computer with your own username and server address. Keep the terminal open.
 
-   ```powershell
-   ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
+   ```bash
+   ssh -N -L 8765:127.0.0.1:8765 user@SERVER_IP
    ```
 
-3. **Change the initial password.** Sign in with `admin` / `wx123456`. Go to **Agent 设置 → 管理员** to change your credentials. Keep the console off the public internet. In **模型与服务**, choose a model and reasoning level available to your CLI account.
-4. **Choose a connection.** Set the reply scope in **回复范围** before you connect. Start with one test chat. Stop any other bot polling the same account.
+3. **Set up the assistant.** Sign in with `admin` / `wx123456`. Under **Agent Settings > Administrator**, change the password and add your WeChat ID. Keep the console off the public internet. Choose an available model and reasoning level under **Models and Services**. Limit replies to a test chat under **Reply Scope**.
+4. **Connect WeChat** from **Overview**. Stop any other bot polling the same account before enabling replies.
 
-   - **Native** supports friends and groups. Set your own WeChat ID under **管理员**. Open `~/.local/share/wxagd/current/config.yaml`. Under `channels.native`, enter the `base_url`, `token` and `account_id` from your Native service, then set `enabled: true`. Restart the service.
-   - **Weixin OC** supports administrator DMs only. Scan the Weixin OC QR code on **总览** to link your account.
+   - **Native** detects the local Agent WeChat service at `http://127.0.0.1:6174` and reuses its local credentials. With the default Linux setup, you do not need to enter an API key. If already signed in, check the detected account. Otherwise, choose **Scan to sign in** or **Create account and scan** and confirm on your phone. If several accounts are available, select the one you want. Click **Enable channel** to start receiving and replying to messages.
+   - **Weixin OC** is an optional channel for private messages with the administrator. Scan its separate QR code to link your account.
 
 5. **Send `/help`** in an allowed chat. In groups, mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
 
