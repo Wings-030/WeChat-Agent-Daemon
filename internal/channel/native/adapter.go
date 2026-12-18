@@ -870,14 +870,14 @@ type nativeMessage struct {
 		All     *bool    `json:"all"`
 	} `json:"mentions"`
 	Quote *struct {
-		ServerID      string          `json:"serverId"`
-		MessageID     string          `json:"messageId"`
-		State         string          `json:"state"`
-		SenderID      string          `json:"senderId"`
-		SenderName    string          `json:"senderName"`
-		EmbeddedText  string          `json:"embeddedText"`
-		EmbeddedImage json.RawMessage `json:"embeddedImage"`
-		Type          int             `json:"type"`
+		ServerID      string `json:"serverId"`
+		MessageID     string `json:"messageId"`
+		State         string `json:"state"`
+		SenderID      string `json:"senderId"`
+		SenderName    string `json:"senderName"`
+		EmbeddedText  string `json:"embeddedText"`
+		EmbeddedImage bool   `json:"embeddedImage"`
+		Type          int    `json:"type"`
 	} `json:"quote"`
 }
 
@@ -999,7 +999,7 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 	if !out.IsFromSelf && a.sandbox != nil && (out.Quote != nil || kind == channel.KindImage || kind == channel.KindVoice || kind == channel.KindFile) {
 		pending := pendingMedia{Duration: m.DurationSec}
 		if m.Quote != nil && !out.Quote.Recalled {
-			pending.Image = m.Quote.EmbeddedImage
+			pending.EmbeddedImage = m.Quote.EmbeddedImage
 			pending.IsImage = m.Quote.Type == 3
 			if m.Quote.MessageID == "" {
 				pending.ServerID = m.Quote.ServerID
@@ -1014,10 +1014,10 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 }
 
 type pendingMedia struct {
-	Duration int
-	ServerID string
-	IsImage  bool
-	Image    json.RawMessage
+	Duration      int
+	ServerID      string
+	IsImage       bool
+	EmbeddedImage bool
 }
 
 func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
@@ -1039,39 +1039,23 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 			q.MessageID = id
 		}
 	}
-	if len(pending.Image) > 0 && string(pending.Image) != "null" {
-		var data []byte
-		if json.Unmarshal(pending.Image, &data) != nil {
-			var embedded struct {
-				Data   []byte `json:"data"`
-				Base64 []byte `json:"base64"`
-			}
-			if json.Unmarshal(pending.Image, &embedded) == nil {
-				data = embedded.Data
-				if len(data) == 0 {
-					data = embedded.Base64
-				}
-			}
+	// Upstream marks a quoted image with a boolean and exposes its bytes through
+	// the reply message's own media routes, not inline in the quote.
+	if pending.EmbeddedImage {
+		if att := a.downloadMessageMedia(ctx, out.MessageID, out.ChatID, channel.KindImage, 0); att.DownloadErr == "" && att.LocalPath != "" {
+			q.ImagePath = att.LocalPath
+			return
 		}
-		if len(data) > 0 && len(data) <= 20<<20 {
-			mimeType := http.DetectContentType(data)
-			if strings.HasPrefix(mimeType, "image/") {
-				q.ImagePath, _ = a.sandbox.SaveBytes(channelName, out.ChatID, guessExtension("", mimeType, channel.KindImage), data)
-				if q.ImagePath != "" {
-					return
-				}
-			}
-		}
-		pending.IsImage = true
 	}
 	if q.MessageID != "" && (pending.IsImage || q.Text == "") {
 		if msg, err := a.GetMessage(ctx, out.ChatID, q.MessageID); err == nil && msg.Type == string(channel.KindImage) {
-			pending.IsImage = true
-			att := a.downloadMessageMedia(ctx, q.MessageID, out.ChatID, channel.KindImage, 0)
-			q.ImagePath = att.LocalPath
+			if att := a.downloadMessageMedia(ctx, q.MessageID, out.ChatID, channel.KindImage, 0); att.DownloadErr == "" && att.LocalPath != "" {
+				q.ImagePath = att.LocalPath
+				return
+			}
 		}
 	}
-	if pending.IsImage && q.ImagePath == "" {
+	if (pending.EmbeddedImage || pending.IsImage) && q.ImagePath == "" {
 		q.Text += "[引用图片下载失败]"
 	}
 }

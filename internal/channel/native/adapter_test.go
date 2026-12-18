@@ -517,9 +517,24 @@ func TestDeferredQuotedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(Options{Sandbox: sb, DeferMedia: true})
+	requestedMedia := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/acc/messages/reply-1/media":
+			requestedMedia <- r.URL.Path
+			_, _ = io.WriteString(w, `{"items":[{"id":"asset-q","kind":"image","variant":"standard","state":"available","contentType":"image/png","filename":"quote.png"}]}`)
+		case "/v1/accounts/acc/media/asset-q/content":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nquoted"))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Sandbox: sb, DeferMedia: true, Config: config.NativeChannelConfig{BaseURL: srv.URL, Token: "tok", AccountID: "acc"}})
 	var msg nativeMessage
-	if err = json.Unmarshal([]byte(`{"id":"m","threadId":"a","type":49,"appMessageType":57,"quote":{"state":"embedded","type":3,"embeddedImage":"iVBORw0KGgo="}}`), &msg); err != nil {
+	if err = json.Unmarshal([]byte(`{"id":"reply-1","threadId":"chat","type":49,"appMessageType":57,"body":"reply","quote":{"serverId":"42","type":3,"state":"embedded","embeddedText":"quoted","embeddedImage":true}}`), &msg); err != nil {
 		t.Fatal(err)
 	}
 	ev := a.convertMessage(t.Context(), nativeEvent{}, msg, "incoming")
@@ -527,9 +542,20 @@ func TestDeferredQuotedImage(t *testing.T) {
 		t.Fatal("premature media handling")
 	}
 	a.ResolveMedia(t.Context(), &ev)
+	if ev.Quote.ImagePath == "" {
+		t.Fatalf("quoted image was not resolved: %+v", ev.Quote)
+	}
 	data, err := os.ReadFile(ev.Quote.ImagePath)
 	if err != nil || http.DetectContentType(data) != "image/png" {
 		t.Fatal(err)
+	}
+	select {
+	case path := <-requestedMedia:
+		if path != "/v1/accounts/acc/messages/reply-1/media" {
+			t.Fatalf("quoted image fetched from %s", path)
+		}
+	default:
+		t.Fatal("reply media route was not used")
 	}
 	msg.Quote.State = "recalled"
 	ev = a.convertMessage(t.Context(), nativeEvent{}, msg, "incoming")
