@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/channel/weixinoc"
@@ -42,6 +43,7 @@ func main() {
 
 func run() error {
 	configPath := flag.String("config", "configs/config.yaml", "path to YAML configuration file")
+	restore := flag.String("restore-backup", "", "offline restore from a local snapshot ID")
 	checkConfig := flag.Bool("check-config", false, "validate configuration and exit")
 	showVersion := flag.Bool("version", false, "print build version and exit")
 	smokePrompt := flag.String("smoke-prompt", "", "run a single isolated agy smoke turn and exit")
@@ -91,6 +93,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	backups := &backup.Manager{Root: filepath.Join(cfg.Daemon.DataDir, "backups"), Paths: [3]string{cfg.Daemon.DBPath, cfg.Daemon.MemoryDBPath, *configPath}}
+	if *restore != "" {
+		return backups.Restore(ctx, *restore)
+	}
 	coreStore, err := store.Open(ctx, cfg.Daemon.DBPath)
 	if err != nil {
 		return fmt.Errorf("open core store: %w", err)
