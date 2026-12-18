@@ -212,6 +212,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
 
 	// Overview & controls
+	mux.HandleFunc("/api/memory/change", s.requireAuth(s.handleMemoryChange))
 	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
 	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
@@ -820,4 +821,33 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"center": center, "pending": pending})
+}
+
+func (s *Server) handleMemoryChange(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		writeJSONError(w, 405, "仅支持 POST")
+		return
+	}
+	if s.memory == nil || r.Header.Get("X-Wxagd-Action") != "memory" {
+		writeJSONError(w, 403, "请求未授权")
+		return
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	dec.DisallowUnknownFields()
+	var change memory.CenterChange
+	if dec.Decode(&change) != nil {
+		writeJSONError(w, 400, "无效的操作")
+		return
+	}
+	err := s.memory.ChangePrivate(r.Context(), pipeline.VerifiedOwner(s.cfgMgr.Get()), change)
+	if errors.Is(err, memory.ErrPendingConfirmation) {
+		writeJSONError(w, 409, "与已有偏好冲突，已暂停召回。请核实并更正原记录。")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, 403, "操作未完成，请核对身份、内容及记录版本")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }

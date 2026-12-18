@@ -102,6 +102,15 @@
         <div class="section-title"><h2>记忆中心</h2><small id="memory-status" role="status"></small></div>
         <p id="memory-owner"></p>
         <form id="memory-form"><input type="search" id="memory-query" maxlength="256" placeholder="搜索授权范围内的记录" aria-label="记忆关键词"><button>查询</button></form>
+        <button id="memory-add" hidden>新增私密记忆</button>
+        <dialog id="memory-dialog">
+          <form id="memory-editor">
+            <h2 id="memory-title"></h2>
+            <p id="memory-hint"></p>
+            <textarea id="memory-content" aria-label="私密记忆正文" rows="5" maxlength="1800" required></textarea>
+            <div class="section-title"><button type="button" id="memory-cancel">取消</button><button id="memory-submit">确认</button></div>
+          </form>
+        </dialog>
         <div id="memory-list"></div>
         <div class="section-title"><button id="memory-prev" disabled>上一页</button><small id="memory-page"></small><button id="memory-next" disabled>下一页</button></div>
       </section>

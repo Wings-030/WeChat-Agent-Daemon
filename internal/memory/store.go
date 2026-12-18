@@ -646,7 +646,7 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 		for _, q := range []string{
 			`INSERT OR REPLACE INTO pending_reset(window,token)
    SELECT window,hex(randomblob(16)) FROM (
-   SELECT window FROM evidence WHERE memory_id=?1 UNION SELECT window FROM disputes WHERE memory_id=?1 UNION SELECT window FROM exposed WHERE memory_id=?1)`,
+   SELECT window FROM evidence WHERE memory_id=?1 AND window NOT LIKE 'webui:%' UNION SELECT window FROM disputes WHERE memory_id=?1 AND window NOT LIKE 'webui:%' UNION SELECT window FROM exposed WHERE memory_id=?1)`,
 			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM disputes WHERE memory_id=?`,
 			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM evidence WHERE memory_id=? AND source_id<>''`,
 			"DELETE FROM memories_fts WHERE memory_id=?",

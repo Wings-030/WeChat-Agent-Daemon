@@ -1,6 +1,9 @@
 package memory
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 type CenterEntry struct {
 	ID, Content, Kind, Previous, Window, Source, Other string
@@ -69,4 +72,47 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 		return Center{}, err
 	}
 	return result, tx.Commit()
+}
+
+type CenterChange struct{ Action, ID, Content, Confirm string }
+
+// ChangePrivate never grants global or group write privileges to the console.
+func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange) error {
+	action := c.Action
+	switch action {
+	case "create", "correct", "forget":
+	default:
+		return ErrScopeForbidden
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO memory_audit(memory_id,action,scope,actor,created_at_ms) VALUES('',?,'webui',?,unixepoch('subsec')*1000)`, "request_"+action, owner); err != nil {
+		return err
+	}
+	if owner == "" {
+		return ErrScopeForbidden
+	}
+	source, err := newMemoryID()
+	if err != nil {
+		return err
+	}
+	a := Audience{Person: owner, Window: "webui:" + key(owner), Source: source, Admin: true, Text: strings.TrimSpace(c.Content)}
+	if action == "forget" {
+		if c.ID == "" || c.Confirm != c.ID || c.Content != "" {
+			return ErrScopeForbidden
+		}
+		access := a.Access()
+		access.writeScopes = map[string]struct{}{a.scope(4): {}}
+		return s.Delete(ctx, access, c.ID, owner)
+	}
+	level, err := a.Level(a.Text)
+	if err != nil || level != 4 || a.Text == "" || c.Confirm != "" {
+		return ErrScopeForbidden
+	}
+	if action == "create" && c.ID == "" {
+		_, err = s.Remember(ctx, a, a.Text)
+	} else if action == "correct" && c.ID != "" {
+		_, err = s.Correct(ctx, a, c.ID, a.Text)
+	} else {
+		return ErrScopeForbidden
+	}
+	return err
 }

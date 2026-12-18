@@ -230,3 +230,7 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 #memory-list p { white-space: pre-wrap; margin: 8px 0; font-size: 16px; }
 #tab-memory { overflow-wrap: anywhere; }
 @media (max-width: 540px) { aside nav { flex-wrap: wrap; } aside nav .tab { width: 50%; } }
+
+#memory-editor textarea { width: 100%; margin-top: 16px; }
+#memory-list button { margin: 12px 8px 0 0; }
+#memory-hint { margin-top: 12px; overflow-wrap: anywhere; }
