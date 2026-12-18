@@ -11,6 +11,7 @@ import (
 
 // DebouncedItem captures one message within a coalesced sender window.
 type DebouncedItem struct {
+	Separate    bool
 	ReceiptID   int64
 	MessageID   string
 	Text        string
@@ -86,6 +87,16 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 	if old := d.pending[key]; old != nil && (old.batch.binding != meta.binding || old.batch.generation != meta.generation) {
 		old.timer.Stop()
 		delete(d.pending, key)
+	}
+	if item.Separate {
+		if old := d.pending[key]; old != nil {
+			old.timer.Stop()
+			delete(d.pending, key)
+			d.Dispatch(old.batch, old.onDue)
+		}
+		meta.Items = []DebouncedItem{item}
+		d.Dispatch(meta, onDue)
+		return
 	}
 	if pb, ok := d.pending[key]; ok {
 		if item.ReceiptID != 0 {

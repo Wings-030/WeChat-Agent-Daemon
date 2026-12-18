@@ -109,6 +109,9 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 	a.mu.Lock()
 	now, randFn := a.now(), a.randFloat
 	a.mu.Unlock()
+	if ev.SenderID != "" && containsTrimmed(cfg.Access.ChaseBot[ev.ChatID], ev.SenderID) {
+		return TriggerResult{Allowed: true, Reason: "chase_bot", CleanText: text}
+	}
 	if ev.MentionsSelf {
 		return TriggerResult{Allowed: true, Reason: "group_mention", CleanText: text}
 	}

@@ -70,6 +70,7 @@ security:
   credential_denylist_patterns: []
 
 access:
+  chase_bot: {} # {"group@chatroom": ["wxid_user"]}
   dm_mode: whitelist            # whitelist | open | disabled
   dm_whitelist: []
   group_mode: mention_or_prefix # mention_or_prefix | probability | disabled
@@ -82,6 +83,9 @@ access:
     allowed_groups: []
 
 pipeline:
+  merge_album: true
+  read_receipt: never # never | on_inbound
+  typing: true
   memory_dm_rounds: 10
   memory_group_messages: 50
   debounce_window: 3s

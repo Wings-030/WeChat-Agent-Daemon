@@ -408,6 +408,24 @@ func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, 
 	return out, nil
 }
 
+// MarkRead uses the observed version once. A stale read must not clear newer messages.
+func (a *Adapter) MarkRead(ctx context.Context, chat string) error {
+	path := fmt.Sprintf("/v1/accounts/%s/threads/%s", url.PathEscape(a.cfg.AccountID), url.PathEscape(chat))
+	raw, err := a.doJSON(ctx, "GET", path, nil, "")
+	if err != nil {
+		return err
+	}
+	var thread struct {
+		ID               string
+		ReadStateVersion string
+	}
+	if json.Unmarshal(raw, &thread) != nil || thread.ID != chat || thread.ReadStateVersion == "" {
+		return fmt.Errorf("native: missing thread version")
+	}
+	_, err = a.doJSON(ctx, "POST", path+"/read-state", map[string]string{"expectedVersion": thread.ReadStateVersion}, newIdempotencyKey("read"))
+	return err
+}
+
 // SendTyping sends best-effort typing indicators on DMs.
 func (a *Adapter) SendTyping(ctx context.Context, chatID string, typing bool) error {
 	if strings.HasSuffix(chatID, "@chatroom") {
@@ -415,7 +433,7 @@ func (a *Adapter) SendTyping(ctx context.Context, chatID string, typing bool) er
 	}
 	path := fmt.Sprintf("/v1/accounts/%s/threads/%s/typing",
 		url.PathEscape(a.cfg.AccountID), url.PathEscape(chatID))
-	_, err := a.doJSON(ctx, http.MethodPut, path, map[string]any{"typing": typing}, "")
+	_, err := a.doJSON(ctx, http.MethodPut, path, map[string]any{"active": typing}, "")
 	return err
 }
 

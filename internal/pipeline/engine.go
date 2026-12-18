@@ -416,6 +416,13 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 		if !e.IsPaused() && e.channels != nil {
 			if ch, ok := e.channels.Get(ev.Channel); ok {
+				if reader, ok := ch.(interface {
+					MarkRead(context.Context, string) error
+				}); ok && cfg.Pipeline.ReadReceipt == "on_inbound" {
+					readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+					_ = reader.MarkRead(readCtx, ev.ChatID)
+					cancel()
+				}
 				if resolver, ok := ch.(channel.MediaResolver); ok {
 					resolver.ResolveMedia(ctx, &ev)
 				}
@@ -499,6 +506,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 
 	// Keep the receipt pending until the batch reaches the Agent.
 	item := DebouncedItem{
+		Separate:    ev.Kind == channel.KindImage && !cfg.Pipeline.MergeAlbum,
 		ReceiptID:   ev.ReceiptID,
 		MessageID:   ev.MessageID,
 		Text:        trig.CleanText,
@@ -722,6 +730,21 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		e.finish(ctx, ids)
 		return
 	}
+	if cfg.Pipeline.Typing && !batch.IsGroup && e.channels != nil {
+		if ch, ok := e.channels.Get(batch.Channel); ok {
+			signal := func(active bool) {
+				c, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				_ = ch.SendTyping(c, batch.ChatID, active)
+			}
+			signal(true)
+			defer signal(false)
+		}
+	}
+	if !valid() {
+		e.finish(ctx, ids)
+		return
+	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:               userText,
 		Images:             images,
@@ -754,7 +777,6 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			return
 		}
 		if i > 0 && humanized.Delays[i] > 0 {
-			_ = ch.SendTyping(ctx, batch.ChatID, true)
 			timer := time.NewTimer(humanized.Delays[i])
 			select {
 			case <-ctx.Done():
