@@ -118,6 +118,10 @@ CREATE TABLE schedules(id TEXT PRIMARY KEY, channel TEXT NOT NULL, account TEXT 
 CREATE INDEX schedules_due ON schedules(next_ms) WHERE next_ms>0;
 `}, {version: 4, sql: `
 CREATE TABLE recall_resets(channel TEXT NOT NULL,chat TEXT NOT NULL,token TEXT NOT NULL,PRIMARY KEY(channel,chat));
+`}, {version: 5, sql: `
+ALTER TABLE schedules ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE schedule_runs(seq INTEGER PRIMARY KEY,task TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,started INTEGER NOT NULL,status TEXT NOT NULL);
+CREATE INDEX task_runs ON schedule_runs(task,seq DESC);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {
