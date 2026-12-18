@@ -156,7 +156,7 @@ func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid
 
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
 type ProactiveRequest struct {
-	scheduled *scheduler.Target
+	scheduled *scheduler.Task
 	Channel   string `json:"channel"`
 	ChatID    string `json:"chatId"`
 	Prompt    string `json:"prompt"`
@@ -193,7 +193,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
-		if req.scheduled != nil && !e.taskAllowed(current, *req.scheduled) {
+		if req.scheduled != nil && (!e.taskAllowed(current, req.scheduled.Target) || !e.store.TaskExists(ctx, req.scheduled.ID)) {
 			return false
 		}
 		if current.Admins.MemoryOwner != cfg.Admins.MemoryOwner {
