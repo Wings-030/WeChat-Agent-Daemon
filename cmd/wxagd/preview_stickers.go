@@ -95,6 +95,32 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 	if err := db.SetStickerSettings(ctx, a, settings); err != nil {
 		return err
 	}
+	// Seed recent hit counts so the automatic collection page can show a few
+	// frequently sent stickers with readable counts.
+	for _, plan := range []struct {
+		index int
+		chats map[string]int
+	}{
+		{0, map[string]int{previewNativeOwner: 4, "10001@chatroom": 3, "10002@chatroom": 3}},
+		{2, map[string]int{previewNativeOwner: 5, "10001@chatroom": 5}},
+		{10, map[string]int{"10003@chatroom": 5}},
+		{30, map[string]int{"10005@chatroom": 5}},
+	} {
+		id := stickerID(plan.index)
+		seq := 0
+		for chat, count := range plan.chats {
+			for i := 0; i < count; i++ {
+				seq++
+				if _, err := db.CountSticker(ctx, store.StickerHit{
+					Account: a, Chat: chat, Message: fmt.Sprintf("freq-%02d-%02d", plan.index, seq),
+					Asset: fmt.Sprintf("demo-asset-%02d", plan.index+1), Hash: "demo-hash-" + id,
+					Content: id, At: now.Add(-time.Duration(seq) * time.Hour).Unix(),
+				}, settings); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	on, off, limit, cooldown, recent := true, false, 2, 45, 6
 	policies := map[string]store.StickerPolicy{
 		"":                  {Enabled: &on, Mode: "mixed", Tendency: "normal", Limit: &limit, Cooldown: &cooldown, Recent: &recent},

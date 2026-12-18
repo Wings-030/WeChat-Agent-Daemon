@@ -1,11 +1,18 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/store"
 )
+
+type frequentStickerView struct {
+	ID, Caption, Category string
+	Total, MaxChat, Chats int
+}
 
 func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q native.ManagementRequest) {
 	var err error
@@ -20,7 +27,11 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 	}()
 	switch q.Action {
 	case "analysis":
-		err = s.store.QueueAnalysis(r.Context(), q.Account, q.Message, q.ID)
+		if q.Message == "all" {
+			err = s.queueAllAnalysis(r.Context(), q.Account)
+		} else {
+			err = s.store.QueueAnalysis(r.Context(), q.Account, q.Message, q.ID)
+		}
 	case "sticker_settings", "save_sticker_settings":
 		var p store.StickerSettings
 		if q.Action == "save_sticker_settings" {
@@ -65,7 +76,38 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 				}
 			}
 		}
-		result = map[string]any{"settings": p, "history": history, "jobs": jobs, "total": total, "described": described, "vectors": len(vectors)}
+		frequencies, e := s.store.FrequentStickers(r.Context(), q.Account, p, 24)
+		if e != nil {
+			err = e
+			return
+		}
+		saved := make(map[string]store.Sticker, len(items))
+		for _, x := range items {
+			if !x.Removed {
+				saved[strings.ToLower(x.ID)] = x
+			}
+		}
+		frequent := make([]frequentStickerView, 0, len(frequencies))
+		for _, f := range frequencies {
+			item, ok := saved[strings.ToLower(f.Content)]
+			if !ok {
+				item, ok = saved[strings.ToLower(f.Hash)]
+			}
+			if !ok {
+				continue
+			}
+			frequent = append(frequent, frequentStickerView{
+				ID: item.ID, Caption: item.Caption, Category: item.Category,
+				Total: f.Total, MaxChat: f.MaxChat, Chats: f.Chats,
+			})
+		}
+		embeddingReady := cfg.Enabled && strings.TrimSpace(cfg.BaseURL) != "" &&
+			strings.TrimSpace(cfg.Model) != "" && strings.TrimSpace(cfg.APIKey) != ""
+		result = map[string]any{
+			"settings": p, "history": history, "jobs": jobs, "total": total, "described": described,
+			"vectors": len(vectors), "frequent": frequent, "embeddingReady": embeddingReady,
+			"embeddingModel": cfg.Model, "modelReady": strings.TrimSpace(p.Model) != "",
+		}
 	case "annotate":
 		var items []store.Sticker
 		if err = json.Unmarshal(q.Data, &items); err == nil {
@@ -85,4 +127,37 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		effective, local, err = s.store.StickerPolicy(r.Context(), q.Account, q.ID)
 		result = map[string]any{"effective": effective, "local": local}
 	}
+}
+
+// queueAllAnalysis fills missing descriptions, refreshes missing vectors for
+// described stickers and retries failed jobs with one user action.
+func (s *Server) queueAllAnalysis(ctx context.Context, account string) error {
+	if err := s.store.QueueAnalysis(ctx, account, "describe", ""); err != nil {
+		return err
+	}
+	if err := s.store.QueueAnalysis(ctx, account, "retry", ""); err != nil {
+		return err
+	}
+	emb := s.cfgMgr.Get().Peripherals.Embedding
+	if !emb.Enabled || strings.TrimSpace(emb.BaseURL) == "" ||
+		strings.TrimSpace(emb.Model) == "" || strings.TrimSpace(emb.APIKey) == "" {
+		return nil
+	}
+	items, err := s.store.Saved(ctx, account)
+	if err != nil {
+		return err
+	}
+	vectors, err := s.store.StickerVectors(ctx, account, emb.BaseURL+"#"+emb.Model, items)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Removed || item.Description == "" || len(vectors[item.ID]) > 0 {
+			continue
+		}
+		if err := s.store.QueueAnalysis(ctx, account, "embed", item.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

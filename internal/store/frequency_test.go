@@ -41,3 +41,49 @@ func TestStickerFrequency(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
+	ctx := t.Context()
+	db, e := Open(ctx, ":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	p := StickerSettings{Days: 1, Global: 3, PerChat: 2, Daily: 10}
+	now := time.Now().Unix()
+	seq := 0
+	add := func(hash, content string, at int64, chats ...string) {
+		for _, chat := range chats {
+			seq++
+			h := StickerHit{Account: "a", Chat: chat, Hash: hash, Content: content,
+				Message: string(rune('a' + seq)), At: at}
+			if ok, e := db.CountSticker(ctx, h, p); e != nil || !ok {
+				t.Fatal(e)
+			}
+		}
+	}
+	add("hash-global", "content-global", now, "one", "two", "three")
+	add("hash-chat", "content-chat", now, "one", "one")
+	add("hash-low", "content-low", now, "one")
+	for _, chat := range []string{"one", "two", "three"} {
+		seq++
+		if _, e := db.db.ExecContext(ctx, "INSERT INTO sticker_hits(account,message,chat,asset,hash,content,at) VALUES(?,?,?,?,?,?,?)",
+			"a", string(rune('a'+seq)), chat, "asset", "hash-old", "content-old", now-48*60*60); e != nil {
+			t.Fatal(e)
+		}
+	}
+
+	got, e := db.FrequentStickers(ctx, "a", p, 10)
+	if e != nil || len(got) != 2 {
+		t.Fatalf("FrequentStickers = %+v, %v", got, e)
+	}
+	if got[0].Hash != "hash-global" || got[0].Total != 3 || got[0].MaxChat != 1 || got[0].Chats != 3 || got[0].Content != "content-global" {
+		t.Fatalf("global threshold result = %+v", got[0])
+	}
+	if got[1].Hash != "hash-chat" || got[1].Total != 2 || got[1].MaxChat != 2 || got[1].Chats != 1 {
+		t.Fatalf("chat threshold result = %+v", got[1])
+	}
+	if one, e := db.FrequentStickers(ctx, "a", p, 1); e != nil || len(one) != 1 {
+		t.Fatalf("limit result = %+v, %v", one, e)
+	}
+}

@@ -103,7 +103,9 @@ func (e *Engine) analysisLoop() {
 					found, err := runtime.DescribeSticker(ctx, settings.Model, original.Image)
 					if err == nil && valid() {
 						success = e.store.MergeDescription(ctx, account, item.ID, found) == nil
-						if success && cfg.Peripherals.Embedding.Enabled && settings.AutoAnalyze {
+						// AutoAnalyze only gates automatic enqueue on sync. A manually
+						// queued description still proceeds to embedding when available.
+						if success && cfg.Peripherals.Embedding.Enabled {
 							_ = e.store.QueueAnalysis(ctx, account, "embed", item.ID)
 						}
 					}
