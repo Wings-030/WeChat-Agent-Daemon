@@ -221,9 +221,10 @@ type PipelineConfig struct {
 
 // PeripheralsConfig configures optional external HTTP helper services.
 type PeripheralsConfig struct {
-	STT       PeripheralHTTPConfig `yaml:"stt"`
-	Embedding PeripheralHTTPConfig `yaml:"embedding"`
-	TTS       TTSConfig            `yaml:"tts"`
+	// STT is accepted only so older configs can load; it is ignored and cleared.
+	STT       *PeripheralHTTPConfig `yaml:"stt,omitempty"`
+	Embedding PeripheralHTTPConfig  `yaml:"embedding"`
+	TTS       TTSConfig             `yaml:"tts"`
 }
 
 // PeripheralHTTPConfig configures an OpenAI-compatible HTTP peripheral.
@@ -328,12 +329,6 @@ func Default() *Config {
 			DelayJitterRatio:     0.2,
 		},
 		Peripherals: PeripheralsConfig{
-			STT: PeripheralHTTPConfig{
-				Enabled: false,
-				BaseURL: "https://api.siliconflow.cn/v1",
-				Model:   "FunAudioLLM/SenseVoiceSmall",
-				Timeout: Duration(20 * time.Second),
-			},
 			Embedding: PeripheralHTTPConfig{
 				Enabled: false,
 				BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -420,6 +415,7 @@ func Parse(data []byte) (*Config, error) {
 			return nil, fmt.Errorf("decode config yaml: %w", err)
 		}
 	}
+	cfg.Peripherals.STT = nil
 	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)
@@ -432,7 +428,6 @@ func (c *Config) Secrets() []string {
 	candidates := []string{
 		c.Channels.Native.NativeToken(),
 		c.Channels.WeixinOC.BotToken,
-		c.Peripherals.STT.APIKey,
 		c.Peripherals.Embedding.APIKey,
 		c.Peripherals.TTS.APIKey,
 		c.WebUI.AdminToken,
@@ -639,7 +634,6 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("pipeline.delay_jitter_ratio must be within [0, 0.5]"))
 	}
 
-	validateHTTPPeripheral(&errs, "peripherals.stt", c.Peripherals.STT)
 	validateHTTPPeripheral(&errs, "peripherals.embedding", c.Peripherals.Embedding)
 	if c.Peripherals.TTS.Enabled {
 		if err := validateEndpointURL("peripherals.tts.base_url", c.Peripherals.TTS.BaseURL, false); err != nil {

@@ -115,9 +115,6 @@ channels:
 daemon:
   data_dir: ` + filepath.ToSlash(dir) + `
 peripherals:
-  stt:
-    enabled: false
-    api_key: super-secret-stt-key
   tts:
     api_key: super-secret-tts-key
 webui:
@@ -297,7 +294,7 @@ webui:
 	}
 	cfgBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if strings.Contains(string(cfgBody), "super-secret-tts-key") || strings.Contains(string(cfgBody), "super-secret-stt-key") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
+	if strings.Contains(string(cfgBody), "super-secret-tts-key") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
 		t.Fatalf("GET /api/config leaked secrets: %s", string(cfgBody))
 	}
 
@@ -316,7 +313,6 @@ webui:
 	tts := peripherals["tts"].(map[string]any)
 	tts["enabled"] = true
 	tts["reference_id"] = "voice-id"
-	peripherals["stt"].(map[string]any)["base_url"] = "https://voice.example/v1"
 	peripherals["embedding"].(map[string]any)["base_url"] = "https://memory.example/v1"
 	putBytes, _ := json.Marshal(map[string]any{"config": cfgResp.Config})
 	putReq, _ := http.NewRequest(http.MethodPut, srv.BaseURL()+"/api/config", bytes.NewReader(putBytes))
@@ -331,7 +327,7 @@ webui:
 		t.Fatal("TTS reload failed")
 	}
 
-	if p := cfgMgr.Get().Peripherals; p.STT.BaseURL != "https://voice.example/v1" || p.Embedding.BaseURL != "https://memory.example/v1" {
+	if p := cfgMgr.Get().Peripherals; p.Embedding.BaseURL != "https://memory.example/v1" {
 		t.Fatal("peripheral base URLs were not saved")
 	}
 	if cfgMgr.Get().Persona.SystemPrompt != "更新后的 Agent 人格" {
@@ -340,10 +336,6 @@ webui:
 	if got := cfgMgr.Get().Runtime.IdleProcessTTL.Std(); got != 45*time.Minute {
 		t.Fatalf("expected idle_process_ttl 45m, got %s", got)
 	}
-	if cfgMgr.Get().Peripherals.STT.APIKey != "super-secret-stt-key" {
-		t.Fatalf("expected untouched STT API key preserved after blank submit")
-	}
-
 	// 6. Emergency pause / resume toggles pipeline state.
 	resp, _ = client.Post(srv.BaseURL()+"/api/control/pause", "application/json", nil)
 	resp.Body.Close()

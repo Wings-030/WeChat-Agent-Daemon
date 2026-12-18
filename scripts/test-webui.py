@@ -49,7 +49,7 @@ def exercise(browser, url, width, height):
     family.select_option(label="Gemini 4 Carbon")
     expect(loc("#cfg-agy-model-effort option")).to_have_count(3)
     page.click("#discard")
-    for key in ["stt-key", "tts-api-key", "emb-key"]:
+    for key in ["tts-api-key", "emb-key"]:
         expect(loc("#cfg-" + key)).to_have_value("")
     page.click('[data-group="2"]')
     expect(loc("#cfg-prob-value")).to_have_value("20" if width==390 else "12.5")

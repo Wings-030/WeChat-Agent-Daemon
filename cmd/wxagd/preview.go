@@ -328,7 +328,7 @@ pipeline:
     会议提醒: 简短提醒 15 分钟后开会，提前准备好资料。
   commands:
     /hours: 工作日 09:30–18:30 在线，其他时间看到消息会第一时间回复。
-    /about: 本机个人微信助手，支持日常问答、语音转写、记忆管理与定时提醒。
+    /about: 本机个人微信助手，支持日常问答、语音回复、记忆管理与定时提醒。
   debounce_window: 3s
   max_bubbles: 4
   long_text_threshold: 250
@@ -340,12 +340,6 @@ pipeline:
   delay_jitter_ratio: 0.2
 
 peripherals:
-  stt:
-    enabled: true
-    base_url: https://api.siliconflow.cn/v1
-    api_key: demo-stt-placeholder
-    model: FunAudioLLM/SenseVoiceSmall
-    timeout: 20s
   embedding:
     enabled: true
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
@@ -488,8 +482,8 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	chatLogs := []store.ChatLog{
 		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-101", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "text", Content: "帮我记一下，下周二下午两点半去牙科复诊，提前半小时提醒我。", OccurredAt: now.Add(-90 * time.Minute)},
 		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-102", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "记好啦，已经存入你的私密记忆并设好下周二 14:00 的提醒。", OccurredAt: now.Add(-89 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-103", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "voice", Content: "[语音转写] 今晚顺便帮我查下明天上海天气，如果下雨就提醒我带伞。", OccurredAt: now.Add(-25 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-104", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "刚查了下，明天多云转小雨，气温 14~20°C，明早 08:30 我发消息提醒你带伞。", OccurredAt: now.Add(-24 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-103", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "voice", Content: "[语音消息（8秒）]", OccurredAt: now.Add(-25 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-104", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "听完啦，明天上海多云转小雨，气温 14~20°C，明早 08:30 我发消息提醒你带伞。", OccurredAt: now.Add(-24 * time.Minute)},
 		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-105", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "text", Content: "对了，最近控糖了，以后点咖啡只喝无糖美式或燕麦拿铁。", OccurredAt: now.Add(-7 * time.Minute)},
 		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-106", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "收到，已更新你的咖啡偏好记录！", OccurredAt: now.Add(-6 * time.Minute)},
 

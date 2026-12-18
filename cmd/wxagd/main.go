@@ -211,7 +211,6 @@ func run() error {
 		MCP:      mcpSrv,
 		Channels: chRegistry,
 		Sandbox:  sandbox,
-		STT:      buildSTT(cfg),
 		Logger:   logger.With("component", "pipeline"),
 	})
 	defer pipeEngine.Close()
@@ -389,7 +388,6 @@ func run() error {
 			levelVar.Set(lvl)
 		}
 		memStore.SetEmbedder(buildEmbedder(next))
-		pipeEngine.SetSTT(buildSTT(next))
 		pipeEngine.SetConcurrency(next.Runtime.GlobalConcurrency)
 		policyEngine.UpdateConfig(next.Security)
 		imageBridge.UpdateConfig(
@@ -491,18 +489,5 @@ func buildEmbedder(cfg *config.Config) memory.Embedder {
 		embCfg.APIKey,
 		embCfg.Model,
 		embCfg.Timeout.Std(),
-	)
-}
-
-func buildSTT(cfg *config.Config) media.Transcriber {
-	sttCfg := cfg.Peripherals.STT
-	if !sttCfg.Enabled {
-		return nil
-	}
-	return media.NewWhisperSTTClient(
-		sttCfg.BaseURL,
-		sttCfg.APIKey,
-		sttCfg.Model,
-		sttCfg.Timeout.Std(),
 	)
 }

@@ -36,7 +36,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 	}
 
 	var text strings.Builder
-	_, _, e = client.SessionPrompt(ctx, sid, prompt, nil, func(u SessionUpdate) {
+	_, _, e = client.SessionPrompt(ctx, sid, prompt, nil, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" && text.Len() <= 16384 {
 			text.WriteString(u.Text)
 		}

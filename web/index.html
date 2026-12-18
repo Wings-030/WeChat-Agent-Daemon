@@ -536,22 +536,6 @@
                 </div>
                 <button type="button" id="refresh-models">刷新可用模型</button>
                 <div class="row checkbox-inline">
-                  <input id="cfg-stt-enabled" data-path="peripherals.stt.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-stt-enabled">听懂语音消息</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-stt-url">STT 服务地址</label>
-                  <input id="cfg-stt-url" type="url" data-path="peripherals.stt.base_url" data-default="https://api.siliconflow.cn/v1" placeholder="https://api.siliconflow.cn/v1" autocomplete="off">
-                </div>
-                <div class="row field">
-                  <label for="cfg-stt-model">STT 模型 ID</label>
-                  <input id="cfg-stt-model" type="text" data-path="peripherals.stt.model" data-default="FunAudioLLM/SenseVoiceSmall" placeholder="FunAudioLLM/SenseVoiceSmall">
-                </div>
-                <div class="row field">
-                  <label for="cfg-stt-key">STT API Key（留空保持原值）</label>
-                  <input id="cfg-stt-key" data-path="peripherals.stt.api_key" data-default="" type="password" placeholder="已配置时可留空">
-                </div>
-                <div class="row checkbox-inline">
                   <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
                   <label for="cfg-tts-enabled">使用语音回复</label>
                 </div>

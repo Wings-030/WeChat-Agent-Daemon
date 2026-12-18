@@ -232,6 +232,9 @@ func TestHelperACPServer(t *testing.T) {
 				b, _ := json.Marshal(map[string]string{"Description": p.Prompt[1].MimeType + ":" + p.Prompt[1].Data})
 				reply = string(b)
 			}
+			if len(p.Prompt) == 2 && p.Prompt[1].Type == "audio" {
+				reply = fmt.Sprintf("audio=%s:%s", p.Prompt[1].MimeType, p.Prompt[1].Data)
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "session/update",
@@ -307,6 +310,32 @@ func TestStickerOriginalBytes(t *testing.T) {
 		if err != nil || item.Description != mime+":"+base64.StdEncoding.EncodeToString([]byte(raw)) {
 			t.Fatal(mime, item.Description, err)
 		}
+	}
+}
+
+func TestAgySendsAudioPromptBlock(t *testing.T) {
+	cfg := newTestConfig(t.TempDir())
+	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, CommandFactory: fakeCommandFactory("stable_sid", "")})
+	defer a.Close()
+
+	spec := runtime.SessionSpec{
+		Channel:      "native",
+		ChatID:       "voice-chat",
+		SenderID:     "voice-user",
+		Profile:      runtime.ProfileAdminPrivate,
+		SystemPrompt: "persona",
+	}
+	audio := []byte("RIFFfakewav")
+	res, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{
+		Text:  "[语音消息（2秒）]",
+		Audio: []runtime.AudioInput{{MimeType: "audio/wav", Data: audio}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "audio=audio/wav:" + base64.StdEncoding.EncodeToString(audio)
+	if !strings.Contains(res.Text, want) {
+		t.Fatalf("expected audio prompt block %q, got %q", want, res.Text)
 	}
 }
 

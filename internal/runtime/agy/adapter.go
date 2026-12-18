@@ -206,7 +206,7 @@ func (a *Adapter) RunTurn(
 	if spec.Valid != nil && !spec.Valid() {
 		return runtime.TurnResult{}, context.Canceled
 	}
-	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, func(u SessionUpdate) {
+	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, input.Audio, func(u SessionUpdate) {
 		switch u.Type {
 		case "agent_thought_chunk":
 			if onEvent != nil && u.Text != "" {
