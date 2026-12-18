@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"wechat-agent-daemon/internal/config"
@@ -77,6 +79,55 @@ func TestScopedSearchAndRecall(t *testing.T) {
 		_, err := a.NativeAction(t.Context(), mcp.NativeRequest{Tool: "wechat_recall_message", Chat: tc.chat, ID: tc.id, Valid: func() bool { return true }})
 		if (err == nil) != tc.ok {
 			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestNativeAlbumAndSignals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.jpg")
+	if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/accounts/a/") {
+		case "uploads":
+			io.WriteString(w, `{"id":"source"}`)
+		case "sends":
+			var body struct {
+				Kind  string
+				Items []map[string]string
+				AsSet bool
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Kind != "media_batch" || len(body.Items) < 2 || body.AsSet != (len(body.Items) >= 3) {
+				t.Error(body)
+			}
+			io.WriteString(w, `{"id":"job","state":"succeeded"}`)
+		case "threads/c":
+			io.WriteString(w, `{"id":"c","readStateVersion":"version"}`)
+		case "threads/c/read-state", "threads/c/typing":
+			body, _ := io.ReadAll(r.Body)
+			if string(body) != `{"active":true}` && string(body) != `{"expectedVersion":"version"}` {
+				t.Error(string(body))
+			}
+			io.WriteString(w, `{}`)
+		default:
+			t.Error(r.URL)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})
+	ctx := t.Context()
+	if err := a.MarkRead(ctx, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SendTyping(ctx, "c", true); err != nil {
+		t.Fatal(err)
+	}
+	item := mcp.NativeMedia{Path: path, Kind: "image"}
+	for _, n := range []int{2, 3} {
+		req := mcp.NativeRequest{Chat: "c", Tool: "wechat_send_media_batch", Media: []mcp.NativeMedia{item, item, item}[:n], Valid: func() bool { return true }}
+		if _, err := a.NativeAction(ctx, req); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

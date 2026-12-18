@@ -392,6 +392,9 @@ func IsPathWithinDir(candidate, baseDir string) (string, bool) {
 		}
 	}
 
+	if hasReparsePoint(absTarget) || hasReparsePoint(absBase) {
+		return "", false
+	}
 	rel, err := filepath.Rel(absBase, absTarget)
 	if err != nil {
 		return "", false

@@ -119,7 +119,7 @@ func (a *Adapter) sendAlbum(ctx context.Context, r mcp.NativeRequest) (mcp.SendR
 	if len(items) == 0 || !r.Valid() {
 		return mcp.SendResult{}, context.Canceled
 	}
-	body := map[string]any{"threadId": r.Chat, "kind": "media_batch", "items": items, "asSet": true}
+	body := map[string]any{"threadId": r.Chat, "kind": "media_batch", "items": items, "asSet": len(items) >= 3}
 	if len(items) == 1 {
 		body = map[string]any{"threadId": r.Chat, "kind": "video", "sourceId": items[0]["sourceId"]}
 	}

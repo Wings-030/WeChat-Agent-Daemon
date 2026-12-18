@@ -9,9 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -404,10 +407,27 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 	}
 	link := filepath.Join(root, "linked")
 	if err := os.Symlink(own, link); err != nil {
-		t.Fatal(err)
+		// Windows without Developer Mode may deny symbolic links. A directory
+		// junction exercises the same redirected-root check without elevation.
+		if goruntime.GOOS != "windows" || !errors.Is(err, syscall.Errno(1314)) {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET | Out-Null`)
+		cmd.Env = append(os.Environ(), "TEST_LINK="+link, "TEST_TARGET="+own)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("junction: %v %s", err, out)
+		}
+		actual, err := os.Stat(filepath.Join(link, "private.png"))
+		expected, statErr := os.Stat(filepath.Join(own, "private.png"))
+		if err != nil || statErr != nil || !os.SameFile(actual, expected) {
+			t.Fatal("invalid junction", err, statErr)
+		}
 	}
 	if _, _, err := b.validateImage(runtime.ProfileChatPublic, "b", "", link, filepath.Join(own, "private.png")); err == nil {
 		t.Fatal("redirected output accepted")
+	}
+	if _, _, err := b.validateImage(runtime.ProfileChatPublic, "b", "", link, filepath.Join(link, "private.png")); err == nil {
+		t.Fatal("redirected output path accepted")
 	}
 }
 
