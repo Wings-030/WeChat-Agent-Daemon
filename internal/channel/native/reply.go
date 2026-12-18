@@ -1,0 +1,42 @@
+package native
+
+import (
+	"context"
+	"encoding/json"
+	"net/url"
+	"strings"
+
+	"wechat-agent-daemon/internal/mcp"
+)
+
+// GroupTarget resolves only identities from the current inbound batch, newest first.
+func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode string, ids []string) (mcp.SendTextRequest, error) {
+	req := mcp.SendTextRequest{ChatID: chat}
+	if !a.cfg.Enabled || account != a.cfg.AccountID || !safeID(chat) || !strings.HasSuffix(chat, "@chatroom") || !safeID(sender) || mode != "quote" && mode != "mention" {
+		return req, denied
+	}
+	raw, e := a.doJSON(ctx, "GET", a.root()+"groups/"+url.PathEscape(chat)+"/members/"+url.PathEscape(sender), nil, "")
+	var lookup struct {
+		GroupID, State string
+		Member         struct{ ID string }
+	}
+	if e != nil || json.Unmarshal(raw, &lookup) != nil || lookup.GroupID != chat || lookup.State != "present" || lookup.Member.ID != sender {
+		return req, denied
+	}
+	for i := len(ids) - 1; i >= 0; i-- {
+		if !safeID(ids[i]) {
+			continue
+		}
+		m, e := a.fetchMessage(ctx, ids[i])
+		if e != nil || m.ID != ids[i] || m.ThreadID != chat || m.Direction != "incoming" || m.SenderID != sender || m.Recall != nil {
+			continue
+		}
+		if mode == "quote" && m.ServerID != "" && m.ServerID != "0" {
+			req.QuoteMessageID = m.ID
+		} else {
+			req.MentionUserIDs = []string{sender}
+		}
+		return req, nil
+	}
+	return req, denied
+}
