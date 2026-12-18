@@ -225,7 +225,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		return ProactiveResult{}, err
 	}
 	authorized := valid
-	valid = func() bool { return authorized() && e.windowReady(ctx, window) }
+	valid = func() bool { return authorized() && e.recallReady(ctx, chName, chatID) && e.windowReady(ctx, window) }
 	defer e.applyForget(ctx, chName, chatID, window)
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
@@ -639,7 +639,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 	defer e.applyForget(ctx, batch.Channel, batch.ChatID, window)
 	valid := func() bool {
-		return e.windowReady(ctx, window) && e.cfgFn().Admins.MemoryOwner == cfg.Admins.MemoryOwner && ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Profile)
+		return e.recallReady(ctx, batch.Channel, batch.ChatID) && e.windowReady(ctx, window) && e.cfgFn().Admins.MemoryOwner == cfg.Admins.MemoryOwner && ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Profile)
 	}
 	if !valid() {
 		e.finish(ctx, ids)

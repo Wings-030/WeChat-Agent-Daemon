@@ -6,6 +6,7 @@ import (
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
 )
 
 func TestTargetedWake(t *testing.T) {
@@ -46,5 +47,40 @@ func TestAlbumBoundary(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("missing batch")
 		}
+	}
+}
+
+func TestRecallFencesWarmSessionAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	path := t.TempDir() + "/db"
+	s, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"gone", "keep"} {
+		if _, err := s.AppendChatLog(ctx, store.ChatLog{Channel: "native", ChatID: "dm", MessageID: id, Direction: "incoming", Content: id, MsgType: "text"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = s.Receive(ctx, store.ChannelCursor{Channel: "native"}, []store.Receipt{{Recall: true, ChatID: "dm", MessageID: "gone"}}, nil, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rt := &stubRuntime{}
+	e := &Engine{store: s, rt: rt}
+	if e.recallReady(ctx, "native", "dm") || !e.recallReady(ctx, "native", "other") {
+		t.Fatal("scope")
+	}
+	if err = e.applyForget(ctx, "native", "dm", ""); err != nil || rt.resetCalls.Load() != 1 || !e.recallReady(ctx, "native", "dm") {
+		t.Fatal(err)
+	}
+	logs, err := s.ListRecentChatLogs(ctx, "native", "dm", 10)
+	if err != nil || len(logs) != 1 || logs[0].Content != "keep" {
+		t.Fatal(logs, err)
 	}
 }

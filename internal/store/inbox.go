@@ -52,6 +52,12 @@ func (s *Store) Receive(ctx context.Context, cur ChannelCursor, records []Receip
 			if _, err = tx.ExecContext(ctx, `DELETE FROM inbound_inbox WHERE channel=? AND account_id=? AND chat_id=? AND message_id=? AND state='pending'`, cur.Channel, cur.AccountID, r.ChatID, r.MessageID); err != nil {
 				return nil, err
 			}
+			// Invalidate a warm CLI history atomically with the cursor. The next
+			// turn rebuilds it from the remaining non-recalled chat log.
+			if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO recall_resets(channel,chat,token)
+ SELECT ?,?,hex(randomblob(16)) WHERE EXISTS(SELECT 1 FROM chat_logs WHERE channel=? AND chat_id=? AND message_id=? AND recalled=0)`, cur.Channel, r.ChatID, cur.Channel, r.ChatID, r.MessageID); err != nil {
+				return nil, err
+			}
 			if _, err = tx.ExecContext(ctx, `UPDATE chat_logs SET recalled=1 WHERE channel=? AND chat_id=? AND message_id=?`, cur.Channel, r.ChatID, r.MessageID); err != nil {
 				return nil, err
 			}
@@ -154,7 +160,10 @@ func (s *Store) LogReceipt(ctx context.Context, id int64, payload []byte, entry 
 	if err != nil {
 		return err
 	}
-	if n > 0 && entry.Content != "" {
+	if n == 0 {
+		return ErrNotFound
+	}
+	if entry.Content != "" {
 		if _, err = appendChatLog(ctx, tx, entry); err != nil {
 			return err
 		}
