@@ -137,6 +137,9 @@ func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
 		t.Fatalf("store.Open: %v", err)
 	}
 	defer st.Close()
+	if err := st.SaveCursor(ctx, store.ChannelCursor{Channel: "native", AccountID: "acc1", Cursor: "9"}); err != nil {
+		t.Fatalf("SaveCursor: %v", err)
+	}
 
 	sb, err := media.NewSandbox(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -255,6 +258,188 @@ func TestNativeDoesNotAckUncommittedEvent(t *testing.T) {
 	cursor, err := a.catchUpEvents(ctx, "1", func(context.Context, channel.InboundEvent) { t.Error("uncommitted event dispatched") })
 	if err == nil || cursor != "1" || len(ack) != 0 {
 		t.Fatalf("cursor=%s err=%v acks=%d", cursor, err, len(ack))
+	}
+}
+
+func TestNativeEventCursorStartsAtNewestOnFreshStore(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	streamed := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts":
+			io.WriteString(w, `{"items":[{"id":"acc1","authenticated":true,"connection":"online"}]}`)
+		case "/v1/accounts/acc1/events":
+			q := r.URL.Query()
+			if q.Get("after") == "" {
+				if q.Get("newest") != "true" || q.Get("limit") != "1" {
+					t.Errorf("fresh start must read the newest boundary, got query %s", r.URL.RawQuery)
+					http.Error(w, "bad request", http.StatusBadRequest)
+					return
+				}
+				io.WriteString(w, `{"items":[],"nextCursor":"50"}`)
+				return
+			}
+			if q.Get("after") != "50" {
+				t.Errorf("unexpected catch-up cursor %q", q.Get("after"))
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			io.WriteString(w, `{"items":[],"nextCursor":"50"}`)
+		case "/v1/accounts/acc1/events/stream":
+			if r.URL.Query().Get("after") != "50" {
+				t.Errorf("unexpected stream cursor %q", r.URL.Query().Get("after"))
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, ": connected\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case streamed <- r.URL.Query().Get("after"):
+			default:
+			}
+			<-r.Context().Done()
+		case "/v1/accounts/acc1/consumers/wxagd/ack":
+			io.WriteString(w, `{"cursor":"","messageReadStateChanged":false}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{
+		Config: config.NativeChannelConfig{
+			Enabled:        true,
+			BaseURL:        srv.URL,
+			Token:          "tok",
+			AccountID:      "acc1",
+			ConsumerID:     "wxagd",
+			SSEIdleTimeout: config.Duration(5 * time.Second),
+			EventWindow:    config.Duration(24 * time.Hour),
+		},
+		Store:  db,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err := a.Start(ctx, func(context.Context, channel.InboundEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = a.Close()
+	}()
+	select {
+	case got := <-streamed:
+		if got != "50" {
+			t.Fatalf("stream started at %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for stream after newest boundary")
+	}
+	cur, err := db.GetCursor(context.Background(), "native", "acc1")
+	if err != nil || cur.Cursor != "50" {
+		t.Fatalf("expected persisted boundary 50, got %+v err=%v", cur, err)
+	}
+}
+
+func TestNativeEventCursorExpiryMovesToNewest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SaveCursor(ctx, store.ChannelCursor{Channel: "native", AccountID: "acc1", Cursor: "5"}); err != nil {
+		t.Fatal(err)
+	}
+	streamed := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts":
+			io.WriteString(w, `{"items":[{"id":"acc1","authenticated":true,"connection":"online"}]}`)
+		case "/v1/accounts/acc1/events":
+			q := r.URL.Query()
+			switch q.Get("after") {
+			case "5":
+				w.WriteHeader(http.StatusGone)
+				io.WriteString(w, `{"error":{"code":"event_cursor_expired","reason":"cursor expired"}}`)
+				return
+			case "":
+				if q.Get("newest") != "true" {
+					t.Errorf("missing newest boundary request: %s", r.URL.RawQuery)
+					http.Error(w, "bad request", http.StatusBadRequest)
+					return
+				}
+				io.WriteString(w, `{"items":[{"cursor":"90","kind":"message.committed","data":{}}],"nextCursor":"90"}`)
+				return
+			case "90":
+				io.WriteString(w, `{"items":[],"nextCursor":"90"}`)
+				return
+			default:
+				t.Errorf("unexpected after=%q", q.Get("after"))
+				http.Error(w, "bad request", http.StatusBadRequest)
+			}
+		case "/v1/accounts/acc1/events/stream":
+			if r.URL.Query().Get("after") != "90" {
+				t.Errorf("unexpected stream cursor %q", r.URL.Query().Get("after"))
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, ": connected\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case streamed <- r.URL.Query().Get("after"):
+			default:
+			}
+			<-r.Context().Done()
+		case "/v1/accounts/acc1/consumers/wxagd/ack":
+			io.WriteString(w, `{"cursor":"","messageReadStateChanged":false}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{
+		Config: config.NativeChannelConfig{
+			Enabled:        true,
+			BaseURL:        srv.URL,
+			Token:          "tok",
+			AccountID:      "acc1",
+			ConsumerID:     "wxagd",
+			SSEIdleTimeout: config.Duration(5 * time.Second),
+			EventWindow:    config.Duration(24 * time.Hour),
+		},
+		Store:  db,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err := a.Start(ctx, func(context.Context, channel.InboundEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = a.Close()
+	}()
+	select {
+	case got := <-streamed:
+		if got != "90" {
+			t.Fatalf("stream started at %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for stream after cursor reset")
+	}
+	cur, err := db.GetCursor(context.Background(), "native", "acc1")
+	if err != nil || cur.Cursor != "90" {
+		t.Fatalf("expected persisted boundary 90, got %+v err=%v", cur, err)
 	}
 }
 
