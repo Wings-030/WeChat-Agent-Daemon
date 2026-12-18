@@ -2,13 +2,30 @@
 
 English | [Simplified Chinese](README.zh-CN.md)
 
-Run an AI assistant for WeChat on your own Linux machine. It can answer questions in private chats and groups, remember preferences and send scheduled reminders. A built-in web console lets you choose who gets replies, review memories and pause the assistant.
+WeChat Agent Daemon is a self-hosted AI assistant for WeChat on Linux. It is a downstream project built on [Agent WeChat](https://github.com/thisnick/agent-wechat), which connects to WeChat and handles messages. This project uses Antigravity CLI (`agy`) to generate replies and provides a web console for managing the assistant.
 
-The daemon uses Antigravity CLI (`agy`) for conversations. It stores chat history, memories and tasks locally in SQLite. Prompts and relevant context go to the configured AI service. Optional speech and embedding services also receive the content they process.
+## Features
+
+| Feature | What you can do |
+| --- | --- |
+| Chat replies | Choose which friends and groups get replies. In groups, the assistant can wait for a mention or a wake phrase, or occasionally join the conversation on its own. |
+| Assistant settings | Set the tone of replies, choose a model and reasoning level offered by `agy`, and add shortcuts for common answers. |
+| Long-term memory | Search saved facts, explore connections in the interactive memory graph, and correct, forget or export memories. Group replies use only memories the group may see. |
+| Messages and reminders | Preview and edit a draft before sending it. Schedule a one-time reminder or set it to repeat, for example every Monday at 9 a.m. server time. |
+| WeChat management | Use the Native channel to manage contacts, friend requests, labels and stickers, and review past actions. |
+| Optional voice features | Connect speech services to transcribe incoming voice messages and send spoken replies. |
+| Service monitoring | Check channel status and remaining AI quota, review message history, pause automatic replies and schedule backups. |
+
+**Data and privacy.** Chat history, memories and tasks are stored locally in SQLite. The AI service receives prompts and relevant context. Optional speech and embedding services receive the content they process.
+
+## What's new
+
+- **Native sign-in from the console.** The console detects existing local Agent WeChat sessions. You can also scan a QR code, select an account and enable replies without editing the configuration file.
+- **Administrator access in groups.** In allowed Native groups, the assistant checks the sender's WeChat ID on each turn. Administrators can run server commands in the shared chat. Other members keep their usual permissions.
+- **Built-in command list.** The console shows all six built-in commands alongside your custom shortcuts. Send `/help` in WeChat to see the commands available to you.
+- **Linux service scripts.** Install, update or uninstall the service from the command line. If an update fails its startup check, the script restores the previous installation.
 
 ## Requirements
-
-WeChat Agent Daemon is a downstream project built on [Agent WeChat](https://github.com/thisnick/agent-wechat). Agent WeChat connects to WeChat and handles messages. This project adds AI replies, memory, scheduling and a web console.
 
 Install both tools yourself before running the installer. Use the same regular Linux account for all three services.
 
