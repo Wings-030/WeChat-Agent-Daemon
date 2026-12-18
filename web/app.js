@@ -25,97 +25,40 @@
   let liveModels = [];
   let cachedChats = [];
 
-  const EFFORTS = [
-    ["none", "None"],
-    ["minimal", "Minimal"],
-    ["low", "Low"],
-    ["medium", "Medium"],
-    ["high", "High"],
-    ["xhigh", "Extra High"],
-    ["max", "Max"],
-  ];
-  const EFFORT_LABELS = Object.fromEntries(EFFORTS);
-  const EFFORT_ORDER = Object.fromEntries(EFFORTS.map(([k], i) => [k, i]));
-  function splitModelID(id, rawName = "") {
-    const cleanID = String(id || "").trim();
-    let base = cleanID;
-    let effort = "";
-    for (const [key] of EFFORTS) {
-      if (cleanID.toLowerCase().endsWith("-" + key) && cleanID.length > key.length + 1) {
-        base = cleanID.slice(0, -(key.length + 1));
-        effort = key;
-        break;
-      }
-    }
-    let familyName = String(rawName || "").trim();
-    if (familyName) {
-      familyName = familyName
-        .replace(/\s*\((?:extra\s+high|xhigh|high|medium|low|minimal|none|off|max)\)\s*$/i, "")
-        .replace(/\s+(?:extra\s+high|xhigh|high|medium|low|minimal|max)$/i, "")
-        .trim();
-    }
-    if (!familyName) {
-      const tokens = base.split("-").filter(Boolean);
-      const parts = [];
-      for (let i = 0; i < tokens.length; i++) {
-        if (/^\d+$/.test(tokens[i]) && /^\d+$/.test(tokens[i + 1] || "")) {
-          parts.push(tokens[i] + "." + tokens[i + 1]);
-          i++;
-        } else {
-          parts.push(tokens[i].replace(/^[a-z]/, c => c.toUpperCase()));
-        }
-      }
-      familyName = parts.join(" ") || cleanID;
-    }
-    return { id: cleanID, base, effort, familyName };
+  function modelLabel(id) {
+    const model = liveModels.find(m => (m.ID || m.id) === id);
+    return model?.Name || model?.name || id;
   }
 
-  function buildModelFamilies(extraIDs = []) {
+  function buildModelFamilies(selectedID) {
     const families = new Map();
-    const addVariant = (id, rawName = "") => {
-      if (!id) return;
-      const parsed = splitModelID(id, rawName);
-      if (!families.has(parsed.base)) {
-        families.set(parsed.base, { base: parsed.base, name: parsed.familyName, variants: new Map() });
-      }
-      const fam = families.get(parsed.base);
-      if (rawName && fam.name === splitModelID(id, "").familyName) fam.name = parsed.familyName;
-      if (!fam.variants.has(parsed.id)) {
-        fam.variants.set(parsed.id, {
-          id: parsed.id,
-          effort: parsed.effort,
-          effortLabel: EFFORT_LABELS[parsed.effort] || parsed.effort || "默认",
-        });
-      }
-    };
-    for (const item of liveModels) addVariant(item.ID || item.id, item.Name || item.name || "");
-    for (const id of extraIDs.filter(Boolean)) {
-      const parsed = splitModelID(id);
-      if (!families.get(parsed.base)?.variants.has(id)) {
-        addVariant(id);
-        const v = families.get(parsed.base).variants.get(id);
-        v.unavailable = true;
-        v.effortLabel += "（当前配置，未验证）";
-      }
+    for (const item of liveModels) {
+      const id = item.ID || item.id;
+      if (!id) continue;
+      const name = item.Name || item.name || id;
+      // Keep unstructured names intact. Only group variants labelled by the CLI.
+      const parts = name.match(/^(.+?)\s+\(([^()]+)\)$/);
+      const familyName = parts ? parts[1] : name;
+      const key = parts ? "family:" + familyName : "id:" + id;
+      if (!families.has(key)) families.set(key, {base:key, name:familyName, variants:[]});
+      families.get(key).variants.push({id, effort:parts?.[2] || ""});
     }
-    return [...families.values()].map(fam => ({
-      base: fam.base,
-      name: fam.name,
-      variants: [...fam.variants.values()].sort((a, b) =>
-        (EFFORT_ORDER[a.effort] ?? 99) - (EFFORT_ORDER[b.effort] ?? 99) || a.id.localeCompare(b.id)
-      ),
-    }));
+    const result = [...families.values()];
+    if (selectedID && !result.some(f => f.variants.some(v => v.id === selectedID))) {
+      result.push({base:"missing", name:selectedID+"（当前配置，未验证）",
+        variants:[{id:selectedID, effort:"", unavailable:true}]});
+    }
+    return result;
   }
 
   function syncModelPicker(wrap, selectedID, onChange, disabled = false) {
     if (!wrap) return;
     const famSel = wrap.querySelector(".model-family");
     const effSel = wrap.querySelector(".model-effort");
-    const families = buildModelFamilies(selectedID ? [selectedID] : []);
+    const families = buildModelFamilies(selectedID);
     const target = selectedID || families[0]?.variants[0]?.id || "";
-    const parsed = splitModelID(target);
+
     let currentFam = families.find(f => f.variants.some(v => v.id === target))
-      || families.find(f => f.base === parsed.base)
       || families[0];
 
     if (!currentFam) {
@@ -130,7 +73,7 @@
     const fillEfforts = (fam, preferredEffort, initial=false) => {
       const hasEfforts = fam.variants.length > 1 || Boolean(fam.variants[0]?.effort);
       effSel.hidden = !hasEfforts;
-      effSel.replaceChildren(...fam.variants.map(v => Object.assign(new Option(v.effortLabel, v.id),{disabled:!!v.unavailable})));
+      effSel.replaceChildren(...fam.variants.map(v => Object.assign(new Option(v.effort || v.id, v.id),{disabled:!!v.unavailable})));
       const match = fam.variants.find(v => v.id === target && initial)
         || fam.variants.find(v => !v.unavailable && v.effort === preferredEffort)
         || fam.variants.find(v => !v.unavailable)
@@ -139,11 +82,11 @@
       return effSel.value;
     };
 
-    fillEfforts(currentFam, parsed.effort, true);
+    fillEfforts(currentFam, "", true);
     famSel.disabled = effSel.disabled = disabled;
 
     famSel.onchange = () => {
-      const prevEffort = splitModelID(effSel.value).effort;
+      const prevEffort = effSel.selectedOptions[0]?.text;
       const nextFam = families.find(f => f.base === famSel.value) || families[0];
       const nextID = fillEfforts(nextFam, prevEffort);
       onChange?.(nextID);
@@ -169,12 +112,6 @@
       effort.hidden=true;
     }
     return wrap;
-  }
-
-  function modelLabel(id) {
-    if (!id) return "";
-    const parsed = splitModelID(id);
-    return parsed.familyName + (parsed.effort ? " · " + (EFFORT_LABELS[parsed.effort] || parsed.effort) : "");
   }
 
   function chatNameByID(id) {
@@ -241,7 +178,7 @@
     if (!field) return;
     syncModelPicker(
       $("default-model-picker"),
-      field.value || field.dataset.default,
+      field.value,
       nextID => {
         field.value = nextID;
         field.dispatchEvent(new Event("input"));
@@ -357,6 +294,7 @@
     session++;
     clearTasks();
     clearActivity();
+    setMenu(false);
     clearMemory();
     $("memory-form").reset();
     memoryQuery = "";
@@ -401,7 +339,18 @@
   }
   setInterval(tick, 1000);
 
-  $("refresh-models").onclick = () => loadOverview();
+  $("refresh-models").onclick = async () => {
+    const button=$("refresh-models");
+    button.disabled=true;
+    try {
+      const models=await adminPost("models",{});
+      if (!models?.length) throw Error("暂无模型，已保留原清单");
+      liveModels=models;
+      syncModelControls();
+      showToast("已刷新可用模型");
+    } catch (err) { showToast(err.message,true); }
+    finally { button.disabled=false; }
+  };
   function renderQuota(m) {
     const stamp = $("quota-time");
     liveModels = (m.ModelOptions && m.ModelOptions.length)
@@ -1044,6 +993,8 @@
   function clearTasks() {
     taskRequest++;
     $("task-dialog").close();
+    clearTimeout(taskTimer);
+    timeRequest++;
     $("task-form").reset();
     $("task-chat-select").replaceChildren(new Option("手动输入", ""));
     $("task-chat-select").onchange();
@@ -1543,6 +1494,7 @@
     const prompt = mode === "confirm" ? $("draft-text").value : $("proactive-prompt").value.trim();
     if (!chat.value.trim() || !prompt.trim()) return showToast("请选择收件人并填写内容",true);
     const target = $("recipient").textContent, caller = session;
+    if (!mode && !confirm("生成后将直接发给「"+target+"」，Agent 也可能决定不发送。继续吗？")) return;
     const controls = [...$("proactive-form").elements].filter(el=>!el.disabled);
     controls.forEach(el=>el.disabled=true);
     const box = $("proactive-result");
@@ -1827,10 +1779,10 @@
     reset.type = "button";
     reset.className = "reset";
     reset.textContent = "↶";
-    reset.title = field.type === "password" ? "取消密钥更改" : "恢复默认值";
+    reset.title = field.id==="cfg-agy-model" ? "撤销模型更改" : field.type === "password" ? "取消密钥更改" : "恢复默认值";
     reset.setAttribute("aria-label", row.querySelector("label").textContent + " · " + reset.title);
     reset.onclick = () => {
-      assign(field, field.dataset.default);
+      assign(field, field.id==="cfg-agy-model" ? baseline.get(field) : field.dataset.default);
       validate(field);
       updateForm();
     };

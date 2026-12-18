@@ -185,3 +185,10 @@ func (e *Engine) Monitor() runtime.Monitor {
 	}
 	return runtime.Monitor{Stale: true}
 }
+
+func (e *Engine) RefreshModels(ctx context.Context) error {
+	if rt, ok := e.rt.(interface{ RefreshModels(context.Context) error }); ok {
+		return rt.RefreshModels(ctx)
+	}
+	return fmt.Errorf("runtime does not support model refresh")
+}

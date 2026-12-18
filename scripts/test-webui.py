@@ -43,9 +43,34 @@ def exercise(browser, url, token, width, height):
         button.click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     family = loc("#cfg-agy-model-family")
-    family.select_option("gemini-4-carbon")
+    with page.expect_response("**/api/models") as refreshed:
+        page.click("#refresh-models")
+    assert refreshed.value.ok
+    family.select_option(label="Gemini 4 Carbon")
     expect(loc("#cfg-agy-model-effort option")).to_have_count(3)
     page.click("#discard")
+    for key in ["stt-key", "tts-api-key", "emb-key"]:
+        expect(loc("#cfg-" + key)).to_have_value("")
+    page.click('[data-group="2"]')
+    expect(loc("#cfg-prob-value")).to_have_value("20" if width==390 else "12.5")
+    page.uncheck("#cfg-prob-enabled")
+    expect(loc("#cfg-prob-value")).to_be_hidden()
+    page.check("#cfg-prob-enabled")
+    page.fill("#cfg-prob-value", "12.5")
+    page.click('[data-group="3"]')
+    page.fill("#cfg-debounce", "2.5")
+    page.click('[data-group="4"]')
+    page.fill("#cfg-delay-min", "0.37")
+    page.click('[data-group="0"]')
+    page.fill("#cfg-persona-prompt", f"隔离测试人格{width}")
+    with page.expect_response(lambda r: r.url.endswith("/api/config") and r.request.method=="PUT") as saved:
+        page.click("#save")
+    assert saved.value.ok
+    page.click('[data-group="3"]')
+    expect(loc("#speed")).to_have_value("")
+    expect(loc("#cfg-debounce")).to_have_value("2.5")
+    page.click('[data-group="2"]')
+    expect(loc("#cfg-prob-value")).to_have_value("12.5")
     tab("proactive")
     owner = "native|wxid_owner_demo"
     page.select_option("#proactive-chat-select", owner)
