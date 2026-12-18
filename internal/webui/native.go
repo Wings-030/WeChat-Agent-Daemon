@@ -1,0 +1,100 @@
+package webui
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"wechat-agent-daemon/internal/channel/native"
+)
+
+func nativeOrigin(r *http.Request) bool {
+	origin, err := url.Parse(r.Header.Get("Origin"))
+	return err == nil && origin.User == nil && origin.Path == "" && origin.RawQuery == "" && origin.Fragment == "" &&
+		(origin.Scheme == "https" || origin.Scheme == "http" && r.TLS == nil) && strings.EqualFold(origin.Host, r.Host) &&
+		r.Header.Get("Sec-Fetch-Site") != "cross-site" && r.Header.Get("X-Wxagd-Action") == "admin"
+}
+
+func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	reject := func(code int, reason string) {
+		if s.store != nil {
+			s.logAdmin(r, "native_management", false)
+		}
+		writeJSONError(w, code, reason)
+	}
+	if !s.isAuthenticated(r) || r.Method != "POST" || !nativeOrigin(r) {
+		reject(403, "请求未授权")
+		return
+	}
+	var body struct {
+		native.ManagementRequest
+		Upload []byte
+	}
+	limit := int64(65536)
+	if r.URL.Path == "/api/native/upload" {
+		limit = 14 << 20
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(&struct{}{}) != io.EOF {
+		reject(400, "请求格式或大小错误")
+		return
+	}
+	q := body.ManagementRequest
+	q.Image = body.Upload
+	cfg := s.cfgMgr.Get()
+	account := cfg.Channels.Native.AccountID
+	if q.Action == "binding" {
+		writeJSON(w, 200, map[string]any{"account": account, "preview": s.nativeFn == nil, "enabled": cfg.Channels.Native.Enabled})
+		return
+	}
+	if s.nativeFn == nil {
+		switch q.Action {
+		case "contacts":
+			writeJSON(w, 200, map[string]any{"data": map[string]any{"items": []map[string]string{{"id": "preview_friend", "displayName": "预览好友", "remark": "示例联系人"}}}})
+		case "requests", "labels", "stickers":
+			writeJSON(w, 200, map[string]any{"data": map[string]any{"items": []string{}}})
+		case "profile":
+			writeJSON(w, 200, map[string]any{"data": map[string]string{"nickname": "本地预览", "username": "preview"}})
+		case "operations":
+			writeJSON(w, 200, map[string]any{"data": []string{}})
+		default:
+			reject(403, "预览模式不提交微信操作")
+		}
+		return
+	}
+	adapter := s.getNativeAdapter()
+	if adapter == nil || !cfg.Channels.Native.Enabled || account == "" || account != q.Account {
+		reject(409, "Native 账号不可用或已切换")
+		return
+	}
+	auth := native.Authority{Actor: "admin", Entry: "webui", Account: account, Allowed: native.Read | native.Media | native.Send | native.Admin, Valid: func() bool {
+		return s.cfgMgr.Get() == cfg && s.getNativeAdapter() == adapter && s.isAuthenticated(r)
+	}}
+	out, err := adapter.Manage(r.Context(), auth, q)
+	if !auth.Valid() {
+		reject(409, "绑定或登录已变化，请查看操作记录")
+		return
+	}
+	if err != nil {
+		msg := "操作失败，请检查目标和权限"
+		switch err.Error() {
+		case "native result unknown":
+			msg = "结果未知，请查询操作记录，勿重复提交"
+		case "version conflict":
+			msg = "版本冲突，请刷新后再编辑"
+		case "native request rejected":
+			msg = "微信端拒绝了请求"
+		}
+		writeJSONError(w, 409, msg)
+		return
+	}
+	if out.Image != nil {
+		writeJSON(w, 200, map[string]any{"image": out.Image, "mime": http.DetectContentType(out.Image)})
+		return
+	}
+	writeJSON(w, 200, out)
+}

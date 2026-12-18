@@ -237,6 +237,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
 
 	// Proactive messaging
+	mux.HandleFunc("/api/native", s.nativeManagement)
+	mux.HandleFunc("/api/native/upload", s.nativeManagement)
 	mux.HandleFunc("/api/chats", s.requireAuth(s.handleChats))
 	mux.HandleFunc("/api/proactive/send", s.requireAuth(s.handleProactiveSend))
 
