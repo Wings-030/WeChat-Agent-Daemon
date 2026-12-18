@@ -478,15 +478,29 @@ func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler, d
 			}
 			continue
 		}
+		if cursor == "" {
+			cursor, readErr = a.resetCursorToNewest(ctx)
+			if readErr != nil {
+				a.setStatus(false, isAuthErr(readErr), readErr.Error())
+				a.logger.Warn("native event boundary failed; retrying", "backoff", backoff, "error", readErr)
+				if !sleepCtx(ctx, backoff) {
+					return
+				}
+				backoff = minDuration(backoff*2, 30*time.Second)
+				continue
+			}
+			backoff = time.Second
+		}
 		nextCursor, catchErr := a.catchUpEvents(ctx, cursor, handler)
 		if catchErr != nil {
 			if isCursorExpired(catchErr) {
-				a.logger.Warn("native event cursor expired during catch-up; resetting cursor")
-				if err := a.saveCursor(ctx, ""); err != nil {
+				a.logger.Warn("native event cursor expired during catch-up; moving to newest event")
+				if _, err := a.resetCursorToNewest(ctx); err != nil {
 					a.logger.Error("reset native cursor", "error", err)
 					if !sleepCtx(ctx, backoff) {
 						return
 					}
+					backoff = minDuration(backoff*2, 30*time.Second)
 				}
 				continue
 			}
@@ -506,12 +520,13 @@ func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler, d
 			return
 		}
 		if isCursorExpired(streamErr) {
-			a.logger.Warn("native event cursor expired on SSE; resetting cursor")
-			if err := a.saveCursor(ctx, ""); err != nil {
+			a.logger.Warn("native event cursor expired on SSE; moving to newest event")
+			if _, err := a.resetCursorToNewest(ctx); err != nil {
 				a.logger.Error("reset native cursor", "error", err)
 				if !sleepCtx(ctx, backoff) {
 					return
 				}
+				backoff = minDuration(backoff*2, 30*time.Second)
 			}
 			backoff = time.Second
 			continue
@@ -525,6 +540,36 @@ func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler, d
 		}
 		backoff = minDuration(backoff*2, 30*time.Second)
 	}
+}
+
+// resetCursorToNewest starts a fresh consumer at the end of the upstream event
+// log. Upstream rejects the default after=0 once older events have been dropped,
+// so a missing or expired cursor must not be replayed from zero.
+func (a *Adapter) resetCursorToNewest(ctx context.Context) (string, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/events?newest=true&limit=1", url.PathEscape(a.cfg.AccountID))
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return "", err
+	}
+	var page struct {
+		Items      []nativeEvent `json:"items"`
+		NextCursor string        `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return "", fmt.Errorf("native: decode event boundary: %w", err)
+	}
+	cursor := page.NextCursor
+	if cursor == "" && len(page.Items) > 0 {
+		cursor = page.Items[len(page.Items)-1].Cursor
+	}
+	if cursor == "" {
+		cursor = "0"
+	}
+	if err := a.saveCursor(ctx, cursor); err != nil {
+		return "", err
+	}
+	a.ackCursorBestEffort(ctx, cursor)
+	return cursor, nil
 }
 
 func (a *Adapter) catchUpEvents(ctx context.Context, cursor string, handler channel.EventHandler) (string, error) {
