@@ -22,8 +22,11 @@ func TestParseMinimalAppliesDefaultsAndExampleCheck(t *testing.T) {
 	if cfg.Runtime.Agy.BinaryPath != "/root/.local/bin/agy" {
 		t.Fatalf("unexpected default agy binary path: %s", cfg.Runtime.Agy.BinaryPath)
 	}
-	if cfg.Runtime.Agy.PublicAppDataDir == "antigravity-cli" || cfg.Runtime.Agy.AdminAppDataDir == "antigravity-cli" {
-		t.Fatalf("default app_data_dir must not collide with antigravity-cli")
+	if cfg.Runtime.Agy.PublicAppDataDir == "antigravity-cli" {
+		t.Fatalf("default public_app_data_dir must not collide with antigravity-cli")
+	}
+	if cfg.Runtime.Agy.AdminAppDataDir != "antigravity-cli" {
+		t.Fatalf("expected default admin_app_data_dir=antigravity-cli, got %s", cfg.Runtime.Agy.AdminAppDataDir)
 	}
 
 	examplePath := filepath.Join("..", "..", "configs", "config.example.yaml")
@@ -54,11 +57,11 @@ func TestValidateIsolationAndSecurityInvariants(t *testing.T) {
 		want string
 	}{
 		{
-			name: "rejects antigravity-cli app_data_dir",
+			name: "rejects antigravity-cli public_app_data_dir",
 			yaml: `
 runtime:
   agy:
-    admin_app_data_dir: antigravity-cli
+    public_app_data_dir: antigravity-cli
 `,
 			want: "antigravity-cli",
 		},

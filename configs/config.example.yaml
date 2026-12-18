@@ -49,16 +49,17 @@ runtime:
   agy:
     binary_path: /root/.local/bin/agy
     default_model: gemini-4-neon-high
-    # Isolated from /root/.gemini/antigravity-cli so interactive /resume stays clean.
+    # chat_public is strictly isolated from /root/.gemini/antigravity-cli so interactive /resume stays clean.
+    # admin_private defaults to antigravity-cli to share the admin's global CLI login and conversations.
     public_gemini_dir: ./data/agy-public-gemini
     public_app_data_dir: wxagd-public
     public_sandbox_cwd: ./data/sandbox-empty
     admin_gemini_dir: /root/.gemini
-    admin_app_data_dir: wxagd-admin
+    admin_app_data_dir: antigravity-cli
     admin_cwd: /root
     image_output_allowlist:
       - ./data/agy-public-gemini/wxagd-public/brain
-      - /root/.gemini/wxagd-admin/brain
+      - /root/.gemini/antigravity-cli/brain
 
 persona:
   system_prompt: |

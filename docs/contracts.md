@@ -22,7 +22,7 @@
 
 ### 1.2 进程隔离与 OAuth 凭据机制（实测关键发现）
 
-- **OAuth 凭据位置**：`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储于 `<gemini-dir>/<app-data-dir>/` 目录内部，而非共享于 `<gemini-dir>/` 根目录。新建空白 `--app-data-dir` 若未同步凭据或未登录，调用 `session/new` 会返回错误 `-32000 Authentication required`。
+- **OAuth 凭据位置**：`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储于 `<gemini-dir>/<app-data-dir>/` 目录内部，而非共享于 `<gemini-dir>/` 根目录。新建空白 `--app-data-dir` 需通过官方交互命令 `agy acp --gemini-dir <dir> --app-data-dir <name> --login` 完成 Google 登录，否则调用 `session/new` 会返回错误 `-32000 Authentication required`。
 - **物理隔离验证**：使用独立 `--app-data-dir` 后，会话数据库 `conversations/<sessionId>.db`、`brain/<sessionId>/`、`conversation_summaries.db` 均落盘于独立目录，管理员交互目录 `/root/.gemini/antigravity-cli/conversations/` 零写入，彻底不污染 `/resume` 列表。
 - **AppArmor 沙箱降级发现**：目标主机内核开启 `kernel.apparmor_restrict_unprivileged_userns = 1`，导致 `agy acp --sandbox` 终端沙箱不可用并自动降级。因此 **`chat_public` 严禁依赖 `--sandbox` 兜底，必须以 Go 宿主层 `session/request_permission` 默认拒绝为第一安全边界**。
 - **两档启动参数设计**：
@@ -30,7 +30,7 @@
 | 权限档位 | `--gemini-dir` | `--app-data-dir` | 定制加载 | 权限模式 | 工作目录 (`cwd`) |
 | --- | --- | --- | --- | --- | --- |
 | `chat_public` | 独立目录（如 `/var/lib/wxagd/agy-public-gemini`，不含个人 `config/`） | `wxagd-public` | `--include-default-customizations=false` | Go 宿主在 `session/request_permission` 默认拒绝，仅放行白名单工具 | 空沙箱目录 |
-| `admin_private` | `/root/.gemini`（共享管理员个人 Rules/Skills/Plugins） | `wxagd-admin`（与 `antigravity-cli` 隔离） | `--include-default-customizations=true` | `--dangerously-skip-permissions`（Go MCP 层仍强制执行全局硬黑名单） | 管理员配置的工作目录 |
+| `admin_private` | `/root/.gemini`（共享管理员个人 Rules/Skills/Plugins） | `antigravity-cli`（默认共享管理员全局对话与登录态；也可按需改为独立目录） | `--include-default-customizations=true` | `--dangerously-skip-permissions`（Go MCP 层仍强制执行全局硬黑名单） | 管理员配置的工作目录 |
 
 - **`/reset` 缓存清理**：调用 `session/close`（若有活跃会话），并清理 `<gemini-dir>/<app-data-dir>/conversations/<sessionId>.db` 及 `<gemini-dir>/<app-data-dir>/brain/<sessionId>/`。
 
