@@ -93,7 +93,8 @@ func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile r
 	if cfg.Access.GroupMode == "disabled" {
 		return TriggerResult{Allowed: false, Reason: "group_disabled"}
 	}
-	if len(cfg.Access.GroupWhitelist) > 0 && !containsTrimmed(cfg.Access.GroupWhitelist, ev.ChatID) {
+	restricted := cfg.Access.GroupScope == "selected" || (cfg.Access.GroupScope == "" && len(cfg.Access.GroupWhitelist) > 0)
+	if restricted && !containsTrimmed(cfg.Access.GroupWhitelist, ev.ChatID) {
 		return TriggerResult{Allowed: false, Reason: "group_not_whitelisted"}
 	}
 

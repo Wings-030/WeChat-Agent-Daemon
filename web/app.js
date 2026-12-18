@@ -1571,7 +1571,15 @@
       : mode === "probability" ? "群聊模式已包含概率插话。若要停用，请先将群聊模式切换为「@ 或前缀唤醒」，再关闭此开关。"
       : "开启后，未被直接唤醒时也可能回复群消息。";
     $("cfg-prob-enabled-hint").hidden = false;
+    const selectedOnly = $("cfg-group-scope").value === "selected";
+    const dm = $("cfg-dm-mode");
+    const summary = dm.selectedOptions[0]?.text + (dm.value==="whitelist" ? "（"+listItems($("cfg-dm-whitelist")).length+" 位好友）" : "") +
+      " · " + (mode==="disabled" ? "群聊关闭" : selectedOnly ? "仅 "+listItems($("cfg-group-whitelist")).length+" 个指定群" : "所有群") +
+      (probability ? " · 可主动接话" : " · 不主动接话");
+    $("scope-summary").textContent = "保存后：" + summary;
     const visible = {
+      "cfg-group-scope": mode !== "disabled",
+      "cfg-group-whitelist": mode !== "disabled" && selectedOnly,
       "cfg-prob-value": probability,
       "cfg-prob-cooldown": probability,
       "cfg-prob-groups": probability,
@@ -1782,6 +1790,7 @@
   }
 
   function populate({config, secrets}) {
+    config.access.group_scope ||= config.access.group_whitelist?.length ? "selected" : "all";
     renderPresets(config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;
     setOwner(ids?.length === 1 ? ids[0] : "");
@@ -1831,6 +1840,7 @@
       }
       return;
     }
+    if (changes.some(f=>f.dataset.path.startsWith("access.")) && !confirm($("scope-summary").textContent + "。确认修改回复规则？")) return;
     saving = true;
     updateForm();
     try {

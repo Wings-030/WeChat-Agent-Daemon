@@ -180,6 +180,7 @@ type AccessConfig struct {
 	GroupReply       string                 `yaml:"group_reply"`
 	GroupReplies     map[string]string      `yaml:"group_replies"`
 	GroupMode        string                 `yaml:"group_mode"`
+	GroupScope       string                 `yaml:"group_scope,omitempty"`
 	GroupWhitelist   []string               `yaml:"group_whitelist"`
 	WakePrefixes     []string               `yaml:"wake_prefixes"`
 	ProbabilityReply ProbabilityReplyConfig `yaml:"probability_reply"`
@@ -574,6 +575,11 @@ func (c *Config) Validate() error {
 		if !strings.HasSuffix(group, "@chatroom") || strings.TrimSpace(group) != group || mode != "quote" && mode != "mention" {
 			errs = append(errs, errors.New("access.group_replies requires group IDs and quote or mention"))
 		}
+	}
+	switch c.Access.GroupScope {
+	case "", "all", "selected":
+	default:
+		errs = append(errs, errors.New("access.group_scope must be all or selected"))
 	}
 	switch c.Access.GroupMode {
 	case "mention_or_prefix", "probability", "disabled":
