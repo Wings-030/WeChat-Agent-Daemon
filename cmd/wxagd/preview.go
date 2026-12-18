@@ -95,11 +95,27 @@ func (r *previewRuntime) RunTurn(_ context.Context, spec runtime.SessionSpec, in
 	r.mu.Unlock()
 
 	prompt := strings.TrimSpace(input.Text)
+	if _, body, ok := strings.Cut(prompt, "\n"); ok && strings.HasPrefix(prompt, "[管理员手动主动发言指令]") {
+		prompt = strings.TrimSpace(body)
+	}
 	if len([]rune(prompt)) > 36 {
 		prompt = string([]rune(prompt)[:36]) + "…"
 	}
 	sid := fmt.Sprintf("preview-sess-%s-%d", spec.ChatID, n)
-	reply := fmt.Sprintf("好的，已收到你的安排：%s\n\n（预览模式模拟回复：已按当前人设和记忆上下文生成两条自然消息。）", prompt)
+	reply := "收到，" + prompt + "。"
+	switch {
+	case strings.Contains(prompt, "早安"):
+		reply = "早呀，今天出门记得带伞。\n九点半有站会，先吃个早餐吧。"
+	case strings.Contains(prompt, "晚安"):
+		reply = "今天就到这里吧，伸个懒腰，早点休息。\n晚安，明天见 🌙"
+	case strings.Contains(prompt, "开会") || strings.Contains(prompt, "会议"):
+		reply = "再过十五分钟开会，记得带上回归清单。\n有阻塞的需求我们先过一遍。"
+	case strings.Contains(prompt, "桌游"):
+		reply = "周五七点半，还是靠窗那桌。\n阿泽带游戏，还差一位，谁来？"
+	case strings.Contains(prompt, "羽毛球"):
+		reply = "周六下午两点，南山球馆三号场见！"
+	}
+
 	return runtime.TurnResult{
 		SessionID:  sid,
 		Text:       reply,
@@ -281,10 +297,17 @@ access:
   dm_whitelist:
     - wxid_friend_alice
     - wxid_friend_bob
+    - wxid_colleague_lin
+    - wxid_su_design
+    - wxid_fang_qa
+  group_reply: quote
+  group_replies: {"10001@chatroom": mention, "10005@chatroom": mention}
   group_mode: probability
   group_whitelist:
     - 10001@chatroom
     - 10002@chatroom
+    - 10003@chatroom
+    - 10005@chatroom
   wake_prefixes:
     - 小助手
     - 助手
@@ -300,6 +323,8 @@ pipeline:
   presets:
     早安问候: 自然地打个早安招呼，顺便关心一下今天的安排和天气。
     晚安打卡: 用轻松温柔的语气提醒早点休息，别熬夜看手机。
+    桌游邀约: 在群里邀请一位朋友参加周五晚的桌游局。
+    球馆集合: 提醒大家周六一起打羽毛球。
     会议提醒: 简短提醒 15 分钟后开会，提前准备好资料。
   commands:
     /hours: 工作日 09:30–18:30 在线，其他时间看到消息会第一时间回复。
@@ -411,15 +436,7 @@ mcp:
 		name:      "native",
 		accountID: previewNativeAccount,
 		detail:    "SSE 实时流在线 · 延迟 18ms（测试预览）",
-		chats: []mcp.ChatSummary{
-			{ChatID: previewNativeOwner, Name: "林晚星（本人）", IsGroup: false},
-			{ChatID: "wxid_friend_alice", Name: "陈小雨", IsGroup: false},
-			{ChatID: "wxid_friend_bob", Name: "阿泽", IsGroup: false},
-			{ChatID: "wxid_colleague_lin", Name: "林产品", IsGroup: false},
-			{ChatID: "10001@chatroom", Name: "周末桌游小分队", IsGroup: true},
-			{ChatID: "10002@chatroom", Name: "产品研发日常群", IsGroup: true},
-			{ChatID: "10003@chatroom", Name: "咖啡续命协会", IsGroup: true},
-		},
+		chats:     previewChats(),
 	})
 	chRegistry.Register(&previewChannel{
 		name:      "weixinoc",
@@ -461,9 +478,6 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	sessions := []store.ChatSession{
 		{Channel: "native", ChatID: previewNativeOwner, Engine: "agy", Profile: string(runtime.ProfileAdminPrivate), AgentSessionID: "agy-sess-admin-native", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-6 * time.Minute), LastReplyAt: now.Add(-6 * time.Minute)},
 		{Channel: "weixinoc", ChatID: previewOCOwner, Engine: "agy", Profile: string(runtime.ProfileAdminPrivate), AgentSessionID: "agy-sess-admin-oc", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-19 * time.Minute), LastReplyAt: now.Add(-19 * time.Minute)},
-		{Channel: "native", ChatID: "wxid_friend_alice", Engine: "agy", Profile: string(runtime.ProfileChatPublic), AgentSessionID: "agy-sess-pub-alice", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-42 * time.Minute), LastReplyAt: now.Add(-41 * time.Minute)},
-		{Channel: "native", ChatID: "wxid_friend_bob", Engine: "agy", Profile: string(runtime.ProfileChatPublic), AgentSessionID: "agy-sess-pub-bob", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-2 * time.Hour), LastReplyAt: now.Add(-2 * time.Hour)},
-		{Channel: "native", ChatID: "10001@chatroom", Engine: "agy", Profile: string(runtime.ProfileChatPublic), AgentSessionID: "agy-sess-pub-group1", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-27 * time.Minute), LastReplyAt: now.Add(-26 * time.Minute)},
 	}
 	for _, cs := range sessions {
 		if err := env.Store.UpsertChatSession(ctx, cs); err != nil {
@@ -473,23 +487,27 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 
 	// 2. Seed realistic chat history across admin private and public sessions.
 	chatLogs := []store.ChatLog{
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-101", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "inbound", MsgType: "text", Content: "帮我记一下，下周二下午两点半去牙科复诊，提前半小时提醒我。", OccurredAt: now.Add(-90 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-102", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "记好啦，已经存入你的私密记忆并设好下周二 14:00 的提醒。", OccurredAt: now.Add(-89 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-103", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "inbound", MsgType: "voice", Content: "[语音转写] 今晚顺便帮我查下明天上海天气，如果下雨就提醒我带伞。", OccurredAt: now.Add(-25 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-104", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "刚查了下，明天多云转小雨，气温 14~20°C，明早 08:30 我发消息提醒你带伞。", OccurredAt: now.Add(-24 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-105", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "inbound", MsgType: "text", Content: "对了，最近控糖了，以后点咖啡只喝无糖美式或燕麦拿铁。", OccurredAt: now.Add(-7 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-106", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "收到，已更新你的咖啡偏好记录！", OccurredAt: now.Add(-6 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-101", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "text", Content: "帮我记一下，下周二下午两点半去牙科复诊，提前半小时提醒我。", OccurredAt: now.Add(-90 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-102", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "记好啦，已经存入你的私密记忆并设好下周二 14:00 的提醒。", OccurredAt: now.Add(-89 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-103", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "voice", Content: "[语音转写] 今晚顺便帮我查下明天上海天气，如果下雨就提醒我带伞。", OccurredAt: now.Add(-25 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-104", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "刚查了下，明天多云转小雨，气温 14~20°C，明早 08:30 我发消息提醒你带伞。", OccurredAt: now.Add(-24 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-105", SenderID: previewNativeOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "text", Content: "对了，最近控糖了，以后点咖啡只喝无糖美式或燕麦拿铁。", OccurredAt: now.Add(-7 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, MessageID: "m-106", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "收到，已更新你的咖啡偏好记录！", OccurredAt: now.Add(-6 * time.Minute)},
 
-		{Channel: "weixinoc", ChatID: previewOCOwner, MessageID: "m-201", SenderID: previewOCOwner, SenderName: "林晚星", Direction: "inbound", MsgType: "text", Content: "OC 这边能正常收到消息吗？帮我看下本周站会定时任务开着没。", OccurredAt: now.Add(-20 * time.Minute)},
-		{Channel: "weixinoc", ChatID: previewOCOwner, MessageID: "m-202", SenderID: previewOCBot, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "一切正常！工作日 09:00 的站会提醒正在运行中，明早会准时推送。", OccurredAt: now.Add(-19 * time.Minute)},
+		{Channel: "weixinoc", ChatID: previewOCOwner, MessageID: "m-201", SenderID: previewOCOwner, SenderName: "林晚星", Direction: "incoming", MsgType: "text", Content: "OC 这边能正常收到消息吗？帮我看下本周站会定时任务开着没。", OccurredAt: now.Add(-20 * time.Minute)},
+		{Channel: "weixinoc", ChatID: previewOCOwner, MessageID: "m-202", SenderID: previewOCBot, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "一切正常！工作日 09:00 的站会提醒正在运行中，明早会准时推送。", OccurredAt: now.Add(-19 * time.Minute)},
 
-		{Channel: "native", ChatID: "wxid_friend_alice", MessageID: "m-301", SenderID: "wxid_friend_alice", SenderName: "陈小雨", Direction: "inbound", MsgType: "text", Content: "这周六下午有空去打羽毛球吗？", OccurredAt: now.Add(-42 * time.Minute)},
-		{Channel: "native", ChatID: "wxid_friend_alice", MessageID: "m-302", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "周六下午可以呀，老地方南山球馆吗？", OccurredAt: now.Add(-41 * time.Minute)},
+		{Channel: "native", ChatID: "wxid_friend_alice", MessageID: "m-301", SenderID: "wxid_friend_alice", SenderName: "陈小雨", Direction: "incoming", MsgType: "text", Content: "这周六下午有空去打羽毛球吗？", OccurredAt: now.Add(-42 * time.Minute)},
+		{Channel: "native", ChatID: "wxid_friend_alice", MessageID: "m-302", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "周六下午可以呀，老地方南山球馆吗？", OccurredAt: now.Add(-41 * time.Minute)},
 
-		{Channel: "native", ChatID: "10001@chatroom", MessageID: "m-401", SenderID: "wxid_friend_bob", SenderName: "阿泽", Direction: "inbound", MsgType: "text", Content: "@小助手 周末桌游推荐个 4 人德策游戏呗", OccurredAt: now.Add(-27 * time.Minute)},
-		{Channel: "native", ChatID: "10001@chatroom", MessageID: "m-402", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outbound", MsgType: "text", Content: "4 人局推荐《勃艮第城堡》或者《方舟动物园》，节奏紧凑耐玩！", OccurredAt: now.Add(-26 * time.Minute)},
+		{Channel: "native", ChatID: "10001@chatroom", MessageID: "m-401", SenderID: "wxid_friend_bob", SenderName: "阿泽", Direction: "incoming", MsgType: "text", Content: "@小助手 周末桌游推荐个 4 人德策游戏呗", OccurredAt: now.Add(-27 * time.Minute)},
+		{Channel: "native", ChatID: "10001@chatroom", MessageID: "m-402", SenderID: previewNativeAccount, SenderName: "助手", Direction: "outgoing", MsgType: "text", Content: "4 人局推荐《勃艮第城堡》或者《方舟动物园》，节奏紧凑耐玩！", OccurredAt: now.Add(-26 * time.Minute)},
 	}
 	for _, entry := range chatLogs {
+		entry.AccountID = previewNativeAccount
+		if entry.Channel == "weixinoc" {
+			entry.AccountID = previewOCBot
+		}
 		if _, err := env.Store.AppendChatLog(ctx, entry); err != nil {
 			return err
 		}
@@ -695,6 +713,10 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 		if _, err := env.Memory.Remember(ctx, om.aud, om.text); err != nil {
 			return err
 		}
+	}
+
+	if err := seedPreviewScenes(ctx, env, now); err != nil {
+		return err
 	}
 
 	// 7. Seed media sandbox cleanup report by pruning two expired demo temp files.
