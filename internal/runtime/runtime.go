@@ -1,0 +1,130 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"wechat-agent-daemon/internal/store"
+)
+
+// Profile represents the capability tier assigned to a chat turn.
+type Profile string
+
+const (
+	// ProfileChatPublic restricts external contacts and groups to safe chat capabilities.
+	ProfileChatPublic Profile = "chat_public"
+	// ProfileAdminPrivate grants full Antigravity capabilities to admin private DMs.
+	ProfileAdminPrivate Profile = "admin_private"
+)
+
+// EventType classifies streaming runtime events emitted during a turn.
+type EventType string
+
+const (
+	EventThought    EventType = "thought"
+	EventTextDelta  EventType = "text_delta"
+	EventToolCall   EventType = "tool_call"
+	EventToolUpdate EventType = "tool_update"
+	EventPermission EventType = "permission"
+	EventUsage      EventType = "usage"
+	EventDone       EventType = "done"
+	EventError      EventType = "error"
+)
+
+var (
+	// ErrAuthRequired indicates the CLI runtime has no valid login/OAuth credentials.
+	ErrAuthRequired = errors.New("runtime: authentication required")
+	// ErrQuotaExceeded indicates upstream model quota or rate limits were hit.
+	ErrQuotaExceeded = errors.New("runtime: quota exceeded")
+	// ErrSessionClosed indicates the underlying session was closed.
+	ErrSessionClosed = errors.New("runtime: session closed")
+	// ErrSessionNotFound indicates no persisted or active session exists.
+	ErrSessionNotFound = errors.New("runtime: session not found")
+	// ErrTurnTimeout indicates a turn exceeded its configured deadline.
+	ErrTurnTimeout = errors.New("runtime: turn timeout")
+	// ErrProcessExited indicates the CLI child process exited unexpectedly.
+	ErrProcessExited = errors.New("runtime: child process exited")
+	// ErrPermissionDenied indicates a tool invocation was blocked by host policy.
+	ErrPermissionDenied = errors.New("runtime: permission denied")
+)
+
+// MCPServerSpec describes an HTTP MCP server mounted into an Agent session.
+type MCPServerSpec struct {
+	Name    string
+	URL     string
+	Headers map[string]string
+}
+
+// ImageInput carries an inbound image attachment for multimodal turns.
+type ImageInput struct {
+	MimeType string
+	Data     []byte
+}
+
+// SessionSpec identifies the WeChat chat, security tier, and session setup.
+type SessionSpec struct {
+	Channel          string
+	ChatID           string
+	SenderID         string
+	Profile          Profile
+	ModelID          string
+	SystemPrompt     string
+	MediaSandboxDir  string
+	MCPServers       []MCPServerSpec
+	ColdStartHistory []store.ChatLog
+}
+
+// PromptInput provides the user turn text, attachments, and injected contexts.
+type PromptInput struct {
+	Text               string
+	Images             []ImageInput
+	IncrementalContext string
+	MemoryContext      string
+}
+
+// ToolCallSummary captures tool execution and policy decision details for audit
+// and Shadow inspection.
+type ToolCallSummary struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Decision string `json:"decision,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// UsageInfo reports token usage for a turn when provided by the CLI runtime.
+type UsageInfo struct {
+	InputTokens  int64 `json:"inputTokens,omitempty"`
+	OutputTokens int64 `json:"outputTokens,omitempty"`
+	TotalTokens  int64 `json:"totalTokens,omitempty"`
+}
+
+// TurnEvent represents a single streaming notification from AgentRuntime.RunTurn.
+type TurnEvent struct {
+	Type  EventType
+	Text  string
+	Tool  *ToolCallSummary
+	Usage *UsageInfo
+	Err   error
+}
+
+// TurnResult contains the completed output of a single Agent turn.
+type TurnResult struct {
+	SessionID  string
+	Text       string
+	StopReason string
+	ToolCalls  []ToolCallSummary
+	Usage      UsageInfo
+	Duration   time.Duration
+}
+
+// AgentRuntime defines the protocol-agnostic interface for Agent CLI adapters.
+type AgentRuntime interface {
+	Name() string
+	RunTurn(ctx context.Context, spec SessionSpec, input PromptInput, onEvent func(TurnEvent)) (TurnResult, error)
+	ResetSession(ctx context.Context, channel, chatID string) error
+	CancelTurn(ctx context.Context, channel, chatID string) error
+	Close() error
+}

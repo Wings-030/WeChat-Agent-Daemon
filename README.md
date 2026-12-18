@@ -12,7 +12,8 @@
 
 - **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
 - **阶段 1（已完成）**：已完成脱敏日志（`internal/logging`）、配置校验与热重载（`internal/config`）、核心 SQLite 存储（`internal/store`）、作用域隔离混合记忆库（`internal/memory`）、守护进程入口（`cmd/wxagd`）、配置模板与 Linux 静态编译脚本。
-- **阶段 2（下一步）**：实现 `AgentRuntime` 接口、`agy` ACP 运行时适配器、两档权限治理、生图媒体桥接与本地 MCP Server。
+- **阶段 2（已完成，待 `sgroot` 实机冒烟）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 隔离运行时适配器（`internal/runtime/agy`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并在 `cmd/wxagd` 内置 `-smoke-prompt` 冒烟模式。
+- **阶段 3（下一步）**：接入 `agent-wechat-native` 与 `weixin_oc` 双微信渠道、入站 STT 语音转写、防抖/唤醒/概率插话与拟人化输出管线及 试运行模式。
 
 ## 目录规划
 
@@ -60,4 +61,7 @@ go run ./cmd/wxagd -check-config -config configs/config.example.yaml
 
 # Windows → Linux amd64 纯静态交叉编译（输出 dist/wxagd-linux-amd64）
 .\scripts\build-linux.ps1
+
+# 在目标 Linux 主机上运行单轮隔离 agy 冒烟测试（不连接微信渠道）
+./wxagd-linux-amd64 -config configs/config.yaml -smoke-prompt "你好" -smoke-profile chat_public
 ```

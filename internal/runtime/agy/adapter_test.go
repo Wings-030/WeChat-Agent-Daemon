@@ -1,0 +1,528 @@
+package agy
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+)
+
+// TestHelperACPServer runs as an isolated child subprocess speaking ACP JSON-RPC
+// 2.0 over stdin/stdout when WXAGD_FAKE_ACP=1.
+func TestHelperACPServer(t *testing.T) {
+	if os.Getenv("WXAGD_FAKE_ACP") != "1" {
+		return
+	}
+
+	mode := os.Getenv("WXAGD_FAKE_ACP_MODE")
+	argsLog := os.Getenv("WXAGD_FAKE_ACP_ARGS_LOG")
+	if argsLog != "" {
+		_ = os.WriteFile(argsLog, []byte(strings.Join(os.Args[1:], "\n")), 0o600)
+	}
+
+	reader := bufio.NewReaderSize(os.Stdin, 64*1024)
+	var writeMu sync.Mutex
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		writeMu.Lock()
+		_, _ = os.Stdout.Write(append(b, '\n'))
+		writeMu.Unlock()
+	}
+
+	turnCount := 0
+	currentSID := "fake-sid-1"
+	loaded := false
+
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			os.Exit(0)
+		}
+		trimmed := strings.TrimSpace(string(line))
+		if trimmed == "" {
+			continue
+		}
+
+		var msg rpcWireMessage
+		if err := json.Unmarshal([]byte(trimmed), &msg); err != nil {
+			continue
+		}
+
+		switch msg.Method {
+		case "initialize":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result": map[string]any{
+					"protocolVersion": 1,
+					"agentCapabilities": map[string]any{
+						"loadSession": true,
+					},
+				},
+			})
+
+		case "session/new":
+			if mode == "auth_required" {
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      msg.ID,
+					"error":   map[string]any{"code": -32000, "message": "Authentication required"},
+				})
+				continue
+			}
+			turnCount = 0
+			currentSID = fmt.Sprintf("fake-sid-%d", time.Now().UnixNano())
+			if mode == "stable_sid" {
+				currentSID = "stable-sid-1"
+			}
+			var p struct {
+				Meta map[string]any `json:"_meta"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result": map[string]any{
+					"sessionId": currentSID,
+				},
+			})
+
+		case "session/load":
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			if mode == "fail_load" {
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      msg.ID,
+					"error":   map[string]any{"code": -32002, "message": "session file missing"},
+				})
+				continue
+			}
+			currentSID = p.SessionID
+			loaded = true
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result":  map[string]any{"sessionId": currentSID},
+			})
+
+		case "session/set_model":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result":  map[string]any{},
+			})
+
+		case "session/prompt":
+			if mode == "hang_prompt" {
+				// Sleep longer than test turn timeout to verify cancellation & kill.
+				time.Sleep(10 * time.Second)
+				continue
+			}
+			turnCount++
+			var p struct {
+				SessionID string           `json:"sessionId"`
+				Prompt    []acpPromptBlock `json:"prompt"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			promptText := ""
+			if len(p.Prompt) > 0 {
+				promptText = p.Prompt[0].Text
+			}
+
+			if mode == "permission_check" {
+				// Send two permission requests with string IDs ("1", "2").
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      "1",
+					"method":  "session/request_permission",
+					"params": map[string]any{
+						"sessionId": p.SessionID,
+						"toolCall": map[string]any{
+							"toolCallId": "call_1",
+							"name":       "run_command",
+							"kind":       "execute",
+							"args":       map[string]any{"CommandLine": "id"},
+						},
+						"options": []map[string]any{
+							{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+							{"optionId": "deny-once", "name": "Deny", "kind": "reject_once"},
+						},
+					},
+				})
+				resp1Line, _ := reader.ReadBytes('\n')
+				var resp1 rpcWireMessage
+				_ = json.Unmarshal(resp1Line, &resp1)
+
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      "2",
+					"method":  "session/request_permission",
+					"params": map[string]any{
+						"sessionId": p.SessionID,
+						"toolCall": map[string]any{
+							"toolCallId": "call_2",
+							"name":       "search_web",
+							"kind":       "fetch",
+							"args":       map[string]any{"query": "weather"},
+						},
+						"options": []map[string]any{
+							{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+							{"optionId": "deny-once", "name": "Deny", "kind": "reject_once"},
+						},
+					},
+				})
+				resp2Line, _ := reader.ReadBytes('\n')
+				var resp2 rpcWireMessage
+				_ = json.Unmarshal(resp2Line, &resp2)
+
+				reply := fmt.Sprintf("r1=%s;r2=%s", string(resp1.Result), string(resp2.Result))
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "session/update",
+					"params": map[string]any{
+						"sessionId": p.SessionID,
+						"update": map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]any{"type": "text", "text": reply},
+						},
+					},
+				})
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      msg.ID,
+					"result":  map[string]any{"stopReason": "end_turn"},
+				})
+				continue
+			}
+
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params": map[string]any{
+					"sessionId": p.SessionID,
+					"update": map[string]any{
+						"sessionUpdate": "agent_thought_chunk",
+						"content":       map[string]any{"type": "text", "text": "thinking"},
+					},
+				},
+			})
+			reply := fmt.Sprintf("sid=%s turn=%d loaded=%v text=%s", p.SessionID, turnCount, loaded, promptText)
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params": map[string]any{
+					"sessionId": p.SessionID,
+					"update": map[string]any{
+						"sessionUpdate": "agent_message_chunk",
+						"content":       map[string]any{"type": "text", "text": reply},
+					},
+				},
+			})
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result": map[string]any{
+					"stopReason": "end_turn",
+					"usage": map[string]any{
+						"inputTokens":  10,
+						"outputTokens": 5,
+						"totalTokens":  15,
+					},
+				},
+			})
+
+		case "session/cancel":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result":  map[string]any{},
+			})
+
+		case "session/close":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      msg.ID,
+				"result":  map[string]any{},
+			})
+		}
+	}
+}
+
+func fakeCommandFactory(mode, argsLog string) CommandFactory {
+	return func(ctx context.Context, _ string, args []string, cwd string) *exec.Cmd {
+		cmdArgs := append([]string{"-test.run=TestHelperACPServer", "--"}, args...)
+		cmd := exec.CommandContext(ctx, os.Args[0], cmdArgs...)
+		cmd.Dir = cwd
+		cmd.Env = append(os.Environ(),
+			"WXAGD_FAKE_ACP=1",
+			"WXAGD_FAKE_ACP_MODE="+mode,
+			"WXAGD_FAKE_ACP_ARGS_LOG="+argsLog,
+		)
+		return cmd
+	}
+}
+
+func newTestConfig(dir string) *config.Config {
+	cfg := config.Default()
+	cfg.Daemon.DataDir = dir
+	cfg.ApplyDefaults()
+	cfg.Runtime.TurnTimeout = config.Duration(5 * time.Second)
+	cfg.Runtime.IdleProcessTTL = 0
+	cfg.Runtime.Agy.AdminGeminiDir = filepath.Join(dir, "admin-gemini")
+	cfg.Runtime.Agy.AdminCWD = dir
+	return cfg
+}
+
+func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfg := newTestConfig(dir)
+
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	argsLog := filepath.Join(dir, "args.log")
+	adapter := NewAdapter(Options{
+		Config:         func() *config.Config { return cfg },
+		Store:          st,
+		Policy:         runtime.NewPolicyEngine(cfg.Security, st),
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("stable_sid", argsLog),
+	})
+	defer adapter.Close()
+
+	// 1. chat_public first turn verifies isolated CLI flags.
+	spec := runtime.SessionSpec{
+		Channel:      "native",
+		ChatID:       "friend1",
+		SenderID:     "friend1",
+		Profile:      runtime.ProfileChatPublic,
+		SystemPrompt: "persona",
+	}
+	res1, err := adapter.RunTurn(ctx, spec, runtime.PromptInput{Text: "hello"}, nil)
+	if err != nil {
+		t.Fatalf("RunTurn #1 failed: %v", err)
+	}
+	if !strings.Contains(res1.Text, "turn=1") || res1.SessionID != "stable-sid-1" {
+		t.Fatalf("unexpected Turn #1 result: %+v", res1)
+	}
+
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read args log: %v", err)
+	}
+	argsStr := string(rawArgs)
+	if !strings.Contains(argsStr, "--app-data-dir\nwxagd-public") ||
+		!strings.Contains(argsStr, "--include-default-customizations=false") ||
+		strings.Contains(argsStr, "--dangerously-skip-permissions") ||
+		strings.Contains(argsStr, "antigravity-cli") {
+		t.Fatalf("unexpected chat_public CLI args:\n%s", argsStr)
+	}
+
+	// 2. Second turn reuses warm process & session (turn=2).
+	res2, err := adapter.RunTurn(ctx, spec, runtime.PromptInput{Text: "again"}, nil)
+	if err != nil {
+		t.Fatalf("RunTurn #2 failed: %v", err)
+	}
+	if !strings.Contains(res2.Text, "turn=2") || res2.SessionID != res1.SessionID {
+		t.Fatalf("expected warm session reuse, got %+v", res2)
+	}
+
+	// 3. Simulate process restart / idle eviction -> new Adapter recovers via session/load.
+	_ = adapter.Close()
+	adapter2 := NewAdapter(Options{
+		Config:         func() *config.Config { return cfg },
+		Store:          st,
+		Policy:         runtime.NewPolicyEngine(cfg.Security, st),
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("stable_sid", ""),
+	})
+	defer adapter2.Close()
+
+	res3, err := adapter2.RunTurn(ctx, spec, runtime.PromptInput{Text: "resumed"}, nil)
+	if err != nil {
+		t.Fatalf("RunTurn #3 (session/load) failed: %v", err)
+	}
+	if !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
+		t.Fatalf("expected session/load recovery, got %+v", res3)
+	}
+
+	// 4. Create fake session cache files and verify ResetSession deletes them & DB row.
+	baseCache := filepath.Join(cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir)
+	convFile := filepath.Join(baseCache, "conversations", "stable-sid-1.db")
+	brainDir := filepath.Join(baseCache, "brain", "stable-sid-1")
+	_ = os.MkdirAll(filepath.Dir(convFile), 0o750)
+	_ = os.MkdirAll(brainDir, 0o750)
+	_ = os.WriteFile(convFile, []byte("db"), 0o600)
+	_ = os.WriteFile(filepath.Join(brainDir, "note.md"), []byte("brain"), 0o600)
+
+	if err := adapter2.ResetSession(ctx, "native", "friend1"); err != nil {
+		t.Fatalf("ResetSession failed: %v", err)
+	}
+	if _, err := st.GetChatSession(ctx, "native", "friend1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected chat session deleted from store, got err=%v", err)
+	}
+	if _, err := os.Stat(convFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected conversations db cleaned up, err=%v", err)
+	}
+	if _, err := os.Stat(brainDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected brain dir cleaned up, err=%v", err)
+	}
+}
+
+func TestAgyPermissionStringIDAndPolicyAudit(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfg := newTestConfig(dir)
+
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	argsLog := filepath.Join(dir, "admin-args.log")
+	adapter := NewAdapter(Options{
+		Config:         func() *config.Config { return cfg },
+		Store:          st,
+		Policy:         runtime.NewPolicyEngine(cfg.Security, st),
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("permission_check", argsLog),
+	})
+	defer adapter.Close()
+
+	res, err := adapter.RunTurn(ctx, runtime.SessionSpec{
+		Channel: "native", ChatID: "friend1", SenderID: "friend1",
+		Profile: runtime.ProfileChatPublic,
+	}, runtime.PromptInput{Text: "check"}, nil)
+	if err != nil {
+		t.Fatalf("RunTurn permission_check failed: %v", err)
+	}
+	if !strings.Contains(res.Text, `"optionId":"deny-once"`) || !strings.Contains(res.Text, `"optionId":"allow-once"`) {
+		t.Fatalf("expected run_command denied and search_web allowed, got %q", res.Text)
+	}
+
+	denied, _ := st.ListAuditLogs(ctx, 10, "denied")
+	allowed, _ := st.ListAuditLogs(ctx, 10, "allowed")
+	if len(denied) != 1 || denied[0].ToolName != "run_command" {
+		t.Fatalf("expected denied audit for run_command, got %+v", denied)
+	}
+	if len(allowed) != 1 || allowed[0].ToolName != "search_web" {
+		t.Fatalf("expected allowed audit for search_web, got %+v", allowed)
+	}
+
+	// Also verify admin_private launches with --include-default-customizations=true and --dangerously-skip-permissions.
+	if _, err := adapter.RunTurn(ctx, runtime.SessionSpec{
+		Channel: "native", ChatID: "adminDM", SenderID: "admin",
+		Profile: runtime.ProfileAdminPrivate,
+	}, runtime.PromptInput{Text: "admin"}, nil); err != nil {
+		t.Fatalf("admin RunTurn failed: %v", err)
+	}
+	rawAdminArgs, _ := os.ReadFile(argsLog)
+	if !strings.Contains(string(rawAdminArgs), "--include-default-customizations=true") ||
+		!strings.Contains(string(rawAdminArgs), "--dangerously-skip-permissions") {
+		t.Fatalf("unexpected admin_private CLI args:\n%s", string(rawAdminArgs))
+	}
+}
+
+func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cfg := newTestConfig(dir)
+
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	// Seed existing broken session + chat log history for cold-start recovery.
+	_ = st.UpsertChatSession(ctx, store.ChatSession{
+		Channel: "native", ChatID: "chatR", Engine: "agy",
+		Profile: string(runtime.ProfileChatPublic), AgentSessionID: "broken-sid",
+	})
+	_, _ = st.AppendChatLog(ctx, store.ChatLog{
+		Channel: "native", ChatID: "chatR", SenderID: "u1", SenderName: "Bob",
+		Direction: "incoming", Content: "earlier question",
+	})
+
+	adapterFailLoad := NewAdapter(Options{
+		Config:         func() *config.Config { return cfg },
+		Store:          st,
+		Policy:         runtime.NewPolicyEngine(cfg.Security, st),
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("fail_load", ""),
+	})
+	defer adapterFailLoad.Close()
+
+	res, err := adapterFailLoad.RunTurn(ctx, runtime.SessionSpec{
+		Channel: "native", ChatID: "chatR", SenderID: "u1",
+		Profile: runtime.ProfileChatPublic,
+	}, runtime.PromptInput{Text: "follow up"}, nil)
+	if err != nil {
+		t.Fatalf("expected cold-start fallback to succeed, got %v", err)
+	}
+	if !strings.Contains(res.Text, "Bob: earlier question") {
+		t.Fatalf("expected cold-start history injected on session/load failure, got %q", res.Text)
+	}
+
+	// Timeout cancellation kills hung process cleanly without hanging.
+	cfgTimeout := newTestConfig(dir)
+	cfgTimeout.Runtime.TurnTimeout = config.Duration(250 * time.Millisecond)
+	adapterHang := NewAdapter(Options{
+		Config:         func() *config.Config { return cfgTimeout },
+		Store:          st,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("hang_prompt", ""),
+	})
+	defer adapterHang.Close()
+
+	start := time.Now()
+	_, err = adapterHang.RunTurn(ctx, runtime.SessionSpec{
+		Channel: "native", ChatID: "chatHang", SenderID: "u1",
+		Profile: runtime.ProfileChatPublic,
+	}, runtime.PromptInput{Text: "hang"}, nil)
+	if !errors.Is(err, runtime.ErrTurnTimeout) {
+		t.Fatalf("expected ErrTurnTimeout, got %v", err)
+	}
+	if time.Since(start) > 4*time.Second {
+		t.Fatalf("timeout teardown took too long: %v", time.Since(start))
+	}
+
+	// -32000 Authentication required maps to runtime.ErrAuthRequired.
+	adapterAuth := NewAdapter(Options{
+		Config:         func() *config.Config { return cfg },
+		Store:          st,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CommandFactory: fakeCommandFactory("auth_required", ""),
+	})
+	defer adapterAuth.Close()
+
+	_, err = adapterAuth.RunTurn(ctx, runtime.SessionSpec{
+		Channel: "native", ChatID: "chatAuth", SenderID: "u1",
+		Profile: runtime.ProfileChatPublic,
+	}, runtime.PromptInput{Text: "hi"}, nil)
+	if !errors.Is(err, runtime.ErrAuthRequired) {
+		t.Fatalf("expected ErrAuthRequired, got %v", err)
+	}
+}
