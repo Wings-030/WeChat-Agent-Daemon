@@ -5,22 +5,34 @@ import "context"
 type Sample struct {
 	ID                                                    int64
 	Window, Channel, Account, Chat, Sender, Message, Body string
+	Reply                                                 string
 }
 
 func (s *Store) EnqueueSample(ctx context.Context, r Sample) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO learning(window,channel,account,chat,sender,message,body) VALUES(?,?,?,?,?,?,?)`, r.Window, r.Channel, r.Account, r.Chat, r.Sender, r.Message, r.Body)
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO learning(window,channel,account,chat,sender,message,body,reply) VALUES(?,?,?,?,?,?,?,?)`, r.Window, r.Channel, r.Account, r.Chat, r.Sender, r.Message, r.Body, r.Reply)
 	return err
 }
+
+// LearningBatch picks one window whose pending samples reached its threshold.
+// A private chat counts completed rounds only: a round is one inbound message
+// plus the reply that followed it. A group chat counts every valid message.
+// Only completed private rounds are returned for the batch.
 func (s *Store) LearningBatch(ctx context.Context, dm, group int, skip ...string) ([]Sample, error) {
 	args := []any{group, dm}
-	query := `WITH ready AS (
-SELECT window,CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold FROM learning WHERE done=0`
+	filter := ""
 	for _, window := range skip {
-		query += " AND window<>?"
+		filter += " AND window<>?"
 		args = append(args, window)
 	}
-	query += ` GROUP BY window HAVING count(*)>=threshold ORDER BY min(id) LIMIT 1)
-SELECT id,window,channel,account,chat,sender,message,body FROM learning JOIN ready USING(window) WHERE done=0 ORDER BY id LIMIT (SELECT coalesce(max(threshold),0) FROM ready)`
+	query := `WITH ready AS (
+SELECT window, CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold,
+       sum(CASE WHEN chat LIKE '%@chatroom' THEN 1 ELSE (reply<>'') END) AS have
+FROM learning WHERE done=0` + filter + `
+GROUP BY window HAVING have>=threshold ORDER BY min(id) LIMIT 1)
+SELECT l.id,l.window,l.channel,l.account,l.chat,l.sender,l.message,l.body,l.reply
+FROM learning l JOIN ready USING(window)
+WHERE l.done=0 AND (CASE WHEN l.chat LIKE '%@chatroom' THEN 1 ELSE (l.reply<>'') END)=1
+ORDER BY l.id LIMIT (SELECT coalesce(max(threshold),0) FROM ready)`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -29,7 +41,7 @@ SELECT id,window,channel,account,chat,sender,message,body FROM learning JOIN rea
 	var result []Sample
 	for rows.Next() {
 		var r Sample
-		if err := rows.Scan(&r.ID, &r.Window, &r.Channel, &r.Account, &r.Chat, &r.Sender, &r.Message, &r.Body); err != nil {
+		if err := rows.Scan(&r.ID, &r.Window, &r.Channel, &r.Account, &r.Chat, &r.Sender, &r.Message, &r.Body, &r.Reply); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -37,7 +49,7 @@ SELECT id,window,channel,account,chat,sender,message,body FROM learning JOIN rea
 	return result, rows.Err()
 }
 func (s *Store) CompleteSample(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE learning SET done=1,body='' WHERE id=?", id)
+	_, err := s.db.ExecContext(ctx, "UPDATE learning SET done=1,body='',reply='' WHERE id=?", id)
 	return err
 }
 
@@ -48,7 +60,7 @@ func (s *Store) PendingLearning(ctx context.Context) (int, error) {
 }
 
 func (s *Store) DiscardPairSamples(ctx context.Context, v [4]string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE learning SET done=1,body='' WHERE done=0 AND
+	_, err := s.db.ExecContext(ctx, `UPDATE learning SET done=1,body='',reply='' WHERE done=0 AND
  ((channel='native' AND account=? AND sender=?) OR (channel='weixinoc' AND account=? AND sender=?))`, v[0], v[1], v[2], v[3])
 	return err
 }

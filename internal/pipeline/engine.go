@@ -553,7 +553,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	// Admission & trigger rules (DM whitelist / group wake / probability).
 	if ev.IsGroup {
-		e.sample(ctx, ev)
+		e.sample(ctx, ev, "")
 	}
 	// Keep the receipt pending until the batch reaches the Agent.
 	item := DebouncedItem{Kind: ev.Kind, HadQuote: ev.Quote != nil,
@@ -858,7 +858,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker && len(output.Bubbles) > 0 {
 			ev.MessageID = aud.Source
 			ev.Text = aud.Text
-			e.sample(ctx, ev)
+			e.sample(ctx, ev, strings.Join(output.Bubbles, "\n"))
 		}
 		if err := e.store.RecordReply(ctx, batch.Channel, batch.ChatID, through); err != nil {
 			e.logger.Warn("record reply", "error", err)

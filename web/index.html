@@ -488,6 +488,14 @@
                   <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
+                  <label for="cfg-memory-dm">私聊攒多少轮整理一次记忆（一来一回算一轮）</label>
+                  <input id="cfg-memory-dm" data-path="pipeline.memory_dm_rounds" data-default="10" required type="number" min="1" max="1000">
+                </div>
+                <div class="row field">
+                  <label for="cfg-memory-group">群聊攒多少条消息整理一次记忆（每条有效消息算一轮）</label>
+                  <input id="cfg-memory-group" data-path="pipeline.memory_group_messages" data-default="50" required type="number" min="1" max="10000">
+                </div>
+                <div class="row field">
                   <label for="cfg-long-threshold">超过多少字整段发送</label>
                   <input id="cfg-long-threshold" data-path="pipeline.long_text_threshold" data-default="250" type="number" required min="1">
                 </div>
