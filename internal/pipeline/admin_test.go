@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/runtime"
 )
@@ -42,5 +44,18 @@ func TestBoundAdminInstructions(t *testing.T) {
 	b.IsGroup = true
 	if _, ok := adminText(c, b); ok {
 		t.Fatal("group admin")
+	}
+}
+
+func TestForwardInstruction(t *testing.T) {
+	name, q := adminInstruction("合并转发 source dest second,first 记录标题 | 请查收")
+	var f native.Forward
+	if name != "wechat_forward" || q.ID != "dest" || json.Unmarshal(q.Data, &f) != nil || f.Title == nil || *f.Title != "记录标题" || f.Note != "请查收" || len(f.IDs) != 2 || f.IDs[0] != "second" {
+		t.Fatal(name, q, f)
+	}
+	for _, s := range []string{"逐条转发 a b x,x", "逐条转发 a b x 标题 | 尾注", "逐条转发 a b x,", "收到：逐条转发 a b x", "合并转发 a b x\n另一条"} {
+		if n, _ := adminInstruction(s); n != "" {
+			t.Fatal(s)
+		}
 	}
 }

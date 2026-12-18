@@ -21,6 +21,39 @@ func adminInstruction(text string) (string, native.ManagementRequest) {
 	verb, rest, _ := strings.Cut(strings.TrimSpace(text), " ")
 	rest = strings.TrimSpace(rest)
 	switch verb {
+	case "逐条转发", "合并转发":
+		// Source, destination and order come only from the administrator.
+		parts := strings.SplitN(rest, " ", 4)
+		if len(parts) < 3 || parts[0] == "" || parts[1] == "" {
+			return "", q
+		}
+		f := native.Forward{Source: parts[0], Destination: parts[1], IDs: strings.Split(parts[2], ","), Mode: "separate"}
+		if len(f.IDs) > 100 {
+			return "", q
+		}
+		seen := map[string]bool{}
+		for _, id := range f.IDs {
+			if id == "" || seen[id] {
+				return "", q
+			}
+			seen[id] = true
+		}
+		if verb == "合并转发" {
+			f.Mode = "combine"
+		}
+		if len(parts) == 4 {
+			opts := strings.SplitN(parts[3], " | ", 2)
+			if len(opts) == 2 {
+				if f.Mode != "combine" || opts[0] == "" {
+					return "", q
+				}
+				f.Title = &opts[0]
+			}
+			f.Note = opts[len(opts)-1]
+		}
+		q.Action, q.ID = "forward", f.Destination
+		q.Data, _ = json.Marshal(f)
+		return "wechat_forward", q
 	case "通过好友申请":
 		if rest != "" && !strings.ContainsAny(rest, " \t") {
 			q.Action, q.ID = "accept", rest
@@ -109,7 +142,11 @@ func (e *Engine) adminTurn(cfg *config.Config, b DebouncedBatch, valid func() bo
 				return nil, context.Canceled
 			}
 			q = write
-			auth.Allowed |= native.Admin
+			if q.Action == "forward" {
+				auth.Allowed |= native.Send | native.Media
+			} else {
+				auth.Allowed |= native.Admin
+			}
 			if q.Action == "accept" {
 				row, err := adapter.Manage(ctx, auth, native.ManagementRequest{Account: account, Action: "request", ID: q.ID})
 				var candidate struct {
@@ -124,6 +161,16 @@ func (e *Engine) adminTurn(cfg *config.Config, b DebouncedBatch, valid func() bo
 		}
 		result, err := adapter.Manage(ctx, auth, q)
 		if result.Operation != nil {
+			if !allowed() {
+				return nil, context.Canceled
+			}
+			if q.Action == "forward" {
+				var f native.Forward
+				if json.Unmarshal(q.Data, &f) != nil {
+					return nil, context.Canceled
+				}
+				return map[string]any{"operation": result.Operation, "source": f.Source, "destination": f.Destination, "mode": f.Mode, "count": len(f.IDs), "order": f.IDs}, nil
+			}
 			return result.Operation, nil
 		}
 		if err != nil || !allowed() {
