@@ -64,6 +64,31 @@ func parseQuota(raw []byte) ([]runtime.QuotaBucket, error) {
 	return out, nil
 }
 
+func parseModels(raw []byte) ([]string, []runtime.ModelOption) {
+	var ids []string
+	var opts []runtime.ModelOption
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimRight(line, "\r")
+		id, rest, ok := strings.Cut(line, "\t")
+		id = strings.TrimSpace(id)
+		if !ok || id == "" || strings.ContainsAny(id, " /\\") || strings.EqualFold(id, "id") || strings.EqualFold(id, "model") {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		name := strings.TrimSpace(rest)
+		if first, _, hasTab := strings.Cut(name, "\t"); hasTab {
+			name = strings.TrimSpace(first)
+		}
+		ids = append(ids, id)
+		opts = append(opts, runtime.ModelOption{ID: id, Name: name})
+	}
+	return ids, opts
+}
+
 // StartMonitor samples account-level CLI data independently of chat sessions.
 func (a *Adapter) StartMonitor(parent context.Context) func() {
 	ctx, cancel := context.WithCancel(parent)
@@ -92,14 +117,10 @@ func (a *Adapter) StartMonitor(parent context.Context) func() {
 			}
 			a.stats.Unlock()
 			if raw, err := run("models"); err == nil {
-				var models []string
-				for _, line := range strings.Split(string(raw), "\n") {
-					if id, _, ok := strings.Cut(line, "\t"); ok && id != "" && !strings.ContainsAny(id, " /\\") {
-						models = append(models, id)
-					}
-				}
+				ids, opts := parseModels(raw)
 				a.stats.Lock()
-				d.Models = models
+				d.Models = ids
+				d.ModelOptions = opts
 				a.stats.Unlock()
 			}
 			select {
