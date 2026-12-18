@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"wechat-agent-daemon/internal/config"
-	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -198,10 +197,7 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 }
 
 func TestPromptHelpersOmitEmptySections(t *testing.T) {
-	sys := BuildSystemPrompt("你是测试助手", memory.Profile{}, ProfileChatPublic)
-	if strings.Contains(sys, "[Admin profile]") {
-		t.Fatalf("expected empty profile block omitted, got: %s", sys)
-	}
+	sys := BuildSystemPrompt("你是测试助手", ProfileChatPublic)
 	if !strings.Contains(sys, "memory_search") || !strings.Contains(sys, "[SKIP]") {
 		t.Fatalf("unexpected system prompt: %s", sys)
 	}

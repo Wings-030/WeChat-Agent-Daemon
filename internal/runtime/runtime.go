@@ -93,6 +93,11 @@ type PromptInput struct {
 	Text          string
 	Images        []ImageInput
 	MemoryContext string
+	// AdminProfile carries the administrator's long-term profile for this turn
+	// only, so it never invalidates the stable system prompt hash.
+	AdminProfile string
+	// TurnNotes carries per-turn instructions such as the active sticker policy.
+	TurnNotes string
 	// RecoverText merges fallback logs into this turn only if the saved session could not load.
 	RecoverText func([]store.ChatLog) string
 }

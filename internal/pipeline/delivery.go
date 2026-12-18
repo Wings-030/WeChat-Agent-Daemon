@@ -33,6 +33,7 @@ type delivery struct {
 	failed                error
 	stickers              []mcp.SendStickerRequest
 	mode                  string
+	turnNotes             string
 }
 
 func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, account string, valid func() bool, hooks *mcp.TurnHooks) *delivery {
@@ -50,7 +51,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 				if p.Mode != "exact" {
 					hooks.React = d.react
 				}
-				spec.SystemPrompt += fmt.Sprintf("\nYou may decide whether to use sticker tools this turn. Tendency: %s; mode: %s; max: %d. Pass only a brief emotion or scene, never chat text. queued means sent after text. For a sticker-only reply, leave the final text empty; [SKIP] cancels stickers.", p.Tendency, p.Mode, *p.Limit)
+				d.turnNotes = fmt.Sprintf("You may decide whether to use sticker tools this turn. Tendency: %s; mode: %s; max: %d. Pass only a brief emotion or scene, never chat text. queued means sent after text. For a sticker-only reply, leave the final text empty; [SKIP] cancels stickers.", p.Tendency, p.Mode, *p.Limit)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -91,12 +92,17 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	}
 	save()
 	var h mcp.TurnHooks
+	var lastSpec *runtime.SessionSpec
 	start := func() *delivery {
 		h = mcp.TurnHooks{}
-		return e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &h)
+		lastSpec = &runtime.SessionSpec{Channel: "native", ChatID: "chat", SystemPrompt: "stable system prompt"}
+		return e.newDelivery(ctx, lastSpec, "a", func() bool { return true }, &h)
 	}
 	r := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "x"}
 	d := start()
+	if lastSpec.SystemPrompt != "stable system prompt" || !strings.Contains(d.turnNotes, "sticker tools") {
+		t.Fatalf("sticker policy must use per-turn notes, got prompt=%q notes=%q", lastSpec.SystemPrompt, d.turnNotes)
+	}
 	if err = h.React(ctx, mcp.Reaction{}); err != nil {
 		t.Fatal(err)
 	}
