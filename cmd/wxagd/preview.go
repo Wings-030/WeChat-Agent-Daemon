@@ -715,6 +715,9 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 		}
 	}
 
+	if err := seedPreviewStickers(ctx, env, now); err != nil {
+		return err
+	}
 	if err := seedPreviewScenes(ctx, env, now); err != nil {
 		return err
 	}
@@ -745,6 +748,7 @@ func runPreview(ctx context.Context, listenAddr, adminToken string) error {
 	defer env.Close()
 
 	webSrv := webui.NewServer(webui.Options{
+		PreviewNative: env.previewNative,
 		ListenAddr:    listenAddr,
 		AdminToken:    adminToken,
 		Version:       version + "-preview",

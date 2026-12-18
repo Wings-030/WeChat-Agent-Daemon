@@ -914,9 +914,9 @@
         params.set("channel", channel);
         params.set("chat", target);
       }
-      const {rows,account} = await api("/api/activity?" + params);
+      const {rows,account,preview} = await api("/api/activity?" + params);
       if (id !== activityRequest) return;
-      hint.textContent = !rows?.length ? "暂无记录" : chat.hidden ? "最近 " + rows.length + " 条记录" : "仅展示当前管理员私聊的脱敏正文，其他会话仅显示收发信息。";
+      hint.textContent = !rows?.length ? "暂无记录" : chat.hidden ? "最近 " + rows.length + " 条记录" : preview ? "本地预览 · 以下为模拟聊天记录" : "仅展示当前管理员私聊的脱敏正文，其他会话仅显示收发信息。";
       const forward = params.get("channel")==="native" ? nativePanel.forward(account,params.get("chat"),$("forward-controls")) : null;
       for (const row of rows || []) {
         const item = node("article", "", "ops-row");

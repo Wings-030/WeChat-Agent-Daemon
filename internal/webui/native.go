@@ -52,16 +52,26 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"account": account, "preview": s.nativeFn == nil, "enabled": cfg.Channels.Native.Enabled})
 		return
 	}
-	if s.nativeFn == nil {
+	if s.previewNative != nil {
+		if q.Account != account || account == "" {
+			reject(409, "预览账号不匹配")
+			return
+		}
 		switch q.Action {
-		case "contacts":
-			writeJSON(w, 200, map[string]any{"data": map[string]any{"items": []map[string]string{{"id": "preview_friend", "displayName": "预览好友", "remark": "示例联系人"}}}})
-		case "requests", "labels", "stickers":
-			writeJSON(w, 200, map[string]any{"data": map[string]any{"items": []string{}}})
-		case "profile":
-			writeJSON(w, 200, map[string]any{"data": map[string]string{"nickname": "本地预览", "username": "preview"}})
-		case "operations":
-			writeJSON(w, 200, map[string]any{"data": []string{}})
+		case "policy", "sticker_settings":
+			s.stickerSettings(w, r, q)
+			return
+		case "contacts", "contact", "requests", "labels", "discover", "profile", "avatar", "own_avatar", "own_cover", "qr", "operations", "poll", "stickers", "sticker_preview":
+			result, err := s.previewNative(r.Context(), q)
+			if err != nil {
+				reject(404, "没有对应的预览数据")
+				return
+			}
+			if img, ok := result.([]byte); ok {
+				writeJSON(w, 200, map[string]any{"image": img, "mime": "image/svg+xml"})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"data": result})
 		default:
 			reject(403, "预览模式不提交微信操作")
 		}
