@@ -726,3 +726,8 @@ func (a AgyConfig) ModelFor(channel, chat string) string {
 	}
 	return a.DefaultModel
 }
+
+// Interjects preserves the legacy mode until the first edit of the switch.
+func (a AccessConfig) Interjects() bool {
+	return a.GroupMode != "disabled" && (a.ProbabilityReply.Enabled || a.GroupMode == "probability")
+}

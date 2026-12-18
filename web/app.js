@@ -1564,13 +1564,8 @@
   }
   function displayGroups() {
     const query = search.value.trim().toLowerCase();
-    const mode = $("cfg-group-mode").value;
-    const probability = mode !== "disabled" && (mode === "probability" || $("cfg-prob-enabled").checked);
-    $("cfg-prob-enabled-hint").textContent = mode === "disabled"
-      ? "群聊响应已关闭，概率插话不会触发。"
-      : mode === "probability" ? "群聊模式已包含概率插话。若要停用，请先将群聊模式切换为「@ 或前缀唤醒」，再关闭此开关。"
-      : "开启后，未被直接唤醒时也可能回复群消息。";
-    $("cfg-prob-enabled-hint").hidden = false;
+    const mode = $("cfg-group-scope").value;
+    const probability = mode !== "disabled" && $("cfg-prob-enabled").checked;
     const selectedOnly = $("cfg-group-scope").value === "selected";
     const dm = $("cfg-dm-mode");
     const summary = dm.selectedOptions[0]?.text + (dm.value==="whitelist" ? "（"+listItems($("cfg-dm-whitelist")).length+" 位好友）" : "") +
@@ -1578,7 +1573,8 @@
       (probability ? " · 可主动接话" : " · 不主动接话");
     $("scope-summary").textContent = "保存后：" + summary;
     const visible = {
-      "cfg-group-scope": mode !== "disabled",
+      "cfg-wake-prefixes": mode !== "disabled",
+      "cfg-prob-enabled": mode !== "disabled",
       "cfg-group-whitelist": mode !== "disabled" && selectedOnly,
       "cfg-prob-value": probability,
       "cfg-prob-cooldown": probability,
@@ -1629,6 +1625,7 @@
   }
 
   const notes = {
+    "cfg-prob-enabled": "开启后即使没有被叫到，Agent 也可能接话。",
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
     "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0 关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
@@ -1791,6 +1788,10 @@
 
   function populate({config, secrets}) {
     config.access.group_scope ||= config.access.group_whitelist?.length ? "selected" : "all";
+    const access = config.access;
+    if (access.group_mode === "disabled") access.group_scope = "disabled";
+    if (access.group_mode === "probability") access.probability_reply.enabled = true;
+    access.probability_reply.probability = Number((access.probability_reply.probability * 100).toPrecision(12));
     renderPresets(config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;
     setOwner(ids?.length === 1 ? ids[0] : "");
@@ -1850,7 +1851,15 @@
         const path = field.dataset.path.split(".");
         const key = path.pop();
         const obj = path.reduce((o, k) => o[k], data.config);
-        if (field.hasAttribute("data-pairs")) obj[key] = readPairs(field);
+        if (field.id === "cfg-group-scope") {
+          if (field.value !== "disabled") obj[key] = field.value;
+          obj.group_mode = field.value === "disabled" ? "disabled" : "mention_or_prefix";
+          obj.probability_reply.enabled = $("cfg-prob-enabled").checked;
+        } else if (field.id === "cfg-prob-enabled") {
+          if (data.config.access.group_mode === "probability") data.config.access.group_mode = "mention_or_prefix";
+          obj[key] = field.checked;
+        } else if (field.id === "cfg-prob-value") obj[key] = field.valueAsNumber / 100;
+        else if (field.hasAttribute("data-pairs")) obj[key] = readPairs(field);
         else if (field.hasAttribute("data-list")) obj[key] = listItems(field);
         else if (field.dataset.unit) obj[key] = (field.valueAsNumber * Number(field.dataset.unit)).toFixed(9) + "s";
         else if (field.type === "number") obj[key] = field.valueAsNumber;
