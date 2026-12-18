@@ -82,13 +82,24 @@ func pickSticker(items []store.Sticker, p store.StickerPolicy, recent map[string
 
 func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
 	p, _, err := d.e.store.StickerPolicy(ctx, d.account, d.chat)
-	if err != nil || !*p.Enabled || p.Mode == "exact" || !d.valid() || d.e.IsPaused() {
+	if err != nil || !*p.Enabled || p.Mode != d.mode || p.Mode == "exact" || !d.valid() || d.e.IsPaused() {
 		return &mcp.GatewayError{Code: "permission_denied"}
 	}
 	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, d.chat, p)
 	if err != nil || cooling {
 		return &mcp.GatewayError{Code: "rate_limited"}
 	}
+	d.mu.Lock()
+	if d.closed || d.failed != nil || len(d.stickers) >= *p.Limit {
+		d.mu.Unlock()
+		return &mcp.GatewayError{Code: "rate_limited"}
+	}
+	if *p.Recent > 0 {
+		for _, r := range d.stickers {
+			recent[stickerKey(r)] = true
+		}
+	}
+	d.mu.Unlock()
 	items, err := d.e.store.Saved(ctx, d.account)
 	if err != nil {
 		return err
@@ -103,7 +114,7 @@ func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
 		c := d.e.cfgFn().Peripherals.Embedding
 		if c.Enabled && text != "" {
 			vectors, _ = d.e.store.StickerVectors(ctx, d.account, c.BaseURL+"#"+c.Model, items)
-			if len(vectors) > 0 {
+			if len(vectors) > 0 && d.valid() && !d.e.IsPaused() && ctx.Err() == nil {
 				client := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
 				if v, err := client.Embed(ctx, []string{text}); err == nil && len(v) == 1 {
 					query = v[0]

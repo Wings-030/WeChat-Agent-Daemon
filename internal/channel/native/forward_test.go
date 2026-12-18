@@ -17,6 +17,8 @@ func TestForwardLostResponse(t *testing.T) {
 			fmt.Fprint(w, `{"id":"to"}`)
 		case "messages/media":
 			fmt.Fprint(w, `{"id":"media","threadId":"from","type":47}`)
+		case "messages/media/media":
+			fmt.Fprint(w, `[{"id":"asset"}]`)
 		case "forwards":
 			submissions.Add(1)
 			w.WriteHeader(502)
@@ -66,5 +68,24 @@ func TestForwardBounds(t *testing.T) {
 		if (err == nil) != (n == 100) {
 			t.Fatal(n, err)
 		}
+	}
+}
+
+func TestForwardMediaTokenDenied(t *testing.T) {
+	a, auth := managementFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/a/threads/to":
+			fmt.Fprint(w, `{"id":"to"}`)
+		case "/v1/accounts/a/messages/id":
+			fmt.Fprint(w, `{"id":"id","threadId":"from","type":3}`)
+		case "/v1/accounts/a/messages/id/media":
+			w.WriteHeader(403)
+		default:
+			t.Error("unexpected submission")
+		}
+	})
+	_, e := a.Manage(t.Context(), auth, ManagementRequest{Account: "a", Action: "forward", ID: "to", RequestID: "blocked-forward", Data: json.RawMessage(`{"sourceThreadId":"from","destination":"to","mode":"separate","messageIds":["id"]}`)})
+	if e != denied {
+		t.Fatal(e)
 	}
 }

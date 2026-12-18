@@ -206,3 +206,21 @@ func (s *Store) RecordSticker(ctx context.Context, account, chat, id string) err
 func (item Sticker) Keywords() string {
 	return strings.Join([]string{item.Category, item.Caption, item.Description, item.Emotion, item.Text, item.Scene, item.Tags}, " ")
 }
+
+// SavedSticker is called after Native verifies membership. A previously unseen
+// sticker has default settings until the first full sync.
+func (s *Store) SavedSticker(ctx context.Context, account, id string) (Sticker, error) {
+	item := Sticker{ID: id, Weight: 1}
+	var raw string
+	var removed bool
+	err := s.db.QueryRowContext(ctx, "SELECT annotation,removed FROM saved_stickers WHERE account=? AND id=?", account, id).Scan(&raw, &removed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, nil
+	}
+	if err != nil {
+		return item, err
+	}
+	err = json.Unmarshal([]byte(raw), &item)
+	item.ID, item.Removed = id, removed
+	return item, err
+}
