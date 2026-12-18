@@ -17,7 +17,7 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 - **Stage 2 (P0) [Done]**: `AgentRuntime` + `agy` adapter (isolated `--app-data-dir`, long-lived sessions), two-profile security & hard denylist, nanobanana output bridge, local MCP server.
 - **Stage 3 (P0) [Done]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands.
 - **Stage 4 (P0) [Done]**: Embedded P0 WebUI (code ready; VPS rollout pending; external data cleanup handled outside this repo).
-- **Stage 4.5 [Next, planned]**: [Identity and long-term memory](docs/memory-architecture.md). Link verified identities across chats while keeping each Agent session independent, including Native and OC administrator sessions. Classify facts on write, authorize recall for the full audience, and support count-based consolidation, correction and forgetting.
+- **Stage 4.5 [In progress]**: [Identity and long-term memory](docs/memory-architecture.md). Link verified identities across chats while keeping each Agent session independent, including Native and OC administrator sessions. Classify facts on write, authorize recall for the full audience, and support count-based consolidation, correction and forgetting.
 - **Stage 5–6 (P1) [Planned]**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), native sticker tools (Saved/packs/prepare via `agent-wechat-native`), group enhancements, full admin WebUI, backups/alerts.
 - **Stage 7 (Deferred)**: `codex` and `claude` runtime adapters & per-session CLI routing.
 - **Stage 8 (P2)**: Admin write ops (groups/contacts/moments), CLI fallback, import/export, idle icebreaker.

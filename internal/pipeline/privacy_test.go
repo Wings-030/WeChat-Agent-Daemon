@@ -2,7 +2,11 @@ package pipeline
 
 import (
 	"testing"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -58,5 +62,43 @@ func TestForgetFencesExposedWindows(t *testing.T) {
 	logs, err := st.ListRecentChatLogs(ctx, "native", "room", 10)
 	if err != nil || len(logs) != 0 {
 		t.Fatal(logs, err)
+	}
+}
+
+func TestLocalForget(t *testing.T) {
+	ctx := t.Context()
+	m, err := memory.Open(ctx, ":memory:", memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "account"
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Memory: m, Runtime: rt})
+	defer e.Close()
+	ev := channel.InboundEvent{Channel: "native", AccountID: "account", ChatID: "room@chatroom", IsGroup: true, SenderID: "alice"}
+	a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, true, runtime.ProfileChatPublic)
+	a.Source = "one"
+	fact, err := m.Remember(ctx, a, "地点上海")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.Text = "/forget " + fact.ID
+	cmd, ok := parseLocalCommand(ev)
+	if !ok {
+		t.Fatal("unrecognized command")
+	}
+	for _, sender := range []string{"bob", "alice"} {
+		ev.SenderID = sender
+		reply := e.executeLocalCommand(ctx, ev, runtime.ProfileChatPublic, cmd)
+		blocked, err := m.Forgotten(ctx, a.Window, a.Source)
+		if err != nil || blocked != (sender == "alice") {
+			t.Fatal(sender, reply, err)
+		}
+	}
+	if rt.resetCalls.Load() != 1 || len(rt.Turns()) != 0 {
+		t.Fatal("unexpected runtime calls")
 	}
 }

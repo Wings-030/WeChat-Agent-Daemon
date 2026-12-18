@@ -492,7 +492,13 @@ func TestMemoryDisputeConfirmationAndForget(t *testing.T) {
 			t.Fatal(r, err)
 		}
 	}
-	if err = m.Delete(ctx, a.Access(), old.ID, "alice"); err != nil {
+	forget := map[string]any{"memory_id": old.ID}
+	if _, _, err = s.callMemoryForget(ctx, b, forget); err == nil {
+		t.Fatal("no speaker confirmation")
+	}
+	a.Source = "forget"
+	a.Text = "遗忘：" + old.ID
+	if _, _, err = s.callMemoryForget(ctx, b, forget); err != nil {
 		t.Fatal(err)
 	}
 	if blocked, err := m.Forgotten(ctx, a.Window, "claim"); err != nil || !blocked {
