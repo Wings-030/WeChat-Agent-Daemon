@@ -214,6 +214,7 @@ func (s *Server) routes() http.Handler {
 	// Overview & controls
 	mux.HandleFunc("/api/memory/change", s.requireAuth(s.handleMemoryChange))
 	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
+	mux.HandleFunc("/api/activity", s.requireAuth(s.activity))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
 	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
 	mux.HandleFunc("/api/control/resume", s.requireAuth(s.handlePause(false)))

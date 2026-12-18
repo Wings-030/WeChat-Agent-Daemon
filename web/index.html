@@ -27,6 +27,7 @@
         <button class="tab" data-tab="proactive"><b>02</b>主动发言</button>
         <button class="tab" data-tab="config"><b>03</b>系统配置</button>
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
+        <button class="tab" data-tab="activity"><b>05</b>流水与审计</button>
       </nav>
       <div class="tools">
         <select id="theme" aria-label="外观主题">
@@ -161,6 +162,18 @@
             <div class="footer save"><div><small>L4 / 私密</small></div><button id="memory-submit" class="primary">保存</button></div>
           </form>
         </dialog>
+      </section>
+      <section id="tab-activity" class="tab-panel hidden">
+        <header class="heading"><div><small>05 / Activity</small><h1>流水与审计</h1></div><button id="activity-refresh">↻　刷新记录</button></header>
+        <div class="ops-toolbar">
+          <select id="activity-view" aria-label="记录类型">
+            <option value="tools">工具调用</option><option value="denied">权限拦截</option>
+            <option value="memory">记忆操作</option><option value="messages">会话流水</option>
+          </select>
+          <select id="activity-chat" hidden aria-label="选择会话"></select>
+        </div>
+        <p id="activity-hint" role="status"></p>
+        <div id="activity-rows"></div>
       </section>
       <section id="tab-config" class="tab-panel hidden">
         <header class="heading"><div><small>03 / Settings</small><h1>系统配置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>

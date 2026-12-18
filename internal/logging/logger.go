@@ -277,7 +277,12 @@ func (h *RedactingHandler) redactString(s string) string {
 	if s == "" {
 		return s
 	}
-	for _, secret := range h.registry.snapshot() {
+	return h.registry.Redact(s)
+}
+
+// Redact applies the same value filters to administrator-facing diagnostics.
+func (r *SecretRegistry) Redact(s string) string {
+	for _, secret := range r.snapshot() {
 		if strings.Contains(s, secret) {
 			s = strings.ReplaceAll(s, secret, redactedValue)
 		}

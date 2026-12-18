@@ -59,6 +59,7 @@
 
   function showLogin() {
     session++;
+    clearActivity();
     clearMemory();
     $("memory-form").reset();
     memoryQuery = "";
@@ -373,7 +374,59 @@
   $("memory-prev").onclick = () => pageMemory(-30);
   $("memory-next").onclick = () => pageMemory(30);
 
+  function node(tag, text, cls) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.textContent = text || "";
+    return el;
+  }
+  let activityRequest = 0;
+  function clearActivity() {
+    activityRequest++;
+    $("activity-chat").replaceChildren();
+    $("activity-rows").replaceChildren();
+    $("activity-hint").textContent = "";
+  }
+  async function loadActivity(refresh = false) {
+    const id = ++activityRequest;
+    const view = $("activity-view").value, chat = $("activity-chat");
+    const hint = $("activity-hint"), list = $("activity-rows");
+    chat.hidden = view !== "messages";
+    list.replaceChildren();
+    hint.textContent = "正在读取…";
+    try {
+      const params = new URLSearchParams({view});
+      if (!chat.hidden) {
+        if (refresh || !chat.options.length) {
+          const previous = chat.value;
+          const data = await api("/api/chats");
+          if (id !== activityRequest) return;
+          chat.replaceChildren(...(data.chats || []).map(c => new Option(c.channel + " / " + (c.name || c.chatId), JSON.stringify([c.channel, c.chatId]))));
+          if ([...chat.options].some(o => o.value === previous)) chat.value = previous;
+        }
+        if (!chat.value) { hint.textContent = "暂无会话"; return; }
+        const [channel, target] = JSON.parse(chat.value);
+        params.set("channel", channel);
+        params.set("chat", target);
+      }
+      const {rows} = await api("/api/activity?" + params);
+      if (id !== activityRequest) return;
+      hint.textContent = !rows?.length ? "暂无记录" : chat.hidden ? "最近 " + rows.length + " 条记录" : "仅展示当前管理员私聊的脱敏正文，其他会话仅显示收发信息。";
+      for (const row of rows || []) {
+        const item = node("article", "", "ops-row");
+        const info = node("div");
+        info.append(node("h3", row.Name), node("p", row.Detail));
+        item.append(node("time", new Date(row.When).toLocaleString("zh-CN")), info,
+          node("code", row.State, row.State === "denied" ? "error" : ""));
+        list.append(item);
+      }
+    } catch (err) { if (id === activityRequest) hint.textContent = err.message; }
+  }
+  $("activity-view").onchange = $("activity-chat").onchange = () => loadActivity();
+  $("activity-refresh").onclick = () => loadActivity(true);
   function openTab(name) {
+    clearActivity();
+    if (name === "activity") loadActivity();
     if (name === "memory") loadMemory(0);
     else clearMemory();
     for (const btn of all(".tab")) {

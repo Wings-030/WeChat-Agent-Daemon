@@ -222,6 +222,17 @@ webui:
 			t.Fatal(resp.StatusCode, string(data))
 		}
 	}
+	for _, view := range []string{"memory", "tools", "denied"} {
+		resp, err = client.Get(srv.BaseURL() + "/api/activity?view=" + view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || strings.Contains(string(raw), "private-body") || strings.Contains(string(raw), "ArgsSummary") {
+			t.Fatal(view, resp.StatusCode)
+		}
+	}
 	// 4. GET /api/config must NEVER leak raw secrets.
 	resp, err = client.Get(srv.BaseURL() + "/api/config")
 	if err != nil || resp.StatusCode != http.StatusOK {
