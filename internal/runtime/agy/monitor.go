@@ -13,7 +13,8 @@ import (
 
 type monitor struct {
 	sync.Mutex
-	data runtime.Monitor
+	data   runtime.Monitor
+	models sync.Mutex
 }
 
 func (a *Adapter) Monitor() runtime.Monitor {
@@ -116,13 +117,7 @@ func (a *Adapter) StartMonitor(parent context.Context) func() {
 				d.Sampled = time.Now().UnixMilli()
 			}
 			a.stats.Unlock()
-			if raw, err := run("models"); err == nil {
-				ids, opts := parseModels(raw)
-				a.stats.Lock()
-				d.Models = ids
-				d.ModelOptions = opts
-				a.stats.Unlock()
-			}
+			_ = a.RefreshModels(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -131,4 +126,26 @@ func (a *Adapter) StartMonitor(parent context.Context) func() {
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// RefreshModels replaces the complete catalog only after a successful CLI query.
+func (a *Adapter) RefreshModels(ctx context.Context) error {
+	if !a.stats.models.TryLock() {
+		return errors.New("model query already running")
+	}
+	defer a.stats.models.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, a.cfgFn().Runtime.Agy.BinaryPath, "models")
+	cmd.WaitDelay = time.Second
+	raw, err := cmd.Output()
+	ids, options := parseModels(raw)
+	if err != nil || len(ids) == 0 {
+		return errors.New("model catalog unavailable")
+	}
+	a.stats.Lock()
+	a.stats.data.Models = ids
+	a.stats.data.ModelOptions = options
+	a.stats.Unlock()
+	return nil
 }

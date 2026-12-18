@@ -231,6 +231,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/backups", s.requireAuth(s.snapshots))
 	mux.HandleFunc("/api/tasks", s.requireAuth(s.tasks))
 	mux.HandleFunc("/api/activity", s.requireAuth(s.activity))
+	mux.HandleFunc("/api/models", s.requireAuth(s.refreshModels))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
 	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
 	mux.HandleFunc("/api/control/resume", s.requireAuth(s.handlePause(false)))
@@ -916,4 +917,17 @@ func (s *Server) handleMemoryChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) refreshModels(w http.ResponseWriter, r *http.Request) {
+	if !s.opsRequest(w, r, &struct{}{}) {
+		return
+	}
+	ok := s.pipeline != nil && (s.previewNative != nil || s.pipeline.RefreshModels(r.Context()) == nil)
+	s.logAdmin(r, "refresh_models", ok)
+	if !ok {
+		writeJSONError(w, 503, "刷新失败，已保留原清单。请检查 agy 登录状态或稍后再试。")
+		return
+	}
+	writeJSON(w, 200, s.pipeline.Monitor().ModelOptions)
 }
