@@ -26,7 +26,10 @@ import (
 const mcpProtocolVersion = "2025-03-26"
 
 type TextSender func(context.Context, string) (SendResult, error)
-type TurnHooks struct{ Text TextSender }
+type TurnHooks struct {
+	Text  TextSender
+	Admin *AdminTurn
+}
 
 func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTextRequest) (SendResult, error) {
 	if b.Hooks.Text != nil {
@@ -195,11 +198,20 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 // while its owning process is serving the current prompt.
 func (s *Server) BindTurn(binding SessionBinding) runtime.BindMCP {
 	return func(previous string) (string, runtime.MCPServerSpec, func(), error) {
-		token, endpoint, err := s.activate(previous, binding)
+		turn := binding
+		parent := turn.Lifetime
+		if parent == nil {
+			parent = context.Background()
+		}
+		lifetime, cancel := context.WithCancel(parent)
+		turn.Lifetime = lifetime
+		turn.Valid = func() bool { return lifetime.Err() == nil && (binding.Valid == nil || binding.Valid()) }
+		token, endpoint, err := s.activate(previous, turn)
 		if err != nil {
+			cancel()
 			return "", runtime.MCPServerSpec{}, nil, err
 		}
-		return token, runtime.MCPServerSpec{Name: "wxagd", URL: endpoint}, func() { s.UnregisterSession(token) }, nil
+		return token, runtime.MCPServerSpec{Name: "wxagd", URL: endpoint}, func() { cancel(); s.UnregisterSession(token) }, nil
 	}
 }
 
@@ -411,7 +423,7 @@ func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
 }
 
 func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
-	var tools []toolDefinition
+	tools := adminTools(b)
 	caps := b.Capabilities
 	if _, ok := s.gateway.(NativeGateway); ok {
 		tools = append(tools, nativeTools(b)...)
@@ -562,6 +574,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	)
 
 	switch toolName {
+	case "wechat_contacts", "wechat_friend_requests", "wechat_discover_contact", "wechat_add_friend", "wechat_accept_friend":
+		payload, errCode, err = callAdmin(ctx, b, toolName, args)
 	case "wechat_search_messages", "wechat_get_contact", "wechat_get_group", "wechat_group_members", "wechat_recall_message", "wechat_download_media", "wechat_get_chat", "wechat_send_video", "wechat_send_media_batch", "wechat_send_contact_card", "wechat_send_share", "wechat_group_note", "wechat_pat", "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_prepare_sticker":
 		payload, errCode, err = s.callNative(ctx, b, toolName, args)
 	case "schedule_create", "schedule_list", "schedule_delete":
