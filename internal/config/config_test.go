@@ -263,3 +263,33 @@ func TestGroupContextSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyReplyScopeRestart(t *testing.T) {
+	for _, mode := range []string{"disabled", "mention_or_prefix", "probability"} {
+		for _, enabled := range []string{"true", "false"} {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			raw := "access:\n  group_mode: " + mode + "\n  probability_reply:\n    enabled: " + enabled + "\n"
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m, err := NewManager(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := *m.Get()
+			if cfg.Access.AllowsGroup("demo@chatroom") != (mode != "disabled") || cfg.Access.Interjects() != (mode != "disabled" && (mode == "probability" || enabled == "true")) {
+				t.Fatal(mode, enabled)
+			}
+			cfg.Access.GroupScope = "selected"
+			cfg.Access.GroupMode = "mention_or_prefix"
+			cfg.Access.ProbabilityReply.Enabled = false
+			if _, err = m.SaveAndReload(&cfg); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := Load(path)
+			if err != nil || saved.Access.AllowsGroup("demo@chatroom") || saved.Access.Interjects() {
+				t.Fatal(mode, enabled, err)
+			}
+		}
+	}
+}

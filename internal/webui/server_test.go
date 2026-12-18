@@ -69,6 +69,9 @@ func TestQRBindsWeixinOCPrivateOwner(t *testing.T) {
 
 type stubProactiveRuntime struct{}
 
+func (stubProactiveRuntime) Draft(context.Context, string, string, string) (string, error) {
+	return "草稿", nil
+}
 func (stubProactiveRuntime) Name() string { return "stub" }
 func (stubProactiveRuntime) RunTurn(_ context.Context, _ runtime.SessionSpec, _ runtime.PromptInput, _ func(runtime.TurnEvent)) (runtime.TurnResult, error) {
 	return runtime.TurnResult{
@@ -355,6 +358,19 @@ webui:
 	resp.Body.Close()
 	if len(out.sent) != 2 || len(proRes.Bubbles) != 2 {
 		t.Fatalf("unexpected proactive result: %+v", proRes)
+	}
+
+	req := pipeline.ProactiveRequest{Channel: "native", ChatID: "wxid_friend", Mode: "draft", Prompt: "生成问候"}
+	draft, err := eng.TriggerProactive(ctx, req)
+	if err != nil || draft.Ticket == "" || len(out.sent) != 2 {
+		t.Fatal(draft, err)
+	}
+	req.Mode, req.Ticket, req.Prompt = "confirm", draft.Ticket, "最终正文"
+	if _, err = eng.TriggerProactive(ctx, req); err != nil || len(out.sent) != 3 || out.sent[2].Text != req.Prompt {
+		t.Fatal(err, out.sent)
+	}
+	if _, err = eng.TriggerProactive(ctx, req); err == nil || len(out.sent) != 3 {
+		t.Fatal("ticket reused")
 	}
 
 	// 8. Logout invalidates session cookie.
