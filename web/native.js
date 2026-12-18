@@ -1,4 +1,4 @@
-window.nativePanel = ({post, node, toast, history, memory, modelPicker}) => {
+window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLabel}) => {
   const panel = document.getElementById("native-body");
   const status = document.getElementById("native-status");
   const section = document.getElementById("native-section");
@@ -69,32 +69,61 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker}) => {
         await done(result);
       }
       if (view==="sticker_settings") {
-        if (preview) panel.append("本地模拟记录 · 不运行后台任务");
-        const {settings,history,jobs,total,described,vectors}=await call("sticker_settings");
-        const fields={};
-        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）",AutoAnalyze:"新增收藏自动识图及向量化",Paused:"暂停分析",Model:"识图模型",Concurrency:"并发数 1–3"})) {
+        const {settings,jobs,total,described,vectors,frequent,embeddingReady,embeddingModel}=await call("sticker_settings");
+        const waiting=(jobs||[]).filter(j=>j.State==="waiting").length;
+        const failed=(jobs||[]).filter(j=>j.State==="failed").length;
+        const wall=node("div","","frequent-wall");
+        for (const x of frequent||[]) {
+          const card=node("div","","frequent-card"), thumb=node("div","","frequent-thumb"), caption=x.Caption||x.Category||"未命名表情";
+          card.title=[caption,"最近 "+settings.Days+" 天出现 "+x.Total+" 次",x.MaxChat>1?"单聊天最多 "+x.MaxChat+" 次":""].filter(Boolean).join(" · ");
+          card.append(thumb,node("strong",caption),node("small","最近 "+settings.Days+" 天 "+x.Total+" 次"));
+          call("sticker_preview",{id:x.ID}).then(img=>{
+            if (thumb.isConnected) thumb.replaceChildren(img);
+          },()=>{ if (thumb.isConnected) thumb.textContent="无法预览"; });
+          wall.append(card);
+        }
+        if (!(frequent||[]).length) wall.append(node("p","最近 "+settings.Days+" 天内，还没有表情达到自动收藏门槛。"));
+        panel.append(node("h2","最近被频繁发送的表情"),
+          node("p",settings.AutoSave?"最近 "+settings.Days+" 天内达到自动收藏门槛、并且已经进入收藏的表情。":"自动收藏目前关闭；可在下方「高级规则」里开启。最近 "+settings.Days+" 天内达到门槛且仍在收藏中的表情如下。"),
+          wall);
+
+        const model=settings.Model||"", modelReady=Boolean(model);
+        const modelLine=node("p",modelReady?"识图模型：已配置（"+(typeof modelLabel==="function"?modelLabel(model):model)+"）":"识图模型：未设置");
+        const embeddingLine=node("p",embeddingReady?"向量服务：已配置（"+embeddingModel+"）":"向量服务：未配置（请到「系统配置 → 外设服务」启用 Embedding）");
+        const progress=node("p","已收藏 "+total+" 个："+described+" 个有描述，"+vectors+" 个可按意思搜索"+(waiting?"；排队 "+waiting+" 个":"")+(failed?"；失败 "+failed+" 个":""));
+        const analyze=button("一键分析",()=>mutate("analysis",{message:"all"}));
+        const blockers=[];
+        if (preview) blockers.push("本地预览不运行后台分析");
+        if (settings.Paused) blockers.push("分析已暂停，请到高级规则里恢复");
+        if (!modelReady) blockers.push("请先在高级规则里选择识图模型");
+        if (!embeddingReady) blockers.push("请先到「系统配置 → 外设服务」启用向量服务");
+        if (blockers.length) analyze.disabled=true;
+        const analysis=node("div","","sticker-analysis");
+        analysis.append(node("h2","分析"), modelLine, embeddingLine, progress, row(analyze),
+          node("small",blockers.length?blockers.join("；"):"点一次就会补齐没有描述的表情、生成缺失的检索数据，并重试失败的项。"));
+        panel.append(analysis);
+
+        const fields={}, advanced=node("details","","sticker-advanced");
+        advanced.append(node("summary","高级规则"));
+        if (preview) advanced.append(node("p","本地预览：只展示示例数据，后台任务不会运行。","sticker-advanced-note"));
+        for (const [k,title] of Object.entries({AutoSave:"启用自动收藏",Days:"统计最近几天",Global:"所有聊天合计达到几次",PerChat:"同一个聊天里达到几次",Daily:"每天最多自动收藏几个",Exclude:"永不自动收藏的表情（内容哈希，逗号分隔）",AutoAnalyze:"收藏后自动让 AI 写描述并生成检索数据",Paused:"暂停 AI 分析",Model:"识图模型",Concurrency:"同时分析几个表情（1–3）"})) {
           if (k==="Model" && typeof modelPicker==="function") {
             const el=node("input"); el.type="hidden";
             const picker=modelPicker(settings[k]||"",id=>{el.value=id;});
             el.value=picker.querySelector(".model-effort").value||picker.querySelector(".model-family").value||"";
             fields[k]=el;
-            panel.append(row(node("strong",title),picker,el));
+            advanced.append(row(node("strong",title),picker,el));
             continue;
           }
           const el=input(title,settings[k]);
           if (typeof settings[k]==="boolean") {el.type="checkbox";el.checked=settings[k];}
-          fields[k]=el;panel.append(row(node("strong",title),el));
+          fields[k]=el;advanced.append(row(node("strong",title),el));
         }
-        panel.append(button("保存设置",()=>{
+        advanced.append(button("保存规则",()=>{
           for (const [k,el] of Object.entries(fields)) settings[k]=el.type==="checkbox"?el.checked:k==="Exclude"?el.value.split(",").map(v=>v.trim()).filter(Boolean):k==="Model"?el.value:Number(el.value);
           return mutate("save_sticker_settings",{data:settings});
-        }),node("h2","分析任务"),
-          node("p","收藏 "+total+" · 标注 "+described+" · 向量 "+vectors+" · 等待 "+(jobs||[]).filter(j=>j.State==="waiting").length+" · 失败 "+(jobs||[]).filter(j=>j.State==="failed").length),
-          node("p","请先获取原图。向量化会将描述发送到配置的 Embedding 服务。"),
-          row(button("补齐未分析项",()=>mutate("analysis",{message:"describe"})),button("重建描述向量",()=>mutate("analysis",{message:"embed"})),button("重试失败项",()=>mutate("analysis",{message:"retry"}))));
-        for (const j of jobs||[]) panel.append(row(node("code",j.ID),j.Kind,j.State));
-        panel.append(node("h2","高频收藏记录"));
-        for (const h of history||[]) panel.append(row(node("code",h.id),({global:"全局",chat:"单会话",both:"同时命中"})[h.reason],h.state,button("查询",async()=>{await call("poll",{requestId:h.key});await load();})));
+        }));
+        panel.append(advanced);
         return;
       }
       if (view === "policy") {

@@ -167,6 +167,12 @@
     return wrap;
   }
 
+  function modelLabel(id) {
+    if (!id) return "";
+    const parsed = splitModelID(id);
+    return parsed.familyName + (parsed.effort ? " · " + (EFFORT_LABELS[parsed.effort] || parsed.effort) : "");
+  }
+
   function chatNameByID(id) {
     const found = cachedChats.find(c => c.channel === "native" && c.chatId === id);
     return found && found.name && found.name !== id ? `${found.name} (${id})` : id;
@@ -261,7 +267,7 @@
   }
 
   const nativePanel = window.nativePanel({
-    post: adminPost, node, toast: showToast, modelPicker,
+    post: adminPost, node, toast: showToast, modelPicker, modelLabel,
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
