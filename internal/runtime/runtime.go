@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -68,6 +69,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 
 // SessionSpec identifies the WeChat chat, security tier, and session setup.
 type SessionSpec struct {
+	Audience         *memory.Audience
 	Valid            func() bool
 	SetOutputDir     func(string)
 	Channel          string
