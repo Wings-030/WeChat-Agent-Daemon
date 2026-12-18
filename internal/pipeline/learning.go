@@ -1,0 +1,100 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+)
+
+type classifier interface {
+	SelectFacts(context.Context, []string) (map[int]string, error)
+}
+
+func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent) {
+	if e.memory == nil || e.store == nil || ev.MessageID == "" || ev.SenderID == "" || ev.Text == "" || !memory.SafeInput(ev.Text) || len(ev.Text) > 4096 {
+		return
+	}
+	if _, ok := e.rt.(classifier); !ok {
+		return
+	}
+	r := store.Sample{Window: memory.Window(ev.Channel, ev.AccountID, ev.ChatID), Channel: ev.Channel, Account: ev.AccountID, Chat: ev.ChatID, Sender: ev.SenderID, Message: ev.MessageID, Body: ev.Text}
+	if err := e.store.EnqueueSample(ctx, r); err != nil {
+		e.logger.Warn("queue memory sample", "error", err)
+	}
+}
+func (e *Engine) learnLoop(c classifier) {
+	defer close(e.learnDone)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-ticker.C:
+			if e.IsPaused() || len(e.sem) > 0 {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
+			err := e.learn(ctx, c)
+			cancel()
+			if err != nil {
+				e.logger.Warn("background memory consolidation deferred")
+			}
+		}
+	}
+}
+func (e *Engine) learn(ctx context.Context, c classifier) error {
+	cfg := e.cfgFn()
+	dm, g := cfg.Pipeline.MemoryDMRounds, cfg.Pipeline.MemoryGroupMessages
+	if dm <= 0 {
+		dm = 10
+	}
+	if g <= 0 {
+		g = 50
+	}
+	batch, err := e.store.LearningBatch(ctx, dm, g)
+	if err != nil || len(batch) == 0 {
+		return err
+	}
+	valid := func(r store.Sample) (memory.Audience, bool) {
+		group := strings.HasSuffix(r.Chat, "@chatroom")
+		ev := channel.InboundEvent{Channel: r.Channel, AccountID: r.Account, ChatID: r.Chat, SenderID: r.Sender, IsGroup: group}
+		p := runtime.DetermineProfile(cfg.Admins, r.Channel, r.Sender, group)
+		a := audience(cfg, r.Channel, r.Account, r.Chat, r.Sender, group, p)
+		a.Source = r.Message
+		a.Text = r.Body
+		recalled, err := e.store.IsRecalled(ctx, r.Channel, r.Chat, r.Message)
+		return a, err == nil && !recalled && a.Person != "" && e.access(cfg, ev, p) && !e.IsPaused() && e.cfgFn() == cfg
+	}
+	texts := make([]string, len(batch))
+	for i, r := range batch {
+		if _, ok := valid(r); ok {
+			texts[i] = r.Body
+		}
+	}
+	choices, err := c.SelectFacts(ctx, texts)
+	if err != nil {
+		return err
+	}
+	if e.IsPaused() || e.cfgFn() != cfg {
+		return context.Canceled
+	}
+	for i, r := range batch {
+		kind := choices[i]
+		if a, ok := valid(r); ok && texts[i] != "" && (kind == "person" || kind == "event") {
+			if _, err := e.memory.Record(ctx, a, r.Body, kind, "", 0.7); err != nil && !errors.Is(err, memory.ErrScopeForbidden) {
+				return err
+			}
+		}
+		if err := e.store.CompleteSample(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

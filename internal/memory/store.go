@@ -459,6 +459,13 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 
 	if e := req.Evidence; e != nil {
 		if e.Source != "" {
+			res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO processed VALUES(?)", key(e.Window, e.Source, req.Content))
+			if err != nil {
+				return Memory{}, err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return Memory{}, ErrScopeForbidden
+			}
 			var blocked bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forgotten WHERE window=? AND source_id=?)`, e.Window, e.Source).Scan(&blocked); err != nil {
 				return Memory{}, err

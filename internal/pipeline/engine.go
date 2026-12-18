@@ -39,6 +39,7 @@ type Options struct {
 // Engine orchestrates dedupe, STT, ACL/triggering, debounce, local commands,
 // per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
+	learnDone chan struct{}
 	cfgFn     func() *config.Config
 	store     *store.Store
 	memory    *memory.Store
@@ -103,6 +104,10 @@ func NewEngine(opts Options) *Engine {
 	}
 	if cfg != nil && cfg.Daemon.Paused {
 		e.paused.Store(true)
+	}
+	if c, ok := e.rt.(classifier); ok && e.store != nil && e.memory != nil {
+		e.learnDone = make(chan struct{})
+		go e.learnLoop(c)
 	}
 	return e
 }
@@ -307,6 +312,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 // Close cancels pending debounce batches and waits for active turns to exit.
 func (e *Engine) Close() {
 	e.cancel()
+	if e.learnDone != nil {
+		<-e.learnDone
+	}
 	e.ingress.close()
 	e.debouncer.Close()
 }
@@ -450,6 +458,9 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// Admission & trigger rules (DM whitelist / group wake / probability).
+	if ev.IsGroup {
+		e.sample(ctx, ev)
+	}
 	trig := e.acl.CheckAdmission(cfg, ev, profile)
 	if !trig.Allowed {
 		e.finish(ctx, ids)
@@ -755,6 +766,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		}
 	}
 	if e.store != nil {
+		if !batch.IsGroup {
+			ev.MessageID = aud.Source
+			ev.Text = aud.Text
+			e.sample(ctx, ev)
+		}
 		if err := e.store.RecordReply(ctx, batch.Channel, batch.ChatID, through); err != nil {
 			e.logger.Warn("record reply", "error", err)
 		}
