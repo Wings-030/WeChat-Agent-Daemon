@@ -818,6 +818,9 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	}
 	if b.Audience != nil {
 		saved, err := s.memory.Remember(ctx, *b.Audience, content)
+		if errors.Is(err, memory.ErrPendingConfirmation) {
+			return map[string]any{"pending_confirmation": true, "memory_id": saved.ID}, "", nil
+		}
 		if err != nil {
 			return nil, "scope_forbidden", err
 		}

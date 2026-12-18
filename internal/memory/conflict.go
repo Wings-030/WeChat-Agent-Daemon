@@ -2,6 +2,9 @@ package memory
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"regexp"
 	"strings"
 )
 
@@ -36,3 +39,35 @@ func (s *Store) BlockedSource(ctx context.Context, window, source string) (bool,
 
 const blockedSourceSQL = `SELECT EXISTS(SELECT 1 FROM forgotten WHERE window=?1 AND source_id=?2
  UNION ALL SELECT 1 FROM disputes WHERE window=?1 AND source_id=?2)`
+
+var ErrPendingConfirmation = errors.New("memory: pending speaker confirmation")
+
+// Only compare direct first-person assertions with an identical object.
+// Questions, quotations and differences in subject are left to explicit review.
+var preference = regexp.MustCompile(`^我(不?喜欢)([一-龥A-Za-z]{1,16})[。！!]?$`)
+
+func checkPreference(ctx context.Context, tx *sql.Tx, e *Evidence, scope, content string) (string, error) {
+	if e.Kind != "person" || e.Previous != "" || strings.TrimSpace(e.Text) != content {
+		return "", nil
+	}
+	parts := preference.FindStringSubmatch(content)
+	if parts == nil {
+		return "", nil
+	}
+	opposite := "我不喜欢" + parts[2]
+	if parts[1] == "不喜欢" {
+		opposite = "我喜欢" + parts[2]
+	}
+	var target string
+	err := tx.QueryRowContext(ctx, `SELECT m.id FROM memories m JOIN evidence e ON e.memory_id=m.id
+ WHERE m.scope=? AND e.person=? AND e.kind='person' AND e.expires=0
+ AND rtrim(m.content,'。！!')=? ORDER BY m.created_at_ms DESC LIMIT 1`, scope, e.Person, opposite).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO disputes VALUES(?,?,?,?,unixepoch('subsec')*1000)`, target, e.Window, e.Source, content)
+	return target, err
+}

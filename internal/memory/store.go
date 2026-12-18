@@ -499,6 +499,16 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 			if blocked {
 				return Memory{}, ErrScopeForbidden
 			}
+			target, err := checkPreference(ctx, tx, e, req.Scope, content)
+			if err != nil {
+				return Memory{}, err
+			}
+			if target != "" {
+				if err := tx.Commit(); err != nil {
+					return Memory{}, err
+				}
+				return Memory{ID: target}, ErrPendingConfirmation
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, e.Person, e.Window, e.Source, e.Level, e.Kind, e.Other, e.Confidence, e.Previous, e.Expires, e.Pinned); err != nil {
 			return Memory{}, err
