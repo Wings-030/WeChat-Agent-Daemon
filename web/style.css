@@ -556,3 +556,10 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
   .star-legend { display: none; }
   .star-inspector { top: auto; left: 12px; right: 12px; bottom: 56px; width: auto; max-height: 55%; }
 }
+
+.native-row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; border-bottom:1px solid var(--line); padding:15px 0; overflow-wrap:anywhere; }
+.native-row input, .native-row select { flex:1 1 160px; width:auto; min-width:0; }
+.native-row strong { min-width:86px; }
+.native-row code { color:var(--dim); margin-right:auto; }
+#native-body img, #native-body canvas { display:block; max-width:min(100%,360px); margin:16px 0; }
+#native-body > div { overflow-wrap:anywhere; }

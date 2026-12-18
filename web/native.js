@@ -1,0 +1,215 @@
+window.nativePanel = ({post, node, toast, history, memory}) => {
+  const panel = document.getElementById("native-body");
+  const status = document.getElementById("native-status");
+  const section = document.getElementById("native-section");
+  let generation = 0;
+  function clear() {
+    generation++;
+    panel.replaceChildren();
+    status.textContent = "";
+  }
+  function button(label, action) {
+    const b = node("button", label);
+    b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      try { await action(); } catch (e) { toast(e.message, true); }
+      finally { b.disabled = false; }
+    };
+    return b;
+  }
+  function input(label, value = "") {
+    const el = node("input");
+    el.value = value ?? "";
+    el.placeholder = label;
+    el.setAttribute("aria-label", label);
+    return el;
+  }
+  function row(...children) {
+    const box = node("div", "", "native-row");
+    box.append(...children);
+    return box;
+  }
+  function key() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+  }
+  async function load() {
+    clear();
+    const gen = generation;
+    const view = section.value;
+    try {
+      const {account, preview, enabled} = await post("native", {action:"binding"});
+      if (gen !== generation) return;
+      status.textContent = preview ? "本地预览 · 只读示例" : enabled ? "当前账号 · " + account : "Native 渠道未启用";
+      if (!preview && !enabled) return;
+      async function call(action, args = {}) {
+        if (gen !== generation) throw Error("页面已切换");
+        const result = await post(args.upload ? "native/upload" : "native", {...args, account, action});
+        if (gen !== generation) throw Error("页面已切换");
+        if (result.image) {
+          const img = node("img");
+          img.src = "data:" + result.mime + ";base64," + result.image;
+          img.alt = "微信图片";
+          return img;
+        }
+        return result.operation || result.data;
+      }
+      async function mutate(action, args, done = load) {
+        if (preview) throw Error("预览模式禁止提交");
+        const requestId = key();
+        let result = await call(action, {...args,requestId});
+        for (let i=0; i<8 && ["queued","running","pending"].includes(result?.state); i++) {
+          await new Promise(resolve => setTimeout(resolve, 700));
+          result = await call("poll", {requestId});
+        }
+        if (result?.state && !["available","succeeded","accepted"].includes(result.state)) {
+          throw Error("操作状态 " + result.state + "，请查看操作记录");
+        }
+        toast("操作已完成");
+        await done(result);
+      }
+      if (view === "operations") {
+        const ops = await call("operations");
+        for (const op of ops) {
+          const state = node("code", op.state);
+          panel.append(row(node("time",new Date(op.createdMs).toLocaleString()),node("strong",op.action),
+            node("code",op.upstreamId || op.requestId), state, button("查询结果",async () => {
+              state.textContent = (await call("poll",{requestId:op.requestId})).state;
+            })));
+        }
+        if (!ops.length) panel.append("暂无操作");
+        return;
+      }
+      if (view === "profile") {
+        const p = await call("profile");
+        const fields = {};
+        panel.append(node("h2",p.username || account));
+        for (const [name,label] of Object.entries({nickname:"昵称",signature:"签名",patSuffix:"拍一拍后缀",country:"国家",province:"省份",city:"城市"})) {
+          fields[name] = input(label,p[name] ?? p.region?.[name]);
+          panel.append(row(node("strong",label),fields[name]));
+        }
+        const gender = node("select");
+        for (const [id,name] of [["unspecified","未设置"],["male","男"],["female","女"]]) gender.add(new Option(name,id));
+        gender.value = p.gender || "unspecified";
+        panel.append(row(node("strong","性别"),gender,button("保存资料",() => {
+          const data = {};
+          for (const k of ["nickname","signature","patSuffix"]) if (fields[k].value !== (p[k] ?? "")) data[k]=fields[k].value;
+          if (gender.value !== p.gender) data.gender=gender.value;
+          const region = {};
+          for (const k of ["country","province","city"]) region[k]=fields[k].value;
+          if (Object.keys(region).some(k => region[k] !== (p.region?.[k] ?? ""))) data.region=region;
+          if (Object.keys(data).length) return mutate("update_profile",{data});
+        })));
+        for (const kind of ["avatar","cover"]) {
+          const file = input("图片"), previewBox = node("div"), zoom = input("缩放"), offset = input("垂直位置");
+          file.type="file"; file.accept="image/jpeg,image/png,image/webp,image/gif";
+          Object.assign(zoom,{type:"range",min:1,max:3,step:0.05,value:1});
+          Object.assign(offset,{type:"range",min:0,max:1,step:0.01,value:0.5});
+          let canvas;
+          file.onchange=async () => {
+            canvas=null;
+            previewBox.replaceChildren();
+            const blob = file.files[0];
+            if (!blob || blob.size>10*1024*1024 || !file.accept.split(",").includes(blob.type)) return toast("请选择 10 MiB 以内的支持格式",true);
+            try {
+              const img = await createImageBitmap(blob);
+              if (blob !== file.files[0]) return img.close();
+              canvas=node("canvas"); canvas.width=960; canvas.height=kind==="avatar"?960:540;
+              const draw = () => {
+                const scale = Math.max(canvas.width/img.width,canvas.height/img.height)*zoom.value;
+                const w=img.width*scale,h=img.height*scale;
+                canvas.getContext("2d").drawImage(img,(canvas.width-w)/2,(canvas.height-h)*offset.value,w,h);
+              };
+              zoom.oninput=offset.oninput=draw;
+              draw(); previewBox.append(canvas);
+            } catch { toast("图片解码失败",true); }
+          };
+          panel.append(row(node("strong",kind==="avatar"?"头像":"朋友圈封面"),button("查看当前",async()=>previewBox.replaceChildren(await call("own_"+kind))),file,
+            "缩放",zoom,"位置",offset,button("上传裁剪图",() => {
+              if (!canvas || !previewBox.contains(canvas)) throw Error("请先预览裁剪图");
+              return mutate("upload_"+kind,{upload:canvas.toDataURL("image/jpeg",0.94).split(",")[1]});
+            })),previewBox);
+        }
+        const code = node("div");
+        panel.append(row(node("strong","个人二维码"),button("查看",async()=>code.replaceChildren(await call("qr"))),
+          button("重置",()=>confirm("重置后旧二维码链接会失效，继续？") && mutate("reset_qr",{},img=>code.replaceChildren(img)))),code);
+        return;
+      }
+      if (view==="labels") {
+        const labels=await call("labels");
+        const name=input("标签名称");
+        panel.append(row(name,button("创建",()=>mutate("create_label",{message:name.value})),button("从微信同步",()=>mutate("refresh_labels",{})),labels.refreshPending?"同步中":""));
+        for (const l of labels.items) {
+          const id=String(l.id), edit=input("名称",l.name);
+          panel.append(row(node("code",id),edit,button("改名",()=>mutate("rename_label",{id,message:edit.value})),
+            button("删除",()=>confirm("从所有联系人移除标签 "+l.name+"？") && mutate("delete_label",{id}))));
+        }
+        return;
+      }
+      const search=input("按名称或备注筛选"), label=input("当前页标签"), direction=node("select");
+      direction.add(new Option("全部方向",""));direction.add(new Option("收到","incoming"));direction.add(new Option("发出","outgoing"));
+      const results=node("div"), detail=node("div");
+      let sequence=0;
+      async function page(cursor="",filters={search:search.value,direction:direction.value}) {
+        const seq=++sequence;
+        const data=await call(view,{...filters,cursor});
+        if (seq!==sequence) return;
+        results.replaceChildren(); detail.replaceChildren();
+        for (const c of data.items || []) {
+          const id=c.id, version=c.version;
+          if (view==="requests") {
+            const card=row(node("strong",c.displayName),node("code",c.peerId),c.direction==="incoming"?"收到":"发出",c.state,node("p",c.message));
+            if (c.actionable && c.direction==="incoming") card.append(button("通过",()=>mutate("accept",{id,version})));
+            card.append(button("删除本地记录",()=>confirm("仅删除本地记录，不会拒绝或撤销微信申请。继续？")&&mutate("delete_request",{id,version})));
+            results.append(card);
+            continue;
+          }
+          if (label.value && !c.labels?.some(l=>l.name.includes(label.value))) continue;
+          const labels=(c.labels||[]).map(l=>l.name).join(" · ");
+          results.append(row(node("strong",c.displayName||c.nickname),node("code",id),c.remark||"",labels,
+            c.privacyPending||c.remarkPending?"同步中":"",button("详情",async()=>{
+              const item=preview?c:await call("contact",{id});
+              const photo=node("div");
+              detail.replaceChildren(row(node("h2",item.displayName||id),node("code",id),
+                button("头像",async()=>photo.replaceChildren(await call("avatar",{id}))),
+                button("刷新头像",()=>mutate("refresh_avatar",{id})),button("同步资料",()=>mutate("refresh_contact",{id})),
+                button("聊天流水",()=>history(id)),button("记忆中心",()=>memory(id))),photo);
+              if (item.privacyVersion) {
+                const update=data=>mutate("update_contact",{id,version:item.privacyVersion,data});
+                const remark=input("备注",item.remark), tags=input("标签 ID，逗号分隔",item.labels?.map(l=>l.id).join(","));
+                detail.append(row(remark,button("保存备注",()=>update({remark:remark.value||null})),
+                  button(item.starred?"取消星标":"星标",()=>update({starred:!item.starred})),
+                  button(item.blocked?"取消拉黑":"拉黑",()=>confirm("变更 "+id+" 的微信黑名单状态，守护进程准入和记忆授权保持原值。继续？")&&update({blocked:!item.blocked}))),
+                  row("标签 ID",tags,button("保存标签",()=>{
+                    if (tags.value && !/^\d+(,\d+)*$/.test(tags.value)) throw Error("请输入逗号分隔的标签 ID");
+                    return update({labelIds:tags.value?tags.value.split(",").map(Number):[]});
+                  })));
+                if (item.privacy) for (const [k,title] of Object.entries({chatsOnly:"仅聊天",hideMyPosts:"不让对方看我的朋友圈",hideTheirPosts:"不看对方的朋友圈"})) {
+                  detail.append(button((item.privacy[k]?"关闭":"开启")+title,()=>update({privacy:{...item.privacy,[k]:!item.privacy[k]}})));
+                }
+              }
+              detail.append(button("删除好友",()=>confirm("删除微信好友 "+id+"，保留聊天历史、准入与记忆授权。继续？")&&mutate("delete_contact",{id})));
+              detail.scrollIntoView({block:"nearest"});
+            })));
+        }
+        if (!results.children.length) results.append("本页暂无匹配项");
+        if (data.nextCursor) results.append(button("下一页",()=>page(data.nextCursor,filters)));
+      }
+      if (view==="requests") {
+        const target=input("精确微信 ID"), discovered=node("div");
+        panel.append(row(target,button("实时查找",async()=>{
+          const query=target.value.trim();
+          const match=await call("discover",{search:query});
+          const message=input("验证消息");
+          discovered.replaceChildren(row(node("strong",match.displayName),query));
+          if (match.recipientRef) discovered.append(row(message,button("发送好友申请",()=>mutate("apply",{search:query,message:message.value}))));
+        })),discovered);
+      }
+      panel.append(row(search,view==="requests"?direction:label,button("查询首页",()=>page())),detail,results);
+      await page();
+    } catch (e) { if (gen===generation) status.textContent=e.message; }
+  }
+  section.onchange=load;
+  document.getElementById("native-refresh").onclick=load;
+  return {load,clear,key};
+};
