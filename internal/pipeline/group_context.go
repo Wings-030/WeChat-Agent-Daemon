@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -90,7 +91,11 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 		count--
 	}
 	var out strings.Builder
-	out.WriteString("[群聊记录，按时间排列。请回应本轮触发者，结合其补充和后续讨论。其他发言仅作背景。需要回顾更早讨论时，若有 wechat_group_history 可按时间、关键词翻页查询本群记录。]")
+	if len(batch.Items) == 0 {
+		out.WriteString("[恢复群聊历史，以下发言仅作背景]")
+	} else {
+		out.WriteString("[群聊记录，按时间排列。请回应本轮触发者，结合其补充和后续讨论。其他发言仅作背景。需要回顾更早讨论时，若有 wechat_group_history 可按时间、关键词翻页查询本群记录。]")
+	}
 	for _, l := range lines {
 		if l.text == "" {
 			continue
@@ -99,4 +104,45 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 		out.WriteString(l.text)
 	}
 	return out.String()
+}
+
+// Only a failed session load needs this extra work. Keep live message bodies
+// (including quotes and attachments) ahead of log copies with the same ID.
+func recoveryText(batch DebouncedBatch, bodies []string, recent []store.ChatLog, p config.PipelineConfig, request string) func([]store.ChatLog) string {
+	return func(cold []store.ChatLog) string {
+		seen := make(map[string]bool, len(batch.Items)+len(recent))
+		for _, it := range batch.Items {
+			seen[it.MessageID] = true
+		}
+		seenRows := make(map[int64]bool, len(recent))
+		merged := slices.Clone(recent)
+		for _, l := range recent {
+			seenRows[l.ID] = true
+			seen[l.MessageID] = true
+		}
+		since := time.Now().Add(-time.Duration(p.GroupContextMinutes) * time.Minute)
+		for _, l := range cold {
+			if l.AccountID != batch.AccountID || l.Recalled || (l.ID != 0 && seenRows[l.ID]) || (l.MessageID != "" && seen[l.MessageID]) {
+				continue
+			}
+			if batch.IsGroup && l.OccurredAt.Before(since) {
+				continue
+			}
+			seen[l.MessageID] = true
+			seenRows[l.ID] = true
+			merged = append(merged, l)
+		}
+		if batch.IsGroup {
+			slices.SortStableFunc(merged, func(a, b store.ChatLog) int { return cmp.Compare(a.ID, b.ID) })
+			if len(batch.Items) > 0 {
+				return groupTimeline(batch, bodies, merged, p)
+			}
+			if len(merged) > 0 {
+				return groupTimeline(batch, nil, merged, p) + "\n\n" + request
+			}
+		} else if history := runtime.FormatColdStartHistory(merged); history != "" {
+			return "[恢复会话历史]\n" + history + "\n\n" + request
+		}
+		return request
+	}
 }

@@ -508,11 +508,11 @@ func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
 	res, err := adapterFailLoad.RunTurn(ctx, runtime.SessionSpec{
 		Channel: "native", ChatID: "chatR", SenderID: "u1",
 		Profile: runtime.ProfileChatPublic,
-	}, runtime.PromptInput{Text: "follow up"}, nil)
+	}, runtime.PromptInput{Text: "follow up", RecoverText: func(logs []store.ChatLog) string { return runtime.FormatColdStartHistory(logs) + "\nmerged follow up" }}, nil)
 	if err != nil {
 		t.Fatalf("expected cold-start fallback to succeed, got %v", err)
 	}
-	if !strings.Contains(res.Text, "Bob: earlier question") {
+	if strings.Count(res.Text, "Bob: earlier question") != 1 || !strings.Contains(res.Text, "merged follow up") {
 		t.Fatalf("expected cold-start history injected on session/load failure, got %q", res.Text)
 	}
 

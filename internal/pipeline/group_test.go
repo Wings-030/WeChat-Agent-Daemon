@@ -194,3 +194,31 @@ func TestGroupHistoryBudget(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRecoveryKeepsLiveInputAndRespectsGroupBudget(t *testing.T) {
+	now := time.Now()
+	b := DebouncedBatch{AccountID: "a", IsGroup: true, SenderName: "me", Items: []DebouncedItem{{MessageID: "current", OccurredAt: now}}}
+	p := config.Default().Pipeline
+	recent := []store.ChatLog{{ID: 2, AccountID: "a", MessageID: "recent", SenderName: "other", Content: "live", OccurredAt: now}}
+	cold := []store.ChatLog{
+		{ID: 1, AccountID: "a", MessageID: "old", Content: "yesterday", OccurredAt: now.Add(-24 * time.Hour)},
+		{ID: 2, AccountID: "a", MessageID: "recent", Content: "live", OccurredAt: now},
+		{ID: 3, AccountID: "a", MessageID: "current", Content: "placeholder", OccurredAt: now},
+		{ID: 4, AccountID: "other", Content: "foreign", OccurredAt: now},
+		{ID: 5, AccountID: "a", Content: "assistant reply", OccurredAt: now},
+	}
+	run := func() string { return recoveryText(b, []string{"actual"}, recent, p, "actual")(cold) }
+	got := run()
+	if strings.Count(got, "live") != 1 || strings.Count(got, "actual") != 1 || !strings.Contains(got, "assistant reply") || strings.Contains(got, "yesterday") || strings.Contains(got, "foreign") || strings.Contains(got, "placeholder") {
+		t.Fatal(got)
+	}
+	p.GroupContextLimit = 1
+	if got = run(); strings.Contains(got, "live") || !strings.Contains(got, "actual") {
+		t.Fatal(got)
+	}
+	b.IsGroup = false
+	got = recoveryText(b, nil, nil, p, "actual")(cold)
+	if !strings.Contains(got, "yesterday") || strings.Contains(got, "placeholder") || strings.Contains(got, "foreign") {
+		t.Fatal(got)
+	}
+}

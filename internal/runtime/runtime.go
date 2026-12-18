@@ -89,6 +89,8 @@ type PromptInput struct {
 	Text          string
 	Images        []ImageInput
 	MemoryContext string
+	// RecoverText merges fallback logs into this turn only if the saved session could not load.
+	RecoverText func([]store.ChatLog) string
 }
 
 // ToolCallSummary captures tool execution and policy decision details for audit.
