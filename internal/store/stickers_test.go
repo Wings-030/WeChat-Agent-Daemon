@@ -35,3 +35,48 @@ func TestSavedIsolationAndPolicy(t *testing.T) {
 		t.Fatal(effective, local, e)
 	}
 }
+
+func TestAutoAnalyzeOnlyNewSaved(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err := s.StickerSettings(ctx, "a")
+	check(err)
+	settings.AutoAnalyze = true
+	check(s.SetStickerSettings(ctx, "a", settings))
+	old := []Sticker{{ID: "old"}}
+	check(s.SyncSaved(ctx, "a", old))
+	check(s.SyncSaved(ctx, "a", old))
+	check(s.SyncSaved(ctx, "b", []Sticker{}))
+	check(s.SetStickerSettings(ctx, "b", settings))
+	check(s.SyncSaved(ctx, "c", old))
+	check(s.SetStickerSettings(ctx, "c", settings))
+	for _, a := range []string{"a", "b", "c"} {
+		items := []Sticker{{ID: "new"}}
+		if a != "b" {
+			items = append(items, old...)
+		}
+		check(s.SyncSaved(ctx, a, items))
+		check(s.SyncSaved(ctx, a, items))
+		jobs, err := s.AnalysisJobs(ctx, a)
+		check(err)
+		if len(jobs) != 1 || jobs[0].ID != "new" {
+			t.Fatal(a, jobs)
+		}
+	}
+	check(s.QueueAnalysis(ctx, "a", "describe", ""))
+	jobs, err := s.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 2 {
+		t.Fatal(jobs)
+	}
+}

@@ -69,7 +69,8 @@ func (s *Store) SetStickerSettings(ctx context.Context, a string, p StickerSetti
 		return errors.New("invalid sticker settings")
 	}
 	raw, _ := json.Marshal(p)
-	_, e := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_settings VALUES(?,?)", a, string(raw))
+	_, e := s.db.ExecContext(ctx, `INSERT INTO sticker_settings(account,settings) VALUES(?,?)
+ ON CONFLICT(account) DO UPDATE SET settings=json_set(excluded.settings,'$.Synced',json_extract(settings,'$.Synced'))`, a, string(raw))
 	return e
 }
 
