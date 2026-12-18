@@ -3,6 +3,7 @@ package agy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -227,6 +228,10 @@ func TestHelperACPServer(t *testing.T) {
 				},
 			})
 			reply := fmt.Sprintf("sid=%s turn=%d loaded=%v text=%s", p.SessionID, turnCount, loaded, promptText)
+			if mode == "sticker" && len(p.Prompt) == 2 && p.Prompt[1].Type == "image" {
+				b, _ := json.Marshal(map[string]string{"Description": p.Prompt[1].MimeType + ":" + p.Prompt[1].Data})
+				reply = string(b)
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "session/update",
@@ -291,6 +296,18 @@ func newTestConfig(dir string) *config.Config {
 	cfg.Runtime.Agy.AdminGeminiDir = filepath.Join(dir, "admin-gemini")
 	cfg.Runtime.Agy.AdminCWD = dir
 	return cfg
+}
+
+func TestStickerOriginalBytes(t *testing.T) {
+	cfg := newTestConfig(t.TempDir())
+	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, CommandFactory: fakeCommandFactory("sticker", "")})
+	defer a.Close()
+	for mime, raw := range map[string]string{"image/gif": "GIF89a-original", "image/png": "\x89PNG\r\n\x1a\n-original"} {
+		item, err := a.DescribeSticker(t.Context(), "", []byte(raw))
+		if err != nil || item.Description != mime+":"+base64.StdEncoding.EncodeToString([]byte(raw)) {
+			t.Fatal(mime, item.Description, err)
+		}
+	}
 }
 
 func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {

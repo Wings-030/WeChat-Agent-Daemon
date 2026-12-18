@@ -19,6 +19,8 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		writeJSON(w, 200, map[string]any{"data": result})
 	}()
 	switch q.Action {
+	case "analysis":
+		err = s.store.QueueAnalysis(r.Context(), q.Account, q.Message, q.ID)
 	case "sticker_settings", "save_sticker_settings":
 		var p store.StickerSettings
 		if q.Action == "save_sticker_settings" {
@@ -35,7 +37,35 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		}
 		var history []map[string]string
 		history, err = s.store.CollectionHistory(r.Context(), q.Account)
-		result = map[string]any{"settings": p, "history": history}
+		if err != nil {
+			return
+		}
+		jobs, e := s.store.AnalysisJobs(r.Context(), q.Account)
+		if e != nil {
+			err = e
+			return
+		}
+		items, e := s.store.Saved(r.Context(), q.Account)
+		if e != nil {
+			err = e
+			return
+		}
+		cfg := s.cfgMgr.Get().Peripherals.Embedding
+		vectors, e := s.store.StickerVectors(r.Context(), q.Account, cfg.BaseURL+"#"+cfg.Model, items)
+		if e != nil {
+			err = e
+			return
+		}
+		total, described := 0, 0
+		for _, x := range items {
+			if !x.Removed {
+				total++
+				if x.Description != "" {
+					described++
+				}
+			}
+		}
+		result = map[string]any{"settings": p, "history": history, "jobs": jobs, "total": total, "described": described, "vectors": len(vectors)}
 	case "annotate":
 		var items []store.Sticker
 		if err = json.Unmarshal(q.Data, &items); err == nil {

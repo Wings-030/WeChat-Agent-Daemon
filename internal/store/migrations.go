@@ -143,6 +143,9 @@ CREATE TABLE sticker_settings(account TEXT PRIMARY KEY,settings TEXT NOT NULL);
 CREATE TABLE sticker_hits(account TEXT,message TEXT,chat TEXT,asset TEXT,hash TEXT,content TEXT,at INTEGER,PRIMARY KEY(account,message));
 CREATE INDEX sticker_hit_counts ON sticker_hits(account,hash,at);
 CREATE TABLE sticker_collections(account TEXT,hash TEXT,content TEXT,reason TEXT,request_id TEXT,at INTEGER,PRIMARY KEY(account,hash));
+`}, {version: 10, sql: `
+CREATE TABLE sticker_jobs(seq INTEGER PRIMARY KEY,account TEXT,id TEXT,kind TEXT,state TEXT,UNIQUE(account,id,kind));
+CREATE TABLE sticker_vectors(account TEXT,id TEXT,model TEXT,digest TEXT,dimensions INTEGER,vector BLOB,PRIMARY KEY(account,id));
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

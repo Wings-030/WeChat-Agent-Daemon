@@ -115,6 +115,14 @@ func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) 
 			return err
 		}
 	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM sticker_vectors WHERE account=? AND id IN(SELECT id FROM saved_stickers WHERE account=? AND removed=1)`, account, account); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_jobs(account,id,kind,state)
+ SELECT s.account,s.id,'describe','waiting' FROM saved_stickers s JOIN sticker_settings p USING(account)
+ WHERE s.account=? AND s.removed=0 AND json_extract(p.settings,'$.AutoAnalyze')=1 AND COALESCE(json_extract(s.annotation,'$.Description'),'')=''`, account); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
