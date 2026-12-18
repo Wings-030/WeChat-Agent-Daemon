@@ -69,7 +69,7 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
         await done(result);
       }
       if (view==="sticker_settings") {
-        if (preview) { panel.append("预览模式不运行后台任务"); return; }
+        if (preview) panel.append("本地模拟记录 · 不运行后台任务");
         const {settings,history,jobs,total,described,vectors}=await call("sticker_settings");
         const fields={};
         for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）",AutoAnalyze:"新增收藏自动识图及向量化",Paused:"暂停分析",Model:"agy 识图模型 ID",Concurrency:"并发数 1–3"})) {
@@ -91,6 +91,7 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
       }
       if (view === "policy") {
         const chat=input("会话 ID，留空设置全局"), editor=node("div");
+        if (preview) panel.append(row(...[["全局",""],["桌游群","10001@chatroom"],["研发群","10002@chatroom"],["陈小雨","wxid_friend_alice"],["阿泽","wxid_friend_bob"]].map(([title,id])=>button(title,()=>{chat.value=id;return read();}))));
         async function read() {
           const id=chat.value.trim(), {effective,local}=await call("policy",{id});
           editor.replaceChildren(node("h2",id||"全局默认"));
@@ -158,7 +159,7 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
                 button("移动",()=>mutate("sticker_move",{id,version,data:{afterId:after.value||null}})),
                 button("删除收藏",()=>confirm("从微信收藏删除 "+id+"？")&&mutate("sticker_delete",{id,version}))),img);
             }
-            results.append(row(check,node("strong",x.Caption||x.Category||"未分类"),node("code",id),x.Removed?"已移除":x.Disabled?"停用":"已收藏"),detail);
+            results.append(row(check,node("strong",x.Caption||x.Category||"未分类"),node("small",x.Category||"待标注"),node("code",id),x.Removed?"已移除":x.Disabled?"停用":"已收藏"),detail);
           }
           if(start) results.append(button("上一页",()=>draw(start-20)));
           if(start+20<filtered.length) results.append(button("下一页",()=>draw(start+20)));
@@ -264,14 +265,14 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
           }
           if (label.value && !c.labels?.some(l=>l.name.includes(label.value))) continue;
           const labels=(c.labels||[]).map(l=>l.name).join(" · ");
-          results.append(row(node("strong",c.displayName||c.nickname),node("code",id),c.remark||"",labels,
+          results.append(row(node("strong",(c.icon||"")+" "+(c.displayName||c.nickname)),node("code",id),c.remark||"",labels,
             c.privacyPending||c.remarkPending?"同步中":"",button("详情",async()=>{
               const item=preview?c:await call("contact",{id});
               const photo=node("div");
               detail.replaceChildren(row(node("h2",item.displayName||id),node("code",id),
                 button("头像",async()=>photo.replaceChildren(await call("avatar",{id}))),
                 button("刷新头像",()=>mutate("refresh_avatar",{id})),button("同步资料",()=>mutate("refresh_contact",{id})),
-                button("聊天流水",()=>history(id)),button("记忆中心",()=>memory(id))),photo);
+                button("聊天流水",()=>history(id)),button("记忆中心",()=>memory(preview?item.displayName:id))),photo);
               if (item.privacyVersion) {
                 const update=data=>mutate("update_contact",{id,version:item.privacyVersion,data});
                 const remark=input("备注",item.remark), tags=input("标签 ID，逗号分隔",item.labels?.map(l=>l.id).join(","));

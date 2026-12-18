@@ -6,7 +6,7 @@
 
 ## 本地预览
 
-运行 `go run ./cmd/wxagd -preview`，在浏览器打开 `http://127.0.0.1:8765`，使用预览令牌 `preview-admin-token` 登录。预览使用隔离的示例数据。可通过 `-preview-addr` 和 `-preview-token` 修改监听地址和令牌。
+运行 `go run ./cmd/wxagd -preview`，在浏览器打开 `http://127.0.0.1:8765`，使用预览令牌 `preview-admin-token` 登录。预览包含 24 位联系人、6 个群聊、14 条好友申请、32 条表情记录和 12 个定时任务。微信管理使用只读模拟数据，重启预览会重置临时库。可通过 `-preview-addr` 和 `-preview-token` 修改监听地址和令牌。
 
 ## 首次部署
 

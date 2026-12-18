@@ -44,8 +44,11 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		for i := len(logs) - 1; i >= 0; i-- {
 			l := logs[i]
 			body := "正文受限"
-			if private && memory.SafeInput(l.Content) {
+			if (private || s.previewNative != nil) && memory.SafeInput(l.Content) {
 				body = filter.Redact(l.Content)
+				if s.previewNative != nil {
+					body = l.SenderName + " · " + body
+				}
 			}
 			id := ""
 			if ch == "native" && l.AccountID != "" && l.AccountID == cfg.Channels.Native.AccountID && !l.Recalled {
@@ -87,7 +90,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	writeJSON(w, 200, map[string]any{"rows": rows, "account": cfg.Channels.Native.AccountID})
+	writeJSON(w, 200, map[string]any{"preview": s.previewNative != nil, "rows": rows, "account": cfg.Channels.Native.AccountID})
 }
 
 func (s *Server) exportMemory(w http.ResponseWriter, r *http.Request) {

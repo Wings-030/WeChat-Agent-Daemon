@@ -42,6 +42,7 @@ const (
 
 // Options wires daemon components into the embedded Chinese WebUI server.
 type Options struct {
+	PreviewNative  func(context.Context, native.ManagementRequest) (any, error)
 	ListenAddr     string
 	AdminToken     string
 	Version        string
@@ -64,19 +65,20 @@ type adminSession struct {
 
 // Server hosts the embedded P0 Chinese WebUI and authenticated admin REST API.
 type Server struct {
-	listenAddr string
-	version    string
-	startedAt  time.Time
-	sandbox    *media.Sandbox
-	backups    *backup.Manager
-	cfgMgr     *config.Manager
-	store      *store.Store
-	memory     *memory.Store
-	pipeline   *pipeline.Engine
-	channels   *channel.Registry
-	nativeFn   func() *native.Adapter
-	weixinocFn func() *weixinoc.Adapter
-	logger     *slog.Logger
+	previewNative func(context.Context, native.ManagementRequest) (any, error)
+	listenAddr    string
+	version       string
+	startedAt     time.Time
+	sandbox       *media.Sandbox
+	backups       *backup.Manager
+	cfgMgr        *config.Manager
+	store         *store.Store
+	memory        *memory.Store
+	pipeline      *pipeline.Engine
+	channels      *channel.Registry
+	nativeFn      func() *native.Adapter
+	weixinocFn    func() *weixinoc.Adapter
+	logger        *slog.Logger
 
 	configMu       sync.Mutex // Serialize WebUI configuration writes and QR account changes.
 	tokenMu        sync.RWMutex
@@ -115,17 +117,17 @@ func NewServer(opts Options) *Server {
 	}
 
 	return &Server{
-		listenAddr:     addr,
-		version:        opts.Version,
-		startedAt:      started,
-		cfgMgr:         opts.ConfigManager,
-		sandbox:        opts.Sandbox,
-		backups:        opts.Backups,
-		store:          opts.Store,
-		memory:         opts.Memory,
-		pipeline:       opts.Pipeline,
-		channels:       opts.Channels,
-		nativeFn:       opts.NativeAdapter,
+		listenAddr:    addr,
+		version:       opts.Version,
+		startedAt:     started,
+		cfgMgr:        opts.ConfigManager,
+		sandbox:       opts.Sandbox,
+		backups:       opts.Backups,
+		store:         opts.Store,
+		memory:        opts.Memory,
+		pipeline:      opts.Pipeline,
+		channels:      opts.Channels,
+		previewNative: opts.PreviewNative, nativeFn: opts.NativeAdapter,
 		weixinocFn:     opts.WeixinOCGetter,
 		logger:         logger,
 		adminToken:     tok,
