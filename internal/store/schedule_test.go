@@ -38,6 +38,9 @@ func TestScheduleRestart(t *testing.T) {
 	s.Close()
 	s = open()
 	defer s.Close()
+	if task, err := s.ClaimTask(ctx, now.Add(49*time.Hour), a); err != nil || task != nil {
+		t.Fatal("busy chat claimed", task, err)
+	}
 	for _, id := range []string{one.ID, cron.ID, ""} {
 		task, err := s.ClaimTask(ctx, now.Add(49*time.Hour))
 		if err != nil {

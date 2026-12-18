@@ -50,14 +50,20 @@ func (s *Store) DeleteTask(ctx context.Context, a scheduler.Target, id string) e
 
 // ClaimTask advances before dispatch. Missed cron ticks are coalesced.
 // An interrupted delivery remains unconfirmed instead of being sent twice.
-func (s *Store) ClaimTask(ctx context.Context, now time.Time) (*scheduler.Task, error) {
+func (s *Store) ClaimTask(ctx context.Context, now time.Time, busy ...scheduler.Target) (*scheduler.Task, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	var t scheduler.Task
-	err = tx.QueryRowContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms FROM schedules WHERE next_ms>0 AND next_ms<=? ORDER BY next_ms,id LIMIT 1", now.UnixMilli()).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next)
+	query := "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms FROM schedules WHERE next_ms>0 AND next_ms<=?"
+	args := []any{now.UnixMilli()}
+	for _, target := range busy {
+		query += " AND NOT (channel=? AND chat=?)"
+		args = append(args, target.Channel, target.Chat)
+	}
+	err = tx.QueryRowContext(ctx, query+" ORDER BY next_ms,id LIMIT 1", args...).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -82,4 +88,10 @@ func (s *Store) ClaimTask(ctx context.Context, now time.Time) (*scheduler.Task, 
 func (s *Store) FinishTask(ctx context.Context, id, status string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE schedules SET status=? WHERE id=?", status, id)
 	return err
+}
+
+func (s *Store) TaskExists(ctx context.Context, id string) bool {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schedules WHERE id=?)", id).Scan(&exists)
+	return err == nil && exists
 }

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -15,19 +16,12 @@ func (e *Engine) taskAllowed(c *config.Config, t scheduler.Target) bool {
 	ev := channel.InboundEvent{Channel: t.Channel, AccountID: t.Account, ChatID: t.Chat, SenderID: t.Owner, IsGroup: strings.HasSuffix(t.Chat, "@chatroom")}
 	return !e.IsPaused() && mcp.ScheduleAllowed(c, t) && e.access(c, ev, runtime.Profile(t.Profile))
 }
-func (e *Engine) dispatchTask(ctx context.Context, now time.Time) error {
-	if e.IsPaused() {
-		return nil
-	}
-	t, err := e.store.ClaimTask(ctx, now)
-	if err != nil || t == nil {
-		return err
-	}
+func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 	status := "denied"
 	if e.taskAllowed(e.cfgFn(), t.Target) {
 		turn, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		result, err := e.TriggerProactive(turn, ProactiveRequest{Channel: t.Channel, ChatID: t.Chat, Prompt: t.Prompt, scheduled: &t.Target})
+		result, err := e.TriggerProactive(turn, ProactiveRequest{Channel: t.Channel, ChatID: t.Chat, Prompt: t.Prompt, scheduled: t})
 		status = "unconfirmed"
 		if err == nil {
 			status = "completed"
@@ -41,14 +35,38 @@ func (e *Engine) dispatchTask(ctx context.Context, now time.Time) error {
 func (e *Engine) RunSchedules(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	limit := min(cap(e.sem), 32)
+	done := make(chan scheduler.Target, limit)
+	active := make(map[scheduler.Target]bool)
+	var jobs sync.WaitGroup
+	defer jobs.Wait()
 	for {
+		for ctx.Err() == nil && !e.IsPaused() && len(active) < limit {
+			busy := make([]scheduler.Target, 0, len(active))
+			for target := range active {
+				busy = append(busy, target)
+			}
+			task, err := e.store.ClaimTask(ctx, time.Now(), busy...)
+			if err != nil || task == nil {
+				if err != nil && ctx.Err() == nil {
+					e.logger.Warn("schedule claim failed")
+				}
+				break
+			}
+			active[task.Target] = true
+			jobs.Go(func() {
+				defer func() { done <- task.Target }()
+				if err := e.dispatchTask(ctx, task); err != nil && ctx.Err() == nil {
+					e.logger.Warn("schedule checkpoint failed")
+				}
+			})
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case target := <-done:
+			delete(active, target)
 		case <-tick.C:
-			if err := e.dispatchTask(ctx, time.Now()); err != nil && ctx.Err() == nil {
-				e.logger.Warn("schedule checkpoint failed")
-			}
 		}
 	}
 }
