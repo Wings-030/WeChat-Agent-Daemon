@@ -226,3 +226,35 @@ func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
 		t.Fatalf("expected consumer ack calls")
 	}
 }
+
+func TestNativeDoesNotAckUncommittedEvent(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ack := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/ack") {
+			select {
+			case ack <- struct{}{}:
+			default:
+			}
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			fmt.Fprint(w, `{"items":[{"cursor":"2","kind":"message.committed","payload":{"messageId":"m2","threadId":"friend"}}],"nextCursor":"2"}`)
+			return
+		}
+		fmt.Fprint(w, `{"id":"m2","threadId":"friend","senderId":"friend","text":"hello","direction":"incoming"}`)
+	}))
+	defer upstream.Close()
+	a := New(Options{Config: config.NativeChannelConfig{BaseURL: upstream.URL, AccountID: "acc", ConsumerID: "wxagd"}, Store: db})
+	cursor, err := a.catchUpEvents(ctx, "1", func(context.Context, channel.InboundEvent) { t.Error("uncommitted event dispatched") })
+	if err == nil || cursor != "1" || len(ack) != 0 {
+		t.Fatalf("cursor=%s err=%v acks=%d", cursor, err, len(ack))
+	}
+}

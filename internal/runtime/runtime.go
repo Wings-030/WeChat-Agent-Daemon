@@ -62,6 +62,10 @@ type ImageInput struct {
 	Data     []byte
 }
 
+// BindMCP enables a process-local endpoint for one turn. The adapter retains
+// only the opaque key and calls release even if session setup fails.
+type BindMCP func(previous string) (key string, server MCPServerSpec, release func(), err error)
+
 // SessionSpec identifies the WeChat chat, security tier, and session setup.
 type SessionSpec struct {
 	Channel          string
@@ -72,6 +76,7 @@ type SessionSpec struct {
 	SystemPrompt     string
 	MediaSandboxDir  string
 	MCPServers       []MCPServerSpec
+	BindMCP          BindMCP
 	ColdStartHistory []store.ChatLog
 }
 

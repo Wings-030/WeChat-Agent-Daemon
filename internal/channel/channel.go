@@ -51,6 +51,10 @@ type QuoteInfo struct {
 
 // InboundEvent is the channel-agnostic event dispatched into the message pipeline.
 type InboundEvent struct {
+	Admitted        bool  `json:"-"`
+	Persisted       bool  `json:"-"`
+	ReceiptID       int64 `json:"-"`
+	Logged          bool  `json:"-"`
 	Type            EventType
 	Channel         string
 	AccountID       string

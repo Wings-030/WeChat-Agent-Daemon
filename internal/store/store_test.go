@@ -195,3 +195,49 @@ func TestStoreSessionsChatLogsAndAudit(t *testing.T) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }
+
+func TestInboxPageAtomicityAndDispatch(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cur := ChannelCursor{Channel: "weixinoc", AccountID: "bot", SyncBuf: "next"}
+	page := []Receipt{{EventKey: "one", ChatID: "alice", Payload: []byte("first")}, {ChatID: "alice", Payload: []byte("second")}}
+	tokens := map[string]string{"alice": "reply-token"}
+	if _, err = s.Receive(ctx, cur, page, tokens, time.Hour); err == nil {
+		t.Fatal("incomplete page committed")
+	}
+	if _, err = s.GetCursor(ctx, cur.Channel, cur.AccountID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unexpected cursor: %v", err)
+	}
+	page[1].EventKey = "two"
+	ids, err := s.Receive(ctx, cur, page, tokens, time.Hour)
+	if err != nil || len(ids) != 2 || ids[0] == 0 || ids[1] == 0 {
+		t.Fatalf("receive %v: %v", ids, err)
+	}
+	if token, err := s.GetContextToken(ctx, cur.Channel, "alice"); err != nil || token != "reply-token" {
+		t.Fatalf("missing token: %v", err)
+	}
+	if saved, err := s.GetCursor(ctx, cur.Channel, cur.AccountID); err != nil || saved.SyncBuf != "next" {
+		t.Fatalf("missing sync buf: %v", err)
+	}
+	again, err := s.Receive(ctx, cur, page, tokens, time.Hour)
+	if err != nil || again[0] != 0 || again[1] != 0 {
+		t.Fatalf("duplicate %v: %v", again, err)
+	}
+	if err = s.BeginDispatch(ctx, ids[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.BeginDispatch(ctx, ids); err == nil {
+		t.Fatal("double dispatch")
+	}
+	pending, err := s.Pending(ctx, cur.Channel, cur.AccountID, 0)
+	if err != nil || len(pending) != 1 || pending[0].ID != ids[0] {
+		t.Fatalf("wrong recovery set: %v %v", pending, err)
+	}
+	if err = s.FinishReceipts(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+}

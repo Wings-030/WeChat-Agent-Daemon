@@ -120,7 +120,7 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 		a.mu.Lock()
 		last := a.probCooldown[ev.ChatID]
 		inCooldown := !last.IsZero() && probCfg.Cooldown.Std() > 0 && now.Sub(last) < probCfg.Cooldown.Std()
-		if !inCooldown && randFn() < probCfg.Probability {
+		if ev.Admitted || (!inCooldown && randFn() < probCfg.Probability) {
 			a.probCooldown[ev.ChatID] = now
 			a.mu.Unlock()
 			return TriggerResult{Allowed: true, Reason: "group_probability", CleanText: text}

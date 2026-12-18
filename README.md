@@ -27,6 +27,12 @@
 - **外设服务**允许分别设置 STT 和 Embedding 的 Base URL、模型 ID 和密钥。基础地址应包含服务所需的版本路径，客户端分别追加 `/audio/transcriptions` 和 `/embeddings`。切换服务商时请同时更换密钥，留空会沿用原密钥。
 - **概率插话**可由群聊触发模式或独立开关启用。若只允许明确唤醒，请选择「@ 或前缀唤醒」并关闭概率插话开关。
 
+## 消息恢复与工具调用
+
+- 同一个 Agent 进程在连续对话中复用 MCP 地址。每轮按当前发言者与权限临时激活工具，结束后停用。重建进程时重新绑定地址。
+- 启动时自动升级核心 SQLite 数据库。Native 在本地事务提交后确认游标，Weixin OC 将整批消息、回复凭据与新同步位置一起提交。语音转写中断或等待合并时重启，渠道会从本账号的待处理记录继续，已保存的转写和入站流水不会重复写入。
+- 恢复仍受当前准入规则、暂停状态和事件有效期限制。媒体记录保存本地沙箱路径，文件过期后无法还原。开始执行本地指令或调用 Agent 后，发送结果可能无法确定，中断的轮次不会自动重发。升级前已经丢失的消息无法通过新收件箱补回。
+
 ## 当前进度
 
 - **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
@@ -63,7 +69,7 @@ WeChat-Agent-Daemon/
 │   │   ├── codex/              # Codex CLI 适配器（阶段 7）
 │   │   └── claude/             # Claude CLI 适配器（阶段 7）
 │   ├── scheduler/              # SQLite 持久化定时调度器
-│   ├── store/                  # 核心 SQLite 存储（游标、去重、会话映射、流水、审计）
+│   ├── store/                  # 核心 SQLite 存储（收件箱、游标、去重、会话映射、流水、审计）
 │   └── webui/                  # 管理员 WebUI HTTP 服务与静态资源内嵌
 ├── scripts/
 │   └── build-linux.ps1         # Windows → Linux amd64 静态交叉编译脚本

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -94,6 +96,18 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_created
 	ON audit_logs (created_at_ms DESC, id DESC);
 `,
 	},
+	{version: 2, sql: `
+CREATE TABLE inbound_inbox (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ channel TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+ message_id TEXT NOT NULL, event_key TEXT NOT NULL,
+ payload BLOB, logged INTEGER NOT NULL DEFAULT 0, admitted INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'pending', created_ms INTEGER NOT NULL
+);
+CREATE INDEX inbox_pending ON inbound_inbox(channel,account_id,state,id);
+CREATE UNIQUE INDEX inbox_event ON inbound_inbox(channel,account_id,event_key) WHERE state='pending';
+CREATE INDEX inbox_recall ON inbound_inbox(channel,account_id,chat_id,message_id);
+`},
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -110,6 +124,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, m.version).Scan(&exists)
 		if err == nil {
 			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("store: check migration v%d: %w", m.version, err)
 		}
 
 		tx, err := s.db.BeginTx(ctx, nil)

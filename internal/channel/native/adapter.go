@@ -133,7 +133,7 @@ func (a *Adapter) Start(ctx context.Context, handler channel.EventHandler) error
 	a.cancel = cancel
 	a.done = make(chan struct{})
 
-	go a.eventLoop(runCtx, handler)
+	go a.eventLoop(runCtx, handler, a.done)
 	return nil
 }
 
@@ -428,14 +428,24 @@ func (a *Adapter) SendTyping(ctx context.Context, chatID string, typing bool) er
 	return err
 }
 
-func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler) {
-	defer close(a.done)
+func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler, done chan struct{}) {
+	defer close(done)
 
 	// Best-effort connect on startup.
 	if err := a.Connect(ctx); err != nil {
 		a.logger.Warn("native startup connect returned non-fatal error", "error", err)
 	}
 
+	for {
+		if err := channel.ReplayPending(ctx, a.store, channelName, a.cfg.AccountID, handler); err != nil {
+			a.logger.Error("recover native inbox", "error", err)
+			if !sleepCtx(ctx, time.Second) {
+				return
+			}
+			continue
+		}
+		break
+	}
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
@@ -443,12 +453,24 @@ func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler) {
 			return
 		}
 
-		cursor := a.loadCursor(ctx)
+		cursor, readErr := a.loadCursor(ctx)
+		if readErr != nil {
+			a.logger.Error("read native cursor", "error", readErr)
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
+			continue
+		}
 		nextCursor, catchErr := a.catchUpEvents(ctx, cursor, handler)
 		if catchErr != nil {
 			if isCursorExpired(catchErr) {
 				a.logger.Warn("native event cursor expired during catch-up; resetting cursor")
-				a.saveCursor(ctx, "")
+				if err := a.saveCursor(ctx, ""); err != nil {
+					a.logger.Error("reset native cursor", "error", err)
+					if !sleepCtx(ctx, backoff) {
+						return
+					}
+				}
 				continue
 			}
 			a.setStatus(false, isAuthErr(catchErr), catchErr.Error())
@@ -468,7 +490,12 @@ func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler) {
 		}
 		if isCursorExpired(streamErr) {
 			a.logger.Warn("native event cursor expired on SSE; resetting cursor")
-			a.saveCursor(ctx, "")
+			if err := a.saveCursor(ctx, ""); err != nil {
+				a.logger.Error("reset native cursor", "error", err)
+				if !sleepCtx(ctx, backoff) {
+					return
+				}
+			}
 			backoff = time.Second
 			continue
 		}
@@ -504,16 +531,19 @@ func (a *Adapter) catchUpEvents(ctx context.Context, cursor string, handler chan
 		}
 		a.setStatus(true, false, "connected")
 		for _, ev := range page.Items {
-			a.handleNativeEvent(ctx, ev, handler)
+			if err := a.handleNativeEvent(ctx, ev, handler); err != nil {
+				return cursor, err
+			}
 			if ev.Cursor != "" {
 				cursor = ev.Cursor
-				a.saveCursor(ctx, cursor)
 				a.ackCursorBestEffort(ctx, cursor)
 			}
 		}
 		if page.NextCursor != "" && page.NextCursor != cursor {
 			cursor = page.NextCursor
-			a.saveCursor(ctx, cursor)
+			if err := a.saveCursor(ctx, cursor); err != nil {
+				return cursor, err
+			}
 			a.ackCursorBestEffort(ctx, cursor)
 		}
 		if len(page.Items) < 200 {
@@ -607,15 +637,15 @@ func (a *Adapter) consumeSSE(ctx context.Context, cursor string, handler channel
 
 		var ev nativeEvent
 		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
-			a.logger.Warn("native SSE malformed event payload", "error", err)
-			return nil
+			return fmt.Errorf("native SSE malformed event payload: %w", err)
 		}
 		if ev.Cursor == "" {
 			ev.Cursor = curID
 		}
-		a.handleNativeEvent(ctx, ev, handler)
+		if err := a.handleNativeEvent(ctx, ev, handler); err != nil {
+			return err
+		}
 		if ev.Cursor != "" {
-			a.saveCursor(ctx, ev.Cursor)
 			a.ackCursorBestEffort(ctx, ev.Cursor)
 		}
 		return nil
@@ -674,9 +704,10 @@ func (e nativeEvent) body() json.RawMessage {
 	return e.Data
 }
 
-func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler channel.EventHandler) {
-	if handler == nil {
-		return
+func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler channel.EventHandler) error {
+	commit := func(events ...channel.InboundEvent) error {
+		cur := store.ChannelCursor{Channel: channelName, AccountID: a.cfg.AccountID, Cursor: ev.Cursor}
+		return channel.Receive(ctx, a.store, cur, events, nil, a.cfg.EventWindow.Std(), handler)
 	}
 	switch ev.Kind {
 	case "message.committed":
@@ -686,15 +717,20 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 			ThreadID  string `json:"threadId"`
 		}
 		if err := json.Unmarshal(ev.body(), &p); err != nil || p.MessageID == "" {
-			return
+			return fmt.Errorf("native: invalid committed event at cursor %s", ev.Cursor)
 		}
 		msg, err := a.fetchMessage(ctx, p.MessageID)
 		if err != nil {
-			a.logger.Warn("native fetch committed message failed", "message_id", p.MessageID, "error", err)
-			return
+			return fmt.Errorf("native: fetch committed message %s: %w", p.MessageID, err)
+		}
+		if msg.ID == "" {
+			msg.ID = p.MessageID
+		}
+		if msg.ThreadID == "" {
+			msg.ThreadID = p.ThreadID
 		}
 		inEv := a.convertMessage(ctx, ev, msg, p.Direction)
-		handler(ctx, inEv)
+		return commit(inEv)
 
 	case "message.recalled":
 		var p struct {
@@ -703,13 +739,13 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 			ThreadID  string `json:"threadId"`
 		}
 		if err := json.Unmarshal(ev.body(), &p); err != nil {
-			return
+			return err
 		}
 		msgID := p.MessageID
 		if msgID == "" {
 			msgID = p.ServerID
 		}
-		handler(ctx, channel.InboundEvent{
+		return commit(channel.InboundEvent{
 			Type:       channel.EventRecalled,
 			Channel:    channelName,
 			AccountID:  a.cfg.AccountID,
@@ -725,7 +761,7 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 			State string `json:"state"`
 		}
 		if err := json.Unmarshal(ev.body(), &p); err != nil {
-			return
+			return err
 		}
 		switch p.State {
 		case "renewed", "connected":
@@ -735,7 +771,7 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 		default:
 			a.setStatus(false, false, p.State)
 		}
-		handler(ctx, channel.InboundEvent{
+		return commit(channel.InboundEvent{
 			Type:            channel.EventConnection,
 			Channel:         channelName,
 			AccountID:       a.cfg.AccountID,
@@ -744,6 +780,7 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 			OccurredAt:      time.Now().UTC(),
 		})
 	}
+	return commit()
 }
 
 type nativeMessage struct {
@@ -1102,35 +1139,32 @@ func (a *Adapter) deleteUploadBestEffort(uploadID string) {
 	_, _ = a.doJSON(ctx, http.MethodDelete, path, nil, "")
 }
 
-func (a *Adapter) loadCursor(ctx context.Context) string {
+func (a *Adapter) loadCursor(ctx context.Context) (string, error) {
 	if a.store == nil {
-		return ""
+		return "", nil
 	}
 	cur, err := a.store.GetCursor(ctx, channelName, a.cfg.AccountID)
-	if err != nil {
-		return ""
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
 	}
-	return cur.Cursor
+	return cur.Cursor, err
 }
-
-func (a *Adapter) saveCursor(ctx context.Context, cursor string) {
+func (a *Adapter) saveCursor(ctx context.Context, cursor string) error {
 	if a.store == nil {
-		return
+		return nil
 	}
-	_ = a.store.SaveCursor(ctx, store.ChannelCursor{
-		Channel:   channelName,
-		AccountID: a.cfg.AccountID,
-		Cursor:    cursor,
-	})
+	return a.store.SaveCursor(ctx, store.ChannelCursor{Channel: channelName, AccountID: a.cfg.AccountID, Cursor: cursor})
 }
 
 func (a *Adapter) ackCursorBestEffort(ctx context.Context, cursor string) {
-	if cursor == "" || strings.TrimSpace(a.cfg.ConsumerID) == "" {
+	if a.store == nil || cursor == "" || strings.TrimSpace(a.cfg.ConsumerID) == "" {
 		return
 	}
 	path := fmt.Sprintf("/v1/accounts/%s/consumers/%s/ack",
 		url.PathEscape(a.cfg.AccountID), url.PathEscape(a.cfg.ConsumerID))
-	_, _ = a.doJSON(ctx, http.MethodPost, path, map[string]any{"cursor": cursor}, "")
+	if _, err := a.doJSON(ctx, http.MethodPost, path, map[string]any{"cursor": cursor}, ""); err != nil {
+		a.logger.Warn("native cursor acknowledgement failed", "error", err)
+	}
 }
 
 func (a *Adapter) newAuthedRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {

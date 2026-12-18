@@ -348,3 +348,33 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 		t.Fatalf("chat_public leaked admin_private memory via MCP: %s", string(rawPubSearch))
 	}
 }
+
+func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
+	s := NewServer(ServerOptions{})
+	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Profile: runtime.ProfileChatPublic}
+	token, endpoint, release, err := s.BindTurn(binding)("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.BindTurn(binding)(token); err == nil {
+		t.Fatal("overlapping activation allowed")
+	}
+	release()
+	if _, ok := s.authenticate(req); ok {
+		t.Fatal("idle endpoint authorized")
+	}
+	binding.SenderID = "second"
+	_, next, release, err := s.BindTurn(binding)(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	got, ok := s.authenticate(req)
+	if next.URL != endpoint.URL || !ok || got.SenderID != "second" {
+		t.Fatal("warm endpoint lost its current sender")
+	}
+}

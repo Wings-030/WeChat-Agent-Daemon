@@ -90,11 +90,19 @@ WHERE channel = ? AND account_id = ?`,
 
 // SaveCursor upserts a channel cursor and sync_buf.
 func (s *Store) SaveCursor(ctx context.Context, cur ChannelCursor) error {
+	return saveCursor(ctx, s.db, cur)
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func saveCursor(ctx context.Context, db executor, cur ChannelCursor) error {
 	now := cur.UpdatedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 INSERT INTO channel_cursors (channel, account_id, cursor, sync_buf, updated_at_ms)
 VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(channel, account_id) DO UPDATE SET
@@ -143,7 +151,11 @@ WHERE channel = ? AND peer_id = ?`,
 
 // SaveContextToken upserts the context_token for a channel peer.
 func (s *Store) SaveContextToken(ctx context.Context, channel, peerID, token string) error {
-	_, err := s.db.ExecContext(ctx, `
+	return saveContextToken(ctx, s.db, channel, peerID, token)
+}
+
+func saveContextToken(ctx context.Context, db executor, channel, peerID, token string) error {
+	_, err := db.ExecContext(ctx, `
 INSERT INTO channel_context_tokens (channel, peer_id, context_token, updated_at_ms)
 VALUES (?, ?, ?, ?)
 ON CONFLICT(channel, peer_id) DO UPDATE SET
@@ -182,6 +194,14 @@ func (s *Store) ClaimInbound(ctx context.Context, channel, messageKey, chatID st
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	claimed, err := claimInbound(ctx, tx, channel, messageKey, chatID, nowMS, expiresMS)
+	if err != nil {
+		return false, err
+	}
+	return claimed, tx.Commit()
+}
+
+func claimInbound(ctx context.Context, tx *sql.Tx, channel, messageKey, chatID string, nowMS, expiresMS int64) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `
 DELETE FROM inbound_dedupe
 WHERE channel = ? AND message_key = ? AND expires_at_ms <= ?`,
@@ -201,9 +221,6 @@ VALUES (?, ?, ?, ?, ?)`,
 	affected, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("store: check dedupe rows affected: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("store: commit claim inbound: %w", err)
 	}
 	return affected == 1, nil
 }
@@ -328,6 +345,10 @@ ORDER BY last_active_at_ms DESC`)
 
 // AppendChatLog inserts a chat log entry and returns its row ID.
 func (s *Store) AppendChatLog(ctx context.Context, entry ChatLog) (int64, error) {
+	return appendChatLog(ctx, s.db, entry)
+}
+
+func appendChatLog(ctx context.Context, db executor, entry ChatLog) (int64, error) {
 	now := time.Now().UTC()
 	if entry.OccurredAt.IsZero() {
 		entry.OccurredAt = now
@@ -339,7 +360,7 @@ func (s *Store) AppendChatLog(ctx context.Context, entry ChatLog) (int64, error)
 		entry.MsgType = "text"
 	}
 
-	res, err := s.db.ExecContext(ctx, `
+	res, err := db.ExecContext(ctx, `
 INSERT INTO chat_logs (
 	channel, chat_id, message_id, sender_id, sender_name, direction,
 	msg_type, content, recalled, occurred_at_ms, created_at_ms

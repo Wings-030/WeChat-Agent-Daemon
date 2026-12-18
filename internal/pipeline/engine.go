@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -60,7 +62,6 @@ type Engine struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
 }
 
 // NewEngine constructs a pipeline Engine.
@@ -126,6 +127,20 @@ func (e *Engine) IsPaused() bool {
 // SetPaused toggles emergency pause state.
 func (e *Engine) SetPaused(v bool) {
 	e.paused.Store(v)
+}
+
+func (e *Engine) bindTools(spec *runtime.SessionSpec) {
+	if e.mcpSrv == nil {
+		return
+	}
+	caps := mcp.DefaultP0Capabilities()
+	if e.channels != nil {
+		caps = e.channels.Capabilities(spec.Channel)
+	}
+	spec.BindMCP = e.mcpSrv.BindTurn(mcp.SessionBinding{
+		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID,
+		Profile: spec.Profile, MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps,
+	})
 }
 
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
@@ -199,31 +214,6 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		}
 	}
 
-	var mcpServers []runtime.MCPServerSpec
-	if e.mcpSrv != nil {
-		caps := mcp.DefaultP0Capabilities()
-		if e.channels != nil {
-			if _, ok := e.channels.Get(chName); ok {
-				caps = e.channels.Capabilities(chName)
-			}
-		}
-		tok, mcpURL, err := e.mcpSrv.RegisterSession(mcp.SessionBinding{
-			Channel:         chName,
-			ChatID:          chatID,
-			SenderID:        "webui_admin",
-			Profile:         profile,
-			MediaSandboxDir: sandboxDir,
-			Capabilities:    caps,
-		})
-		if err == nil {
-			defer e.mcpSrv.UnregisterSession(tok)
-			mcpServers = append(mcpServers, runtime.MCPServerSpec{
-				Name: "wxagd",
-				URL:  mcpURL,
-			})
-		}
-	}
-
 	spec := runtime.SessionSpec{
 		Channel:         chName,
 		ChatID:          chatID,
@@ -232,8 +222,8 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		ModelID:         cfg.Runtime.Agy.DefaultModel,
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: sandboxDir,
-		MCPServers:      mcpServers,
 	}
+	e.bindTools(&spec)
 
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:          "[管理员手动主动发言指令]\n" + prompt,
@@ -295,13 +285,20 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 
 // Close cancels pending debounce batches and waits for active turns to exit.
 func (e *Engine) Close() {
-	e.debouncer.Close()
 	e.cancel()
-	e.wg.Wait()
+	e.debouncer.Close()
 }
 
 // HandleEvent processes a single normalized InboundEvent from any Channel adapter.
 func (e *Engine) HandleEvent(ctx context.Context, ev channel.InboundEvent) {
+	// Non-adapter callers must pass through the same durable ingress.
+	if e.store != nil && !ev.Persisted && ev.Type != channel.EventConnection {
+		cur := store.ChannelCursor{Channel: ev.Channel, AccountID: ev.AccountID}
+		if err := channel.Receive(ctx, e.store, cur, []channel.InboundEvent{ev}, nil, e.cfgFn().Channels.Native.EventWindow.Std(), e.HandleEvent); err != nil {
+			e.logger.Error("persist inbound", "error", err)
+		}
+		return
+	}
 	switch ev.Type {
 	case channel.EventConnection:
 		e.logger.Info("channel connection event",
@@ -310,11 +307,6 @@ func (e *Engine) HandleEvent(ctx context.Context, ev channel.InboundEvent) {
 
 	case channel.EventRecalled:
 		e.debouncer.Recall(ev.Channel, ev.ChatID, ev.MessageID)
-		if e.store != nil && ev.MessageID != "" {
-			if _, err := e.store.MarkChatLogRecalled(ctx, ev.Channel, ev.ChatID, ev.MessageID); err != nil {
-				e.logger.Warn("mark recalled chat log failed", "error", err)
-			}
-		}
 		return
 
 	case channel.EventMessage:
@@ -322,91 +314,112 @@ func (e *Engine) HandleEvent(ctx context.Context, ev channel.InboundEvent) {
 	}
 }
 
+func (e *Engine) finish(ctx context.Context, ids []int64) {
+	if e.store == nil || len(ids) == 0 {
+		return
+	}
+	if err := e.store.FinishReceipts(ctx, ids); err != nil {
+		e.logger.Error("finish inbound receipts", "error", err)
+	}
+}
+
+func (e *Engine) reserve(ctx context.Context, ids []int64) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if e.store == nil || len(ids) == 0 {
+		return nil
+	}
+	return e.store.BeginDispatch(ctx, ids)
+}
+
 func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEvent) {
 	if ev.IsFromSelf {
 		return
 	}
 	cfg := e.cfgFn()
-
+	ids := []int64{ev.ReceiptID}
 	profile := runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
 	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdminPrivate || ev.ChatID != ev.SenderID || ev.AccountID != cfg.Channels.WeixinOC.BotID) {
+		e.finish(ctx, ids)
 		return
 	}
 
-	// 1. Persistent idempotent deduplication.
-	if e.store != nil && ev.EventID != "" {
-		ttl := cfg.Channels.Native.EventWindow.Std()
-		if ttl <= 0 {
-			ttl = 24 * time.Hour
-		}
-		claimed, err := e.store.ClaimInbound(ctx, ev.Channel, ev.EventID, ev.ChatID, ttl)
-		if err != nil {
-			e.logger.Error("dedupe claim failed", "channel", ev.Channel, "event_id", ev.EventID, "error", err)
+	if !ev.Logged {
+		ev = e.transcribeVoiceIfNeeded(ctx, ev)
+		if ctx.Err() != nil {
 			return
 		}
-		if !claimed {
-			return
+		if e.store != nil {
+			content := strings.TrimSpace(ev.Text)
+			if content == "" && len(ev.Attachments) > 0 {
+				content = fmt.Sprintf("[%s]", ev.Attachments[0].Kind)
+			}
+			payload, err := json.Marshal(ev)
+			if err == nil {
+				err = e.store.LogReceipt(ctx, ev.ReceiptID, payload, store.ChatLog{
+					Channel: ev.Channel, ChatID: ev.ChatID, MessageID: ev.MessageID, SenderID: ev.SenderID,
+					SenderName: ev.SenderName, Direction: "incoming", MsgType: string(ev.Kind), Content: content, OccurredAt: ev.OccurredAt,
+				})
+			}
+			if err != nil {
+				e.logger.Error("checkpoint inbound", "error", err)
+				return
+			}
 		}
 	}
 
-	// 2. Pre-debounce STT transcription for voice messages (non-blocking fallback).
-	ev = e.transcribeVoiceIfNeeded(ctx, ev)
-
-	// 3. Persist inbound chat log for cold-start recovery and group incremental context.
-	if e.store != nil {
-		content := strings.TrimSpace(ev.Text)
-		if content == "" && len(ev.Attachments) > 0 {
-			content = fmt.Sprintf("[%s]", ev.Attachments[0].Kind)
-		}
-		if content != "" {
-			_, _ = e.store.AppendChatLog(ctx, store.ChatLog{
-				Channel:    ev.Channel,
-				ChatID:     ev.ChatID,
-				MessageID:  ev.MessageID,
-				SenderID:   ev.SenderID,
-				SenderName: ev.SenderName,
-				Direction:  "incoming",
-				MsgType:    string(ev.Kind),
-				Content:    content,
-				OccurredAt: ev.OccurredAt,
-			})
-		}
-	}
-
-	// 4. Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
+	// Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
 	if cmd, ok := parseLocalCommand(ev); ok {
 		// In DMs, enforce admission (non-whitelisted strangers get silent drop).
 		if !ev.IsGroup && profile != runtime.ProfileAdminPrivate {
 			adm := e.acl.CheckAdmission(cfg, ev, profile)
 			if !adm.Allowed {
+				e.finish(ctx, ids)
 				return
 			}
+		}
+		if err := e.reserve(ctx, ids); err != nil {
+			e.logger.Warn("cannot reserve local command", "error", err)
+			return
 		}
 		reply := e.executeLocalCommand(ctx, ev, profile, cmd)
 		if reply != "" {
 			e.deliverControlReply(ctx, ev, reply)
 		}
+		e.finish(ctx, ids)
 		return
 	}
 
 	if e.IsPaused() {
+		e.finish(ctx, ids)
 		return
 	}
 
-	// 5. Admission & trigger rules (DM whitelist / group wake / probability).
+	// Admission & trigger rules (DM whitelist / group wake / probability).
 	trig := e.acl.CheckAdmission(cfg, ev, profile)
 	if !trig.Allowed {
+		e.finish(ctx, ids)
 		return
 	}
 
-	// 6. Rate limiting.
-	if !e.acl.CheckRateLimit(cfg, ev, profile) {
+	// Rate limiting.
+	if !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, profile) {
+		e.finish(ctx, ids)
 		e.logger.Warn("chat rate limit exceeded", "channel", ev.Channel, "chat_id", ev.ChatID)
 		return
 	}
 
-	// 7. Pure time-window debounce coalescing.
+	if e.store != nil && !ev.Admitted {
+		if err := e.store.AdmitReceipt(ctx, ev.ReceiptID); err != nil {
+			e.logger.Error("checkpoint admission", "error", err)
+			return
+		}
+	}
+
+	// Keep the receipt pending until the batch reaches the Agent.
 	item := DebouncedItem{
+		ReceiptID:   ev.ReceiptID,
 		MessageID:   ev.MessageID,
 		Text:        trig.CleanText,
 		Quote:       ev.Quote,
@@ -422,8 +435,6 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		Profile:    profile,
 	}
 	e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {
-		e.wg.Add(1)
-		defer e.wg.Done()
 		e.processBatch(e.ctx, batch)
 	})
 }
@@ -490,13 +501,19 @@ func (e *Engine) deliverControlReply(ctx context.Context, ev channel.InboundEven
 }
 
 func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
+	var ids []int64
+	for _, item := range batch.Items {
+		if item.ReceiptID != 0 {
+			ids = append(ids, item.ReceiptID)
+		}
+	}
 	if ctx.Err() != nil || e.rt == nil {
 		return
 	}
 	if e.IsPaused() {
+		e.finish(ctx, ids)
 		return
 	}
-
 	// Global concurrency limit.
 	select {
 	case e.sem <- struct{}{}:
@@ -514,10 +531,12 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 
 	// The owner may have changed while the message waited in the debounce queue.
 	if batch.Channel == "weixinoc" && runtime.DetermineProfile(cfg.Admins, batch.Channel, batch.SenderID, batch.IsGroup) != runtime.ProfileAdminPrivate {
+		e.finish(ctx, ids)
 		return
 	}
 	userText, images := assembleBatchInput(batch)
 	if strings.TrimSpace(userText) == "" && len(images) == 0 {
+		e.finish(ctx, ids)
 		return
 	}
 
@@ -556,31 +575,6 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 		}
 	}
 
-	var mcpServers []runtime.MCPServerSpec
-	if e.mcpSrv != nil {
-		caps := mcp.DefaultP0Capabilities()
-		if e.channels != nil {
-			if _, ok := e.channels.Get(batch.Channel); ok {
-				caps = e.channels.Capabilities(batch.Channel)
-			}
-		}
-		tok, mcpURL, err := e.mcpSrv.RegisterSession(mcp.SessionBinding{
-			Channel:         batch.Channel,
-			ChatID:          batch.ChatID,
-			SenderID:        batch.SenderID,
-			Profile:         batch.Profile,
-			MediaSandboxDir: sandboxDir,
-			Capabilities:    caps,
-		})
-		if err == nil {
-			defer e.mcpSrv.UnregisterSession(tok)
-			mcpServers = append(mcpServers, runtime.MCPServerSpec{
-				Name: "wxagd",
-				URL:  mcpURL,
-			})
-		}
-	}
-
 	spec := runtime.SessionSpec{
 		Channel:         batch.Channel,
 		ChatID:          batch.ChatID,
@@ -589,9 +583,34 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 		ModelID:         cfg.Runtime.Agy.DefaultModel,
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, batch.Profile),
 		MediaSandboxDir: sandboxDir,
-		MCPServers:      mcpServers,
 	}
+	e.bindTools(&spec)
 
+	// Agent tools can send messages during RunTurn, before a text reply exists.
+	if e.IsPaused() {
+		e.finish(ctx, ids)
+		return
+	}
+	if err := e.reserve(ctx, ids); err != nil {
+		var stale *store.UnavailableReceipt
+		if errors.As(err, &stale) {
+			// A recall can arrive after the timer fires, e.g. during memory
+			// lookup. Rebuild the prompt without losing the rest of the batch.
+			kept := batch.Items[:0]
+			for _, item := range batch.Items {
+				if item.ReceiptID != stale.ID {
+					kept = append(kept, item)
+				}
+			}
+			if len(kept) > 0 {
+				batch.Items = kept
+				e.debouncer.Dispatch(batch, func(b DebouncedBatch) { e.processBatch(e.ctx, b) })
+			}
+		} else {
+			e.logger.Error("cannot reserve pending messages", "error", err)
+		}
+		return
+	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:               userText,
 		Images:             images,
@@ -607,6 +626,7 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 	humanized := Humanize(res.Text, cfg.Pipeline, batch.Profile, e.randFloat)
 
 	if humanized.Skipped || e.IsPaused() {
+		e.finish(ctx, ids)
 		return
 	}
 
@@ -656,6 +676,7 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 			})
 		}
 	}
+	e.finish(ctx, ids)
 }
 
 func (e *Engine) buildIncrementalGroupContext(ctx context.Context, batch DebouncedBatch) string {
