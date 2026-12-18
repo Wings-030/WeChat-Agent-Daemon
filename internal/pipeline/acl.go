@@ -129,7 +129,7 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 	}
 
 	probCfg := cfg.Access.ProbabilityReply
-	if cfg.Access.GroupMode == "probability" || probCfg.Enabled {
+	if cfg.Access.Interjects() {
 		if len(probCfg.AllowedGroups) > 0 && !containsTrimmed(probCfg.AllowedGroups, ev.ChatID) {
 			return TriggerResult{Allowed: false, Reason: "group_prob_not_allowed"}
 		}

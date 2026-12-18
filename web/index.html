@@ -308,10 +308,9 @@
               <button type="button" data-group="0">Agent 人格</button>
               <button type="button" data-group="1">管理员身份</button>
               <button type="button" data-group="2">回复范围</button>
-              <button type="button" data-group="3">概率插话</button>
-              <button type="button" data-group="4">消息处理</button>
-              <button type="button" data-group="5">运行与限流</button>
-              <button type="button" data-group="6">外设服务</button>
+              <button type="button" data-group="3">消息处理</button>
+              <button type="button" data-group="4">运行与限流</button>
+              <button type="button" data-group="5">外设服务</button>
             </nav>
             <div id="sections">
               <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
@@ -364,21 +363,13 @@
                   <textarea id="cfg-group-replies" hidden data-pairs data-kv-key="群 ID（以 @chatroom 结尾）" data-kv-add="添加群设置" data-path="access.group_replies" data-default=""></textarea>
                 </div>
                 <div class="row field">
-                  <label for="cfg-group-scope">群聊范围</label>
-                  <select id="cfg-group-scope" data-path="access.group_scope" data-default="selected">
-                    <option value="selected">仅指定群</option><option value="all">所有群</option>
+                  <label for="cfg-group-scope">哪些群可以使用 Agent</label>
+                  <select id="cfg-group-scope" data-path="access.group_scope" data-default="disabled">
+                    <option value="disabled">关闭群聊回复</option><option value="selected">仅指定群</option><option value="all">所有群</option>
                   </select>
                 </div>
                 <p id="scope-summary"></p>
                 <p>是否回复与记录、整理消息分别控制。未唤醒的群消息也可能成为聊天背景或参与记忆整理。</p>
-                <div class="row field">
-                  <label for="cfg-group-mode">哪些群可以使用 Agent</label>
-                  <select id="cfg-group-mode" data-path="access.group_mode" data-default="mention_or_prefix">
-                    <option value="mention_or_prefix">@ 或前缀唤醒</option>
-                    <option value="probability">含概率插话</option>
-                    <option value="disabled">关闭群聊回复</option>
-                  </select>
-                </div>
                 <div class="row field">
                   <label for="cfg-group-whitelist">指定群（空名单不允许任何群）</label>
                   <input id="cfg-group-whitelist" data-path="access.group_whitelist" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
@@ -387,24 +378,20 @@
                   <label for="cfg-wake-prefixes">除了 @，还可以这样称呼 Agent</label>
                   <input id="cfg-wake-prefixes" data-path="access.wake_prefixes" data-default="" data-list="" type="text" placeholder="小助手, 助理">
                 </div>
-              </section>
-              <section id="group-3">
-                <h2>概率插话</h2>
-                <p>仅适用于 WeChat Native 群聊。</p>
                 <div class="row checkbox-inline">
                   <input id="cfg-prob-enabled" data-path="access.probability_reply.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-prob-enabled">启用概率插话</label>
+                  <label for="cfg-prob-enabled">偶尔主动参与群聊</label>
                 </div>
                 <div class="row field">
-                  <label for="cfg-prob-value">插话概率（0.0 ~ 1.0）</label>
-                  <input id="cfg-prob-value" data-path="access.probability_reply.probability" data-default="0.15" type="number" required min="0" max="1" step="any">
+                  <label for="cfg-prob-value">主动接话概率（%）</label>
+                  <input id="cfg-prob-value" data-path="access.probability_reply.probability" data-default="15" type="number" required min="0" max="100" step="any">
                 </div>
                 <div class="row field">
                   <label for="cfg-prob-cooldown">两次主动接话至少间隔（分钟）</label>
                   <input id="cfg-prob-cooldown" data-path="access.probability_reply.cooldown" data-default="3m" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
-                  <label for="cfg-prob-groups">概率插话适用群（留空表示跟随群白名单）</label>
+                  <label for="cfg-prob-groups">主动接话的群（留空跟随回复范围）</label>
                   <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
                 </div>
               </section>
