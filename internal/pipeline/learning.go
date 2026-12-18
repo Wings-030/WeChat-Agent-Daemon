@@ -37,7 +37,7 @@ func (e *Engine) learnLoop(c classifier) {
 		case <-e.ctx.Done():
 			return
 		case <-ticker.C:
-			if e.IsPaused() || len(e.sem) > 0 {
+			if e.IsPaused() || e.slots.busy() {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
@@ -92,7 +92,11 @@ func (e *Engine) learn(ctx context.Context, c classifier) error {
 	}
 	var choices map[int]string
 	if eligible {
+		if !e.slots.acquire(ctx) {
+			return ctx.Err()
+		}
 		choices, err = c.SelectFacts(ctx, texts)
+		e.slots.release()
 		if err != nil {
 			return err
 		}

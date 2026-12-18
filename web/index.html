@@ -328,7 +328,17 @@
                 <h2>运行与限流</h2>
                 <div class="row field">
                   <label for="cfg-agy-model">Antigravity 默认模型</label>
-                  <input id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="gemini-4-neon-high" type="text" placeholder="gemini-4-hydrogen-low">
+                  <input list="agy-models" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="gemini-4-neon-high" type="text" placeholder="gemini-4-hydrogen-low">
+                </div>
+                <div class="row field">
+                  <label for="cfg-chat-models">会话模型与推理档位</label>
+                  <textarea id="cfg-chat-models" rows="4" data-pairs data-path="runtime.agy.chat_models" data-default="" placeholder="native:wxid_user = gemini-4-neon-high"></textarea>
+                  <div class="route-picker">
+                    <input id="route-chat" placeholder="native:会话 ID" aria-label="渠道与会话 ID">
+                    <input id="route-model" list="agy-models" placeholder="模型与推理档位" aria-label="模型与推理档位">
+                    <button type="button" id="route-add">添加或更新</button>
+                    <datalist id="agy-models"></datalist>
+                  </div>
                 </div>
                 <div class="row field">
                   <label for="cfg-concurrency">全局并发上限</label>

@@ -35,13 +35,13 @@ func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 func (e *Engine) RunSchedules(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	limit := min(cap(e.sem), 32)
+	limit := 32
 	done := make(chan scheduler.Target, limit)
 	active := make(map[scheduler.Target]bool)
 	var jobs sync.WaitGroup
 	defer jobs.Wait()
 	for {
-		for ctx.Err() == nil && !e.IsPaused() && len(active) < limit {
+		for ctx.Err() == nil && !e.IsPaused() && len(active) < min(limit, e.cfgFn().Runtime.GlobalConcurrency) {
 			busy := make([]scheduler.Target, 0, len(active))
 			for target := range active {
 				busy = append(busy, target)

@@ -296,3 +296,6 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 @media (max-width: 540px) { .task-item { grid-template-columns: 1fr; gap: 12px; } }
 
 #sections textarea[data-pairs] { min-height: 112px; font: 13px/1.7 var(--mono); }
+
+.route-picker { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 8px; }
+.route-picker input { flex: 1 1 160px; }

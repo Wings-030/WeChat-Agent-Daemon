@@ -61,7 +61,7 @@ type Engine struct {
 	bindings    map[string]channelBinding
 	generations map[string]uint64
 
-	sem chan struct{}
+	slots *turnLimit
 
 	locksMu   sync.Mutex
 	chatLocks map[string]*sync.Mutex
@@ -98,7 +98,7 @@ func NewEngine(opts Options) *Engine {
 		debouncer:   NewDebouncer(),
 		randFloat:   opts.RandFloat,
 		stt:         opts.STT,
-		sem:         make(chan struct{}, concurrency),
+		slots:       newTurnLimit(concurrency),
 		chatLocks:   make(map[string]*sync.Mutex),
 		ctx:         ctx,
 		cancel:      cancel,
@@ -213,12 +213,10 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	chatLock := e.lockForChat(chName, chatID)
 	chatLock.Lock()
 	defer chatLock.Unlock()
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ctx.Done():
+	if !e.slots.acquire(ctx) {
 		return ProactiveResult{}, ctx.Err()
 	}
+	defer e.slots.release()
 	start := time.Now()
 	window := memory.Window(chName, account, chatID)
 	if err := e.applyForget(ctx, chName, chatID, window); err != nil {
@@ -253,7 +251,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		ChatID:          chatID,
 		SenderID:        "webui_admin",
 		Profile:         profile,
-		ModelID:         cfg.Runtime.Agy.DefaultModel,
+		ModelID:         cfg.Runtime.Agy.ModelFor(chName, chatID),
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: sandboxDir,
 	}
@@ -604,12 +602,10 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 	chatLock := e.lockForChat(batch.Channel, batch.ChatID)
 	chatLock.Lock()
 	defer chatLock.Unlock()
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ctx.Done():
+	if !e.slots.acquire(ctx) {
 		return
 	}
+	defer e.slots.release()
 	for len(batch.Items) > 0 {
 		before := len(batch.Items)
 		e.runBatch(ctx, &batch)
@@ -702,7 +698,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		ChatID:          batch.ChatID,
 		SenderID:        batch.SenderID,
 		Profile:         batch.Profile,
-		ModelID:         cfg.Runtime.Agy.DefaultModel,
+		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, batch.Profile),
 		MediaSandboxDir: sandboxDir,
 	}

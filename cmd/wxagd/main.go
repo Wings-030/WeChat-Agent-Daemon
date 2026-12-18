@@ -334,6 +334,7 @@ func run() error {
 		}
 		memStore.SetEmbedder(buildEmbedder(next))
 		pipeEngine.SetSTT(buildSTT(next))
+		pipeEngine.SetConcurrency(next.Runtime.GlobalConcurrency)
 		policyEngine.UpdateConfig(next.Security)
 		imageBridge.UpdateConfig(
 			next.Runtime.Agy.ImageOutputAllowlist,

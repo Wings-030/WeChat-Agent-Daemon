@@ -104,6 +104,7 @@
 
   function renderQuota(m) {
     const stamp = $("quota-time");
+    $("agy-models").replaceChildren(...(m.Models || []).map(id => new Option(id, id)));
     stamp.textContent = m.Sampled ? (m.Stale ? "上次数据 · " : "采样于 ") + new Date(m.Sampled).toLocaleString("zh-CN") : "等待采样或查询不可用";
     stamp.classList.toggle("error", Boolean(m.Stale && m.Sampled));
     $("agy-calls").textContent = (m.Calls || 0) + " / " + (m.Failures || 0);
@@ -773,7 +774,7 @@
   }
   function assign(field, v) {
     if (field.hasAttribute("data-pairs")) {
-      field.value = Object.entries(v || {}).map(([k,text]) => k + " = " + text).join("\n");
+      field.value = typeof v === "string" ? v : Object.entries(v || {}).map(([k,text]) => k + " = " + text).join("\n");
       return;
     }
     if (field.type === "checkbox") field.checked = String(v) === "true";
@@ -849,7 +850,8 @@
     "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
     "cfg-presets": "每行一项，格式为 名称 = 提示词。留空使用三个默认预设。",
     "cfg-commands": "每行一项，格式为 /指令 = 固定回复。对准入会话公开，不调用模型。",
-    "cfg-concurrency": "修改并发上限后需要重启服务。",
+    "cfg-chat-models": "每行一个会话。模型列表来自 agy，末尾的 low、medium、high、xhigh 表示推理档位。删除规则恢复默认模型。",
+    "cfg-concurrency": "保存后立即调整，新上限不会中断正在执行的对话。",
   };
   const duration = /^(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/;
   function listItems(field) {
@@ -936,6 +938,18 @@
       updateForm();
     };
   }
+  $("route-add").onclick = () => {
+    const chat = $("route-chat").value.trim(), model = $("route-model").value.trim();
+    if (!/^(native|weixinoc):[^=]+$/.test(chat) || !model) return showToast("请填写渠道、会话 ID 和模型", true);
+    const field = $("cfg-chat-models");
+    try {
+      const routes = readPairs(field);
+      routes[chat] = model;
+      assign(field,routes);
+      field.dispatchEvent(new Event("input"));
+      $("route-chat").value = $("route-model").value = "";
+    } catch (err) { showToast(err.message,true); }
+  };
   $("discard").onclick = () => {
     for (const [field, v] of baseline) {
       assign(field, v);
