@@ -26,7 +26,7 @@ func (a Audience) scope(level int) string {
 	return ChatScope(key("person", a.Person, string(rune('0'+level))))
 }
 func (a Audience) Access() AccessContext {
-	access := AccessContext{person: a.Person, admin: a.Admin, local: true, readScopes: map[string]struct{}{ScopeGlobal: {}}, writeScopes: map[string]struct{}{}}
+	access := AccessContext{window: a.Window, person: a.Person, admin: a.Admin, local: true, readScopes: map[string]struct{}{ScopeGlobal: {}}, writeScopes: map[string]struct{}{}}
 	if a.Person == "" || a.Window == "" {
 		return access
 	}

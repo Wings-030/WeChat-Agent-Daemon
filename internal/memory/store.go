@@ -204,6 +204,8 @@ func (s *Store) getEmbedder() Embedder {
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS exposed(window TEXT NOT NULL,memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,PRIMARY KEY(memory_id,window));
+CREATE TABLE IF NOT EXISTS pending_reset(window TEXT PRIMARY KEY,token TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS schema_migrations (
 	version       INTEGER PRIMARY KEY,
 	applied_at_ms INTEGER NOT NULL
@@ -607,6 +609,9 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 	}
 	for _, mid := range ids {
 		for _, q := range []string{
+			`INSERT OR REPLACE INTO pending_reset(window,token)
+   SELECT window,hex(randomblob(16)) FROM (
+   SELECT window FROM evidence WHERE memory_id=?1 UNION SELECT window FROM exposed WHERE memory_id=?1)`,
 			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM evidence WHERE memory_id=? AND source_id<>''`,
 			"DELETE FROM memories_fts WHERE memory_id=?",
 			"DELETE FROM evidence WHERE memory_id=?",
@@ -768,6 +773,9 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		hits = hits[:limit]
 	}
 
+	if err := s.trackReads(ctx, access.window, hits); err != nil {
+		return SearchResponse{}, err
+	}
 	return SearchResponse{
 		Hits: hits,
 		Mode: mode,
