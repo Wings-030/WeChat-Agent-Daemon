@@ -190,12 +190,24 @@
         <dialog id="task-dialog" aria-labelledby="task-title">
           <div class="section-title"><h2 id="task-title">新建任务</h2><button id="task-close">取消</button></div>
           <form class="stack" id="task-form">
-            <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
-            <label>接收会话 ID<input id="task-chat" list="task-options" required placeholder="管理员私聊或已授权会话"></label>
-            <datalist id="task-options"></datalist>
+            <label>已有会话<select id="task-chat-select"><option value="">手动输入</option></select></label>
+            <div id="task-manual-wrap" class="stack">
+              <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
+              <label>接收会话 ID<input id="task-chat" required placeholder="管理员私聊或已授权会话"></label>
+            </div>
             <label>执行方式<select id="task-mode"><option value="once">执行一次</option><option value="cron">按周期执行</option></select></label>
             <label id="task-once">执行时间（本地时间）<input type="datetime-local" id="task-at" required></label>
-            <label id="task-repeat" hidden>Cron（服务器时区）<input id="task-cron" placeholder="30 8 * * 1-5" disabled required></label>
+            <div id="task-repeat" class="stack" hidden>
+              <label>常用周期<select id="task-cron-preset">
+                <option value="30 8 * * *">每天 08:30</option>
+                <option value="0 9 * * 1-5">工作日 09:00</option>
+                <option value="0 22 * * *">每天 22:00</option>
+                <option value="0 9 * * 1">每周一 09:00</option>
+                <option value="0 * * * *">每小时整点</option>
+                <option value="__custom__">自定义 Cron 表达式…</option>
+              </select></label>
+              <label id="task-cron-wrap" hidden>Cron（服务器时区）<input id="task-cron" placeholder="30 8 * * 1-5" disabled required></label>
+            </div>
             <label>任务提示词<textarea id="task-prompt" rows="5" required maxlength="1300"></textarea></label>
             <p id="task-error" role="alert" class="error"></p>
             <button class="primary" id="task-save">创建任务</button>
@@ -237,20 +249,20 @@
                   <label for="cfg-persona-prompt">全局人格系统提示词</label>
                   <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
                 </div>
-                <div class="row field">
+                <div class="row field row-stacked">
                   <label for="cfg-presets">主动发言预设</label>
-                  <textarea id="cfg-presets" rows="4" data-pairs data-path="pipeline.presets" data-default="" placeholder="早安问候 = 自然地打个招呼"></textarea>
+                  <textarea id="cfg-presets" hidden rows="4" data-pairs data-kv-key="预设名称（如 早安问候）" data-kv-val="给 Agent 的提示词" data-kv-add="添加预设" data-path="pipeline.presets" data-default=""></textarea>
                 </div>
-                <div class="row field">
+                <div class="row field row-stacked">
                   <label for="cfg-commands">自定义快捷指令</label>
-                  <textarea id="cfg-commands" rows="4" data-pairs data-path="pipeline.commands" data-default="" placeholder="/hours = 工作日 09:00–18:00"></textarea>
+                  <textarea id="cfg-commands" hidden rows="4" data-pairs data-kv-key="指令（如 /hours）" data-kv-val="固定回复内容" data-kv-add="添加指令" data-path="pipeline.commands" data-default=""></textarea>
                 </div>
               </section>
               <section id="group-1">
                 <h2>管理员身份</h2>
                 <div class="row field">
                   <label for="cfg-admin-native">native 管理员 ID（每行或逗号分隔）</label>
-                  <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" type="text" placeholder="wxid_admin">
+                  <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_admin">
                 </div>
                 <div class="binding"><strong>Weixin OC</strong><p id="oc-binding">扫码登录后自动绑定管理员，仅支持本人私聊。</p></div>
               </section>
@@ -267,7 +279,7 @@
                 </div>
                 <div class="row field">
                   <label for="cfg-dm-whitelist">私聊白名单 ID</label>
-                  <input id="cfg-dm-whitelist" data-path="access.dm_whitelist" data-default="" data-list="" type="text" placeholder="wxid_a, wxid_b">
+                  <input id="cfg-dm-whitelist" data-path="access.dm_whitelist" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_a, wxid_b">
                 </div>
                 <div class="row field">
                   <label for="cfg-group-mode">群聊触发模式</label>
@@ -279,7 +291,7 @@
                 </div>
                 <div class="row field">
                   <label for="cfg-group-whitelist">群白名单 ID（留空表示不限群）</label>
-                  <input id="cfg-group-whitelist" data-path="access.group_whitelist" data-default="" data-list="" type="text" placeholder="12345@chatroom">
+                  <input id="cfg-group-whitelist" data-path="access.group_whitelist" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
                 </div>
                 <div class="row field">
                   <label for="cfg-wake-prefixes">唤醒前缀（逗号分隔）</label>
@@ -303,7 +315,7 @@
                 </div>
                 <div class="row field">
                   <label for="cfg-prob-groups">概率插话适用群（留空表示跟随群白名单）</label>
-                  <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" type="text" placeholder="12345@chatroom">
+                  <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
                 </div>
               </section>
               <section id="group-4">
@@ -348,17 +360,11 @@
               <section id="group-5">
                 <h2>运行与限流</h2>
                 <div class="row field">
-                  <label for="cfg-agy-model">Antigravity 默认模型</label>
-                  <input list="agy-models" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="gemini-4-neon-high" type="text" placeholder="gemini-4-hydrogen-low">
-                </div>
-                <div class="row field">
-                  <label for="cfg-chat-models">会话模型与推理档位</label>
-                  <textarea id="cfg-chat-models" rows="4" data-pairs data-path="runtime.agy.chat_models" data-default="" placeholder="native:wxid_user = gemini-4-neon-high"></textarea>
-                  <div class="route-picker">
-                    <input id="route-chat" placeholder="native:会话 ID" aria-label="渠道与会话 ID">
-                    <input id="route-model" list="agy-models" placeholder="模型与推理档位" aria-label="模型与推理档位">
-                    <button type="button" id="route-add">添加或更新</button>
-                    <datalist id="agy-models"></datalist>
+                  <label for="cfg-agy-model-family">Antigravity 全局模型</label>
+                  <input type="hidden" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="gemini-4-neon-high">
+                  <div class="model-picker" id="default-model-picker">
+                    <select id="cfg-agy-model-family" class="model-family" aria-label="Antigravity 全局模型"></select>
+                    <select id="cfg-agy-model-effort" class="model-effort" aria-label="推理档位"></select>
                   </div>
                 </div>
                 <div class="row field">

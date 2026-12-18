@@ -22,6 +22,195 @@
   let qrRequest = 0;
   let uptimeStart;
   let lastRefresh = 0;
+  let liveModels = [];
+  let cachedChats = [];
+
+  const EFFORTS = [
+    ["none", "关闭思考"],
+    ["minimal", "Minimal"],
+    ["low", "Low"],
+    ["medium", "Medium"],
+    ["high", "High"],
+    ["xhigh", "Extra High"],
+    ["max", "Max"],
+  ];
+  const EFFORT_LABELS = Object.fromEntries(EFFORTS);
+  const EFFORT_ORDER = Object.fromEntries(EFFORTS.map(([k], i) => [k, i]));
+  const DEFAULT_OFFLINE_EFFORTS = ["low", "medium", "high", "xhigh"];
+
+  function splitModelID(id, rawName = "") {
+    const cleanID = String(id || "").trim();
+    let base = cleanID;
+    let effort = "";
+    for (const [key] of EFFORTS) {
+      if (cleanID.toLowerCase().endsWith("-" + key) && cleanID.length > key.length + 1) {
+        base = cleanID.slice(0, -(key.length + 1));
+        effort = key;
+        break;
+      }
+    }
+    let familyName = String(rawName || "").trim();
+    if (familyName) {
+      familyName = familyName
+        .replace(/\s*\((?:extra\s+high|xhigh|high|medium|low|minimal|none|off|max)\)\s*$/i, "")
+        .replace(/\s+(?:extra\s+high|xhigh|high|medium|low|minimal|max)$/i, "")
+        .trim();
+    }
+    if (!familyName) {
+      const tokens = base.split("-").filter(Boolean);
+      const parts = [];
+      for (let i = 0; i < tokens.length; i++) {
+        if (/^\d+$/.test(tokens[i]) && /^\d+$/.test(tokens[i + 1] || "")) {
+          parts.push(tokens[i] + "." + tokens[i + 1]);
+          i++;
+        } else {
+          parts.push(tokens[i].replace(/^[a-z]/, c => c.toUpperCase()));
+        }
+      }
+      familyName = parts.join(" ") || cleanID;
+    }
+    return { id: cleanID, base, effort, familyName };
+  }
+
+  function buildModelFamilies(extraIDs = []) {
+    const families = new Map();
+    const addVariant = (id, rawName = "") => {
+      if (!id) return;
+      const parsed = splitModelID(id, rawName);
+      if (!families.has(parsed.base)) {
+        families.set(parsed.base, { base: parsed.base, name: parsed.familyName, variants: new Map() });
+      }
+      const fam = families.get(parsed.base);
+      if (rawName && fam.name === splitModelID(id, "").familyName) fam.name = parsed.familyName;
+      if (!fam.variants.has(parsed.id)) {
+        fam.variants.set(parsed.id, {
+          id: parsed.id,
+          effort: parsed.effort,
+          effortLabel: EFFORT_LABELS[parsed.effort] || parsed.effort || "默认",
+        });
+      }
+    };
+    for (const item of liveModels) addVariant(item.ID || item.id, item.Name || item.name || "");
+    const extras = new Set(extraIDs.filter(Boolean));
+    const defaultVal = $("cfg-agy-model")?.value?.trim();
+    if (defaultVal) extras.add(defaultVal);
+    for (const id of extras) {
+      addVariant(id);
+      if (!liveModels.length) {
+        const parsed = splitModelID(id);
+        if (DEFAULT_OFFLINE_EFFORTS.includes(parsed.effort)) {
+          for (const e of DEFAULT_OFFLINE_EFFORTS) addVariant(`${parsed.base}-${e}`);
+        }
+      }
+    }
+    if (!families.size) {
+      for (const e of DEFAULT_OFFLINE_EFFORTS) addVariant(`gemini-4-neon-${e}`);
+    }
+    return [...families.values()].map(fam => ({
+      base: fam.base,
+      name: fam.name,
+      variants: [...fam.variants.values()].sort((a, b) =>
+        (EFFORT_ORDER[a.effort] ?? 99) - (EFFORT_ORDER[b.effort] ?? 99) || a.id.localeCompare(b.id)
+      ),
+    }));
+  }
+
+  function syncModelPicker(wrap, selectedID, onChange, disabled = false) {
+    if (!wrap) return;
+    const famSel = wrap.querySelector(".model-family");
+    const effSel = wrap.querySelector(".model-effort");
+    const families = buildModelFamilies(selectedID ? [selectedID] : []);
+    const target = selectedID || families[0]?.variants[0]?.id || "";
+    const parsed = splitModelID(target);
+    let currentFam = families.find(f => f.variants.some(v => v.id === target))
+      || families.find(f => f.base === parsed.base)
+      || families[0];
+
+    famSel.replaceChildren(...families.map(f => new Option(f.name, f.base)));
+    famSel.value = currentFam.base;
+
+    const fillEfforts = (fam, preferredEffort) => {
+      const hasEfforts = fam.variants.length > 1 || Boolean(fam.variants[0]?.effort);
+      effSel.hidden = !hasEfforts;
+      effSel.replaceChildren(...fam.variants.map(v => new Option(v.effortLabel, v.id)));
+      const match = fam.variants.find(v => v.id === target)
+        || fam.variants.find(v => v.effort === preferredEffort)
+        || fam.variants.find(v => v.effort === "high")
+        || fam.variants[0];
+      effSel.value = match ? match.id : "";
+      return effSel.value;
+    };
+
+    fillEfforts(currentFam, parsed.effort);
+    famSel.disabled = effSel.disabled = disabled;
+
+    famSel.onchange = () => {
+      const prevEffort = splitModelID(effSel.value).effort;
+      const nextFam = families.find(f => f.base === famSel.value) || families[0];
+      const nextID = fillEfforts(nextFam, prevEffort);
+      onChange?.(nextID);
+    };
+    effSel.onchange = () => onChange?.(effSel.value);
+  }
+
+  function chatNameByID(id) {
+    const found = cachedChats.find(c => c.channel === "native" && c.chatId === id);
+    return found && found.name && found.name !== id ? `${found.name} (${id})` : id;
+  }
+
+  function syncModelControls() {
+    const field = $("cfg-agy-model");
+    if (!field) return;
+    syncModelPicker(
+      $("default-model-picker"),
+      field.value || field.dataset.default,
+      nextID => {
+        field.value = nextID;
+        field.dispatchEvent(new Event("input"));
+      },
+      field.disabled
+    );
+    const hint = field.closest(".row")?.querySelector(".hint");
+    if (hint && !field.validationMessage) {
+      hint.textContent = liveModels.length
+        ? `全局生效，全部会话统一使用此模型与推理档位（已从 agy 同步 ${liveModels.length} 个可用选项）。`
+        : "全局生效，全部会话统一使用此模型与推理档位（暂未连接到 agy，部署到主机后将自动同步完整模型列表）。";
+      hint.hidden = false;
+    }
+  }
+
+  function syncChatPickerFor(field) {
+    const sel = field.closest(".row")?.querySelector(".chat-quick-select");
+    if (!sel) return;
+    const mode = field.dataset.chatPicker;
+    const existing = new Set(listItems(field));
+    const candidates = cachedChats.filter(c => {
+      if (c.channel !== "native") return false;
+      const isGroup = c.chatId.endsWith("@chatroom");
+      if (mode === "native-dm") return !isGroup;
+      if (mode === "native-group") return isGroup;
+      return true;
+    });
+    sel.replaceChildren(new Option(
+      candidates.length ? "从已有会话快速添加…" : "暂无已同步会话（可手动输入）",
+      ""
+    ));
+    for (const c of candidates) {
+      const label = (c.name && c.name !== c.chatId ? `${c.name} (${c.chatId})` : c.chatId) + (existing.has(c.chatId) ? " · 已添加" : "");
+      const opt = new Option(label, c.chatId);
+      if (existing.has(c.chatId)) opt.disabled = true;
+      sel.append(opt);
+    }
+    sel.value = "";
+    sel.disabled = field.disabled || !candidates.length;
+  }
+
+  function syncChatPickers() {
+    for (const field of all("[data-chat-picker]")) {
+      syncChatPickerFor(field);
+      showItems(field);
+    }
+  }
   function showToast(msg, isError = false) {
     const el = $("toast");
     el.textContent = msg;
@@ -69,6 +258,8 @@
     overviewRequest++;
     currentOverview = null;
     uptimeStart = null;
+    liveModels = [];
+    cachedChats = [];
     $("qr").close();
     for (const tags of all(".tags")) tags.replaceChildren();
     $("app-view").classList.add("hidden");
@@ -106,7 +297,10 @@
 
   function renderQuota(m) {
     const stamp = $("quota-time");
-    $("agy-models").replaceChildren(...(m.Models || []).map(id => new Option(id, id)));
+    liveModels = (m.ModelOptions && m.ModelOptions.length)
+      ? m.ModelOptions
+      : (m.Models || []).map(id => ({ ID: id, Name: "" }));
+    syncModelControls();
     stamp.textContent = m.Sampled ? (m.Stale ? "上次数据 · " : "采样于 ") + new Date(m.Sampled).toLocaleString("zh-CN") : "等待采样或查询不可用";
     stamp.classList.toggle("error", Boolean(m.Stale && m.Sampled));
     $("agy-calls").textContent = (m.Calls || 0) + " / " + (m.Failures || 0);
@@ -217,10 +411,11 @@
   async function loadChats() {
     try {
       const data = await api("/api/chats");
+      cachedChats = data.chats || [];
       const sel = $("proactive-chat-select");
       const previous = sel.value;
       sel.innerHTML = `<option value="">手动输入</option>`;
-      for (const c of data.chats || []) {
+      for (const c of cachedChats) {
         if (c.channel === "weixinoc" && c.chatId !== owner) continue;
         const opt = document.createElement("option");
         opt.value = `${c.channel}|${c.chatId}`;
@@ -228,6 +423,7 @@
         sel.appendChild(opt);
       }
       sel.value = previous;
+      syncChatPickers();
     } catch (err) { showToast(err.message, true); }
   }
 
@@ -482,7 +678,8 @@
     taskRequest++;
     $("task-dialog").close();
     $("task-form").reset();
-    $("task-options").replaceChildren();
+    $("task-chat-select").replaceChildren(new Option("手动输入", ""));
+    syncTaskChat();
     $("task-rows").replaceChildren();
   }
   const taskState = {completed:"已执行", unconfirmed:"结果未确认", skipped:"未发言", denied:"权限失效", pending:"待执行"};
@@ -542,13 +739,42 @@
   $("task-next").onclick = () => loadTasks(taskOffset + 30);
   $("task-refresh").onclick = () => loadTasks(taskOffset);
   $("task-close").onclick = () => $("task-dialog").close();
+  function syncTaskCron() {
+    const repeat = $("task-mode").value === "cron";
+    const preset = $("task-cron-preset").value;
+    const custom = preset === "__custom__";
+    $("task-cron-wrap").hidden = !custom;
+    $("task-cron").disabled = !repeat;
+    if (repeat && !custom) $("task-cron").value = preset;
+  }
+  function syncTaskChat() {
+    const picked = $("task-chat-select").value;
+    const manual = !picked;
+    $("task-manual-wrap").hidden = !manual;
+    if (picked) {
+      const [ch, ...rest] = picked.split("|");
+      $("task-channel").value = ch;
+      $("task-chat").value = rest.join("|");
+    }
+  }
+  $("task-chat-select").onchange = syncTaskChat;
+  $("task-cron-preset").onchange = () => {
+    syncTaskCron();
+    if ($("task-cron-preset").value === "__custom__") {
+      $("task-cron").value = "";
+      $("task-cron").focus();
+    }
+  };
   $("task-mode").onchange = () => {
     const repeat = $("task-mode").value === "cron";
     $("task-once").hidden = $("task-at").disabled = repeat;
-    $("task-repeat").hidden = $("task-cron").disabled = !repeat;
+    $("task-repeat").hidden = !repeat;
+    syncTaskCron();
   };
   $("task-new").onclick = async () => {
     $("task-form").reset();
+    $("task-chat-select").replaceChildren(new Option("手动输入", ""));
+    syncTaskChat();
     $("task-mode").onchange();
     $("task-error").textContent = "";
     $("task-dialog").showModal();
@@ -556,7 +782,17 @@
     try {
       const {chats} = await api("/api/chats");
       if (request !== taskRequest) return;
-      $("task-options").replaceChildren(...(chats || []).map(c => new Option(c.channel + " " + c.name, c.chatId)));
+      cachedChats = chats || [];
+      const sel = $("task-chat-select");
+      sel.replaceChildren(new Option("手动输入", ""));
+      for (const c of cachedChats) {
+        if (c.channel === "weixinoc" && c.chatId !== owner) continue;
+        sel.append(new Option(`[${c.channel === "weixinoc" ? "Weixin OC" : "Native"}] ${c.name || c.chatId} (${c.chatId})`, `${c.channel}|${c.chatId}`));
+      }
+      if (sel.options.length > 1) {
+        sel.selectedIndex = 1;
+        syncTaskChat();
+      }
     } catch { /* Manual entry remains available. */ }
   };
   $("task-form").onsubmit = async event => {
@@ -628,7 +864,11 @@
     window.scrollTo(0, 0);
     if (name === "overview") loadOverview();
     if (name === "proactive") loadChats();
-    if (name === "config") readConfig();
+    if (name === "config") {
+      readConfig();
+      loadChats();
+      if (!currentOverview) loadOverview();
+    }
   }
   for (const btn of all(".tab")) btn.onclick = () => openTab(btn.dataset.tab);
   $("refresh").onclick = () => {
@@ -788,7 +1028,8 @@
   $("manage-presets").onclick = () => {
     openTab("config");
     selectGroup(0);
-    $("cfg-presets").focus();
+    const target = $("cfg-presets").closest(".row")?.querySelector(".kv-editor input, .kv-add");
+    if (target) target.focus();
   };
   function renderPresets(presets) {
     const entries = Object.entries(presets || {});
@@ -860,16 +1101,75 @@
   let saving = false;
   let reading = false;
 
+  function renderKVEditor(field) {
+    const editor = field.closest(".row")?.querySelector(".kv-editor");
+    if (!editor) return;
+    const list = editor.querySelector(".kv-list");
+    list.replaceChildren();
+    const pairs = [];
+    for (const line of field.value.split("\n")) {
+      if (!line.trim()) continue;
+      const at = line.indexOf("=");
+      pairs.push(at >= 0 ? [line.slice(0, at).trim(), line.slice(at + 1).trim()] : [line.trim(), ""]);
+    }
+    const syncField = () => {
+      const lines = [];
+      for (const rowEl of list.querySelectorAll(".kv-row")) {
+        const k = rowEl.querySelector(".kv-key").value.trim();
+        const v = rowEl.querySelector(".kv-val").value.trim();
+        if (!k && !v) continue;
+        lines.push(`${k} = ${v}`);
+      }
+      field.value = lines.join("\n");
+      field.dispatchEvent(new Event("input"));
+    };
+    const appendRow = (k = "", v = "", focusKey = false) => {
+      const empty = list.querySelector(".kv-empty");
+      if (empty) empty.remove();
+      const rowEl = node("div", "", "kv-row");
+      const keyIn = node("input", "", "kv-key");
+      keyIn.type = "text";
+      keyIn.value = k;
+      keyIn.placeholder = field.dataset.kvKey || "名称";
+      keyIn.disabled = field.disabled;
+      keyIn.oninput = syncField;
+      const valIn = node("input", "", "kv-val");
+      valIn.type = "text";
+      valIn.value = v;
+      valIn.placeholder = field.dataset.kvVal || "内容";
+      valIn.disabled = field.disabled;
+      valIn.oninput = syncField;
+      const del = node("button", "移除");
+      del.type = "button";
+      del.disabled = field.disabled;
+      del.onclick = () => {
+        rowEl.remove();
+        if (!list.querySelector(".kv-row")) list.append(node("div", "暂无自定义项", "kv-empty"));
+        syncField();
+      };
+      rowEl.append(keyIn, valIn, del);
+      list.append(rowEl);
+      if (focusKey) keyIn.focus();
+    };
+    if (!pairs.length) list.append(node("div", "暂无自定义项", "kv-empty"));
+    else for (const [k, v] of pairs) appendRow(k, v);
+    const addBtn = editor.querySelector(".kv-add");
+    addBtn.onclick = () => appendRow("", "", true);
+    addBtn.disabled = field.disabled;
+  }
+
   function value(field) {
     return field.type === "checkbox" ? field.checked : field.value;
   }
   function assign(field, v) {
     if (field.hasAttribute("data-pairs")) {
       field.value = typeof v === "string" ? v : Object.entries(v || {}).map(([k,text]) => k + " = " + text).join("\n");
+      renderKVEditor(field);
       return;
     }
     if (field.type === "checkbox") field.checked = String(v) === "true";
     else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
+    if (field.id === "cfg-agy-model") syncModelControls();
   }
   function dirty() {
     return fields.filter(f => baseline.has(f) && value(f) !== baseline.get(f));
@@ -917,11 +1217,15 @@
 
   function updateForm() {
     const changed = dirty();
+    const locked = saving || reading || !baseline.size;
     for (const f of fields) {
       f.closest(".row").classList.toggle("changed", changed.includes(f));
-      f.disabled = saving || reading || !baseline.size;
+      f.disabled = locked;
     }
-    for (const button of all(".reset")) button.disabled = saving || reading || !baseline.size;
+    for (const button of all(".reset")) button.disabled = locked;
+    for (const ctrl of all(".kv-editor :is(input, button)")) ctrl.disabled = locked;
+    syncModelControls();
+    for (const f of all("[data-chat-picker]")) syncChatPickerFor(f);
     $("changes").textContent = saving ? "正在保存…" : !baseline.size ? "正在加载配置" :
       changed.length ? "已修改 " + changed.length + " 项" : "无未保存更改";
     $("save").disabled = $("discard").disabled = saving || !changed.length;
@@ -939,9 +1243,8 @@
     "cfg-tts-max-chars": "清洗后超过上限时改发文字。",
     "cfg-stt-url": "填写服务根地址（含版本前缀），自动追加 /audio/transcriptions。",
     "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
-    "cfg-presets": "每行一项，格式为 名称 = 提示词。留空使用三个默认预设。",
-    "cfg-commands": "每行一项，格式为 /指令 = 固定回复。对准入会话公开，不调用模型。",
-    "cfg-chat-models": "每行一个会话。模型列表来自 agy，末尾的 low、medium、high、xhigh 表示推理档位。删除规则恢复默认模型。",
+    "cfg-presets": "点击添加即可配置，留空时使用三个默认预设。",
+    "cfg-commands": "名称需以 / 开头（如 /hours），对准入会话公开且不调用模型。",
     "cfg-concurrency": "保存后立即调整，新上限不会中断正在执行的对话。",
   };
   const duration = /^(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/;
@@ -954,10 +1257,11 @@
     tags.replaceChildren();
     const items = listItems(field);
     tags.hidden = !items.length;
+    const resolveChat = field.hasAttribute("data-chat-picker");
     items.forEach((item, i) => {
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.textContent = item + " ×";
+      remove.textContent = (resolveChat ? chatNameByID(item) : item) + " ×";
       remove.setAttribute("aria-label", "移除 " + item);
       remove.onclick = () => {
         if (field.disabled) return;
@@ -971,7 +1275,10 @@
   }
 
   function validate(field) {
-    if (field.hasAttribute("data-list")) showItems(field);
+    if (field.hasAttribute("data-list")) {
+      showItems(field);
+      if (field.hasAttribute("data-chat-picker")) syncChatPickerFor(field);
+    }
     field.setCustomValidity("");
     if (field.hasAttribute("data-pairs")) { try { readPairs(field); } catch (err) { field.setCustomValidity(err.message); } }
     if (field.type === "url" && field.value) {
@@ -990,6 +1297,10 @@
       field.setCustomValidity("请输入非负时间，如 400ms、3s 或 1m30s");
     }
     const hint = field.closest(".row").querySelector(".hint");
+    if (field.id === "cfg-agy-model" && !field.validationMessage) {
+      syncModelControls();
+      return;
+    }
     hint.textContent = field.validationMessage || notes[field.id] || "";
     hint.hidden = !hint.textContent;
   }
@@ -1012,7 +1323,36 @@
     hint.id = field.id + "-hint";
     field.setAttribute("aria-describedby", hint.id);
     row.append(reset, hint);
+    if (field.hasAttribute("data-pairs")) {
+      const editor = node("div", "", "kv-editor");
+      const list = node("div", "", "kv-list");
+      const actions = node("div", "", "kv-actions");
+      const addBtn = node("button", "＋ " + (field.dataset.kvAdd || "添加一项"), "kv-add chip");
+      addBtn.type = "button";
+      actions.append(addBtn);
+      editor.append(list, actions);
+      row.append(editor);
+      renderKVEditor(field);
+    }
     if (field.hasAttribute("data-list")) {
+      if (field.hasAttribute("data-chat-picker")) {
+        const quickWrap = node("div", "", "chat-quick-wrap");
+        const quickSel = node("select", "", "chat-quick-select");
+        quickSel.setAttribute("aria-label", row.querySelector("label").textContent + " · 从已有会话添加");
+        quickSel.onchange = () => {
+          const picked = quickSel.value;
+          if (!picked || field.disabled) return;
+          const items = listItems(field);
+          if (!items.includes(picked)) {
+            items.push(picked);
+            field.value = items.join(", ");
+            field.dispatchEvent(new Event("input"));
+          }
+          quickSel.value = "";
+        };
+        quickWrap.append(quickSel);
+        row.append(quickWrap);
+      }
       const tags = document.createElement("div");
       tags.className = "tags";
       row.append(tags);
@@ -1029,18 +1369,8 @@
       updateForm();
     };
   }
-  $("route-add").onclick = () => {
-    const chat = $("route-chat").value.trim(), model = $("route-model").value.trim();
-    if (!/^(native|weixinoc):[^=]+$/.test(chat) || !model) return showToast("请填写渠道、会话 ID 和模型", true);
-    const field = $("cfg-chat-models");
-    try {
-      const routes = readPairs(field);
-      routes[chat] = model;
-      assign(field,routes);
-      field.dispatchEvent(new Event("input"));
-      $("route-chat").value = $("route-model").value = "";
-    } catch (err) { showToast(err.message,true); }
-  };
+  syncModelControls();
+  syncChatPickers();
   $("discard").onclick = () => {
     for (const [field, v] of baseline) {
       assign(field, v);
@@ -1103,7 +1433,12 @@
     const invalid = fields.find(f => !f.validity.valid);
     if (invalid) {
       selectGroup(groups.indexOf(invalid.closest("section")));
-      invalid.reportValidity();
+      if (invalid.hidden || invalid.type === "hidden") {
+        invalid.closest(".row")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        showToast(invalid.validationMessage || "请检查标红的配置项", true);
+      } else {
+        invalid.reportValidity();
+      }
       return;
     }
     saving = true;
