@@ -38,14 +38,16 @@ const (
 
 // Options configures the weixin_oc (ilinkai) channel adapter.
 type Options struct {
-	Config  config.WeixinOCChannelConfig
-	Store   *store.Store
-	Sandbox *media.Sandbox
-	Logger  *slog.Logger
+	DeferMedia bool
+	Config     config.WeixinOCChannelConfig
+	Store      *store.Store
+	Sandbox    *media.Sandbox
+	Logger     *slog.Logger
 }
 
 // Adapter connects wxagd to the ilinkai.weixin.qq.com long-polling protocol.
 type Adapter struct {
+	deferMedia bool
 	cfg        config.WeixinOCChannelConfig
 	baseURL    string
 	cdnBaseURL string
@@ -74,6 +76,7 @@ func New(opts Options) *Adapter {
 		pollTimeout = 40 * time.Second
 	}
 	return &Adapter{
+		deferMedia: opts.DeferMedia,
 		cfg:        opts.Config,
 		baseURL:    strings.TrimRight(strings.TrimSpace(opts.Config.BaseURL), "/"),
 		cdnBaseURL: strings.TrimRight(strings.TrimSpace(opts.Config.CDNBaseURL), "/"),
@@ -163,7 +166,7 @@ func (a *Adapter) Close() error {
 
 // GetLoginQRCode calls GET ilink/bot/get_bot_qrcode?bot_type=3 (unauthenticated).
 func (a *Adapter) GetLoginQRCode(ctx context.Context) (channel.QRLoginSession, error) {
-	raw, err := a.doGet(ctx, "/ilink/bot/get_bot_qrcode?bot_type=3", nil)
+	raw, err := a.doGet(ctx, a.httpClient, "/ilink/bot/get_bot_qrcode?bot_type=3", nil)
 	if err != nil {
 		return channel.QRLoginSession{}, err
 	}
@@ -184,7 +187,7 @@ func (a *Adapter) GetLoginQRCode(ctx context.Context) (channel.QRLoginSession, e
 // PollQRCodeStatus calls GET ilink/bot/get_qrcode_status?qrcode=... with iLink-App-ClientVersion: 1.
 func (a *Adapter) PollQRCodeStatus(ctx context.Context, qrCode string) (status, botToken, botID, userID, baseURL string, err error) {
 	path := "/ilink/bot/get_qrcode_status?qrcode=" + url.QueryEscape(qrCode)
-	raw, err := a.doGet(ctx, path, map[string]string{"iLink-App-ClientVersion": "1"})
+	raw, err := a.doGet(ctx, a.pollClient, path, map[string]string{"iLink-App-ClientVersion": "1"})
 	if err != nil {
 		return "", "", "", "", "", err
 	}
@@ -349,23 +352,26 @@ func (a *Adapter) sendItems(ctx context.Context, peerID string, items []map[stri
 		},
 	}
 	raw, err := a.doPostJSON(ctx, a.httpClient, "/ilink/bot/sendmessage", payload)
-	if err != nil {
-		return mcp.SendResult{}, err
-	}
 	var resp struct {
-		Ret     int    `json:"ret"`
-		ErrCode int    `json:"errcode"`
-		ErrMsg  string `json:"errmsg"`
+		Ret     *int `json:"ret"`
+		ErrCode *int `json:"errcode"`
 	}
-	_ = json.Unmarshal(raw, &resp)
-	code := resp.Ret
-	if code == 0 {
-		code = resp.ErrCode
+	if err != nil || json.Unmarshal(raw, &resp) != nil || (resp.Ret == nil && resp.ErrCode == nil) {
+		a.logger.Warn("weixinoc send not confirmed", "client_id", clientID)
+		res := mcp.SendResult{MessageID: clientID, Status: "unknown"}
+		return res, res.Check()
+	}
+	code := 0
+	if resp.Ret != nil {
+		code = *resp.Ret
+	}
+	if code == 0 && resp.ErrCode != nil {
+		code = *resp.ErrCode
 	}
 	if code != 0 {
 		return mcp.SendResult{}, &mcp.GatewayError{
 			Code:      fmt.Sprintf("weixinoc_err_%d", code),
-			Message:   resp.ErrMsg,
+			Message:   "渠道拒绝发送",
 			Retryable: false,
 		}
 	}
@@ -648,18 +654,50 @@ func (a *Adapter) convertMessage(ctx context.Context, msg ocMessage) channel.Inb
 		OccurredAt: ts,
 	}
 
-	var textParts []string
-	for _, item := range msg.ItemList {
-		switch item.Type {
-		case 1:
-			if item.TextItem != nil && item.TextItem.Text != "" {
-				textParts = append(textParts, item.TextItem.Text)
+	if !out.IsFromSelf {
+		// Keep command text available to pause controls before media resolution.
+		var text []string
+		for _, item := range msg.ItemList {
+			if item.Type == 1 && item.TextItem != nil {
+				text = append(text, item.TextItem.Text)
 			}
-			if item.RefMsg != nil && item.RefMsg.MessageItem != nil && item.RefMsg.MessageItem.TextItem != nil {
-				out.Quote = &channel.QuoteInfo{
-					Text: item.RefMsg.MessageItem.TextItem.Text,
+		}
+		out.Text = strings.Join(text, "\n")
+		out.PendingMedia, _ = json.Marshal(msg.ItemList)
+		if !a.deferMedia {
+			a.ResolveMedia(ctx, &out)
+		}
+	}
+	return out
+}
+
+func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
+	if len(out.PendingMedia) == 0 || out.AccountID != a.cfg.BotID {
+		return
+	}
+	var items []ocItem
+	if json.Unmarshal(out.PendingMedia, &items) != nil {
+		return
+	}
+	out.PendingMedia = nil
+
+	for _, item := range items {
+		if item.RefMsg != nil && item.RefMsg.MessageItem != nil {
+			ref := item.RefMsg.MessageItem
+			q := &channel.QuoteInfo{}
+			if ref.TextItem != nil {
+				q.Text = ref.TextItem.Text
+			}
+			if img := ref.ImageItem; img != nil {
+				att := a.downloadCDNMedia(ctx, out.ChatID, channel.KindImage, img.Media, img.AESKey, ".jpg", 0)
+				q.ImagePath = att.LocalPath
+				if q.ImagePath == "" {
+					q.Text += "[引用图片下载失败]"
 				}
 			}
+			out.Quote = q
+		}
+		switch item.Type {
 		case 2:
 			out.Kind = channel.KindImage
 			if !out.IsFromSelf && item.ImageItem != nil && item.ImageItem.Media != nil {
@@ -697,8 +735,7 @@ func (a *Adapter) convertMessage(ctx context.Context, msg ocMessage) channel.Inb
 			}
 		}
 	}
-	out.Text = strings.Join(textParts, "\n")
-	return out
+
 }
 
 func (a *Adapter) downloadCDNMedia(
@@ -794,10 +831,10 @@ func (a *Adapter) loadContextToken(ctx context.Context, peerID string) (string, 
 	if a.store == nil {
 		return "", fmt.Errorf("store not configured")
 	}
-	return a.store.GetContextToken(ctx, channelName, peerID)
+	return a.store.GetContextToken(ctx, channelName, a.accountKey(), peerID)
 }
 
-func (a *Adapter) doGet(ctx context.Context, path string, extraHeaders map[string]string) ([]byte, error) {
+func (a *Adapter) doGet(ctx context.Context, client *http.Client, path string, extraHeaders map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -806,7 +843,7 @@ func (a *Adapter) doGet(ctx context.Context, path string, extraHeaders map[strin
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
 	}
-	resp, err := a.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("weixinoc: GET %s: %w", path, err)
 	}

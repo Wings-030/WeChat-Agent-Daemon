@@ -59,6 +59,7 @@ type InboundEvent struct {
 	Channel         string
 	AccountID       string
 	EventID         string
+	ServerID        string
 	MessageID       string
 	ChatID          string
 	IsGroup         bool
@@ -68,12 +69,19 @@ type InboundEvent struct {
 	Kind            MessageKind
 	Text            string
 	VoiceTranscript string
+	InitialProfile  string `json:",omitempty"`
+	PendingMedia    []byte `json:",omitempty"`
 	MentionsSelf    bool
 	MentionsAll     bool
 	Quote           *QuoteInfo
 	Attachments     []MediaAttachment
 	OccurredAt      time.Time
 	ConnectionState string
+}
+
+// MediaResolver resolves persisted media descriptors only after admission.
+type MediaResolver interface {
+	ResolveMedia(context.Context, *InboundEvent)
 }
 
 // HealthStatus summarizes live channel connectivity for /status and WebUI.

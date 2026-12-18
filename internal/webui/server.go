@@ -129,13 +129,19 @@ func NewServer(opts Options) *Server {
 // UpdateAdminToken updates the accepted admin token on config hot-reload.
 func (s *Server) UpdateAdminToken(token string) {
 	token = strings.TrimSpace(token)
-	if token == "" {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	if token == s.adminToken || (token == "" && s.generatedToken) {
 		return
 	}
-	s.tokenMu.Lock()
+	s.generatedToken = token == ""
+	if s.generatedToken {
+		token = randomHex(24)
+	}
 	s.adminToken = token
-	s.generatedToken = false
-	s.tokenMu.Unlock()
+	s.sessMu.Lock()
+	clear(s.sessions)
+	s.sessMu.Unlock()
 }
 
 // TokenWasGenerated reports whether an ephemeral fallback token was generated
@@ -265,7 +271,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "无效的登录请求")
 		return
 	}
-	if !s.verifyToken(req.Token) {
+	s.tokenMu.RLock()
+	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.adminToken)) != 1 {
+		s.tokenMu.RUnlock()
 		writeJSONError(w, http.StatusUnauthorized, "管理员令牌错误")
 		return
 	}
@@ -274,6 +282,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.sessMu.Lock()
 	s.sessions[sid] = adminSession{expiresAt: time.Now().UTC().Add(sessionTTL)}
 	s.sessMu.Unlock()
+	s.tokenMu.RUnlock()
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -379,7 +388,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var chStatuses []channel.HealthStatus
+	nativeEnabled, ocEnabled := cfg.Channels.Native.Enabled, cfg.Channels.WeixinOC.Enabled
 	if s.channels != nil {
+		_, nativeEnabled = s.channels.Get("native")
+		_, ocEnabled = s.channels.Get("weixinoc")
 		chStatuses = s.channels.Statuses()
 	}
 
@@ -387,8 +399,8 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"version":         s.version,
 		"engine":          cfg.Runtime.DefaultEngine,
 		"paused":          paused,
-		"nativeEnabled":   cfg.Channels.Native.Enabled,
-		"weixinocEnabled": cfg.Channels.WeixinOC.Enabled,
+		"nativeEnabled":   nativeEnabled,
+		"weixinocEnabled": ocEnabled,
 		"activeSessions":  activeSessions,
 		"memoryCount":     memoryCount,
 		"uptimeSeconds":   int64(time.Since(s.startedAt).Seconds()),

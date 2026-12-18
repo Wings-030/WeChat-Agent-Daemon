@@ -52,9 +52,9 @@ runtime:
     admin_gemini_dir: /root/.gemini
     admin_app_data_dir: antigravity-cli
     admin_cwd: /root
+    # 公共会话仅可发送自己会话子目录内本轮生成的图片。
     image_output_allowlist:
       - ./data/agy-public-gemini/wxagd-public/brain
-      - /root/.gemini/antigravity-cli/brain
 
 persona:
   system_prompt: |

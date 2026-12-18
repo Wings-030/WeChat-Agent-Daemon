@@ -230,3 +230,10 @@ func TestPromptHelpersOmitEmptySections(t *testing.T) {
 		t.Fatalf("expected both context headers, got %q", fullTurn)
 	}
 }
+
+func TestAuditNeverIncludesNestedSecrets(t *testing.T) {
+	summary := sanitizeArgsSummary(map[string]any{"body": "private-text", "nested": []any{map[string]any{"token": "private-token"}}})
+	if strings.Contains(summary, "private") {
+		t.Fatal(summary)
+	}
+}

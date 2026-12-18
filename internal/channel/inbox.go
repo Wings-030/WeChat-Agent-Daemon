@@ -14,7 +14,7 @@ func Receive(ctx context.Context, db *store.Store, cur store.ChannelCursor, even
 	if db != nil {
 		records := make([]store.Receipt, len(events))
 		for i, ev := range events {
-			r := store.Receipt{EventKey: ev.EventID, MessageID: ev.MessageID, ChatID: ev.ChatID, Recall: ev.Type == EventRecalled}
+			r := store.Receipt{EventKey: ev.EventID, ServerID: ev.ServerID, MessageID: ev.MessageID, ChatID: ev.ChatID, Recall: ev.Type == EventRecalled}
 			if ev.Type == EventMessage && !ev.IsFromSelf {
 				if r.EventKey == "" {
 					r.EventKey = ev.MessageID
@@ -32,6 +32,7 @@ func Receive(ctx context.Context, db *store.Store, cur store.ChannelCursor, even
 			return fmt.Errorf("persist %s inbox: %w", cur.Channel, err)
 		}
 		for i, id := range ids {
+			events[i].MessageID = records[i].MessageID
 			events[i].Persisted = true
 			events[i].ReceiptID = id
 		}

@@ -24,7 +24,7 @@ func TestStoreMigrationsIdempotentAndCursorsPersist(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveCursor failed: %v", err)
 	}
-	if err := s.SaveContextToken(ctx, "weixinoc", "peer-1", "ctx-tok-1"); err != nil {
+	if err := s.SaveContextToken(ctx, "weixinoc", "bot-1", "peer-1", "ctx-tok-1"); err != nil {
 		t.Fatalf("SaveContextToken failed: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -45,7 +45,7 @@ func TestStoreMigrationsIdempotentAndCursorsPersist(t *testing.T) {
 		t.Fatalf("unexpected persisted cursor: %+v", cur)
 	}
 
-	tok, err := s2.GetContextToken(ctx, "weixinoc", "peer-1")
+	tok, err := s2.GetContextToken(ctx, "weixinoc", "bot-1", "peer-1")
 	if err != nil || tok != "ctx-tok-1" {
 		t.Fatalf("unexpected context token: %q err=%v", tok, err)
 	}
@@ -58,10 +58,10 @@ func TestStoreMigrationsIdempotentAndCursorsPersist(t *testing.T) {
 		t.Fatalf("unexpected cursor after ClearSyncBuf: %+v err=%v", cur, err)
 	}
 
-	if err := s2.ClearContextTokens(ctx, "weixinoc"); err != nil {
+	if err := s2.ClearContextTokens(ctx, "weixinoc", "bot-1"); err != nil {
 		t.Fatalf("ClearContextTokens failed: %v", err)
 	}
-	if _, err := s2.GetContextToken(ctx, "weixinoc", "peer-1"); !errors.Is(err, ErrNotFound) {
+	if _, err := s2.GetContextToken(ctx, "weixinoc", "bot-1", "peer-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after ClearContextTokens, got %v", err)
 	}
 }
@@ -217,7 +217,7 @@ func TestInboxPageAtomicityAndDispatch(t *testing.T) {
 	if err != nil || len(ids) != 2 || ids[0] == 0 || ids[1] == 0 {
 		t.Fatalf("receive %v: %v", ids, err)
 	}
-	if token, err := s.GetContextToken(ctx, cur.Channel, "alice"); err != nil || token != "reply-token" {
+	if token, err := s.GetContextToken(ctx, cur.Channel, cur.AccountID, "alice"); err != nil || token != "reply-token" {
 		t.Fatalf("missing token: %v", err)
 	}
 	if saved, err := s.GetCursor(ctx, cur.Channel, cur.AccountID); err != nil || saved.SyncBuf != "next" {
@@ -239,5 +239,71 @@ func TestInboxPageAtomicityAndDispatch(t *testing.T) {
 	}
 	if err = s.FinishReceipts(ctx, ids); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAccountScopedTokensAndInboxRetention(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, bot := range []string{"one", "two"} {
+		if err := s.SaveContextToken(ctx, "weixinoc", bot, "owner", bot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ResetPollingSession(ctx, "weixinoc", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetContextToken(ctx, "weixinoc", "one", "owner"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if tok, err := s.GetContextToken(ctx, "weixinoc", "two", "owner"); err != nil || tok != "two" {
+		t.Fatal("wrong bot token", err)
+	}
+	ids, err := s.Receive(ctx, ChannelCursor{Channel: "native"}, []Receipt{{EventKey: "1", Payload: []byte("a")}, {EventKey: "2", Payload: []byte("b")}}, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginDispatch(ctx, ids[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PruneInbox(ctx, time.Now().Add(8*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := s.db.QueryRow("SELECT id FROM inbound_inbox ORDER BY id").Scan(&id); err != nil || id != ids[1] {
+		t.Fatal("retention", id, err)
+	}
+}
+
+func TestGroupSnapshotAtIdenticalTimestamps(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	log := ChatLog{Channel: "native", ChatID: "g", OccurredAt: time.Now(), Content: "message", Direction: "incoming"}
+	for range 32 {
+		if _, err := s.AppendChatLog(ctx, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs, err := s.MissedMessages(ctx, "native", "g")
+	if err != nil || len(logs) != 30 || logs[0].ID != 3 || logs[29].ID != 32 {
+		t.Fatalf("wrong snapshot: %d %v", len(logs), err)
+	}
+	if _, err = s.AppendChatLog(ctx, log); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordReply(ctx, "native", "g", logs[29].ID); err != nil {
+		t.Fatal(err)
+	}
+	logs, err = s.MissedMessages(ctx, "native", "g")
+	if err != nil || len(logs) != 1 || logs[0].ID != 33 {
+		t.Fatal("lost arrival", err)
 	}
 }

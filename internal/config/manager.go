@@ -16,6 +16,7 @@ import (
 
 // Manager holds the active Config and coordinates atomic hot-reloads.
 type Manager struct {
+	reloadMu  sync.Mutex // Publish snapshots and apply their callbacks in order.
 	path      string
 	current   atomic.Pointer[Config]
 	mu        sync.Mutex
@@ -54,6 +55,8 @@ func (m *Manager) Path() string {
 // SaveAndReload validates next, atomically persists it to disk, swaps the
 // active snapshot, and notifies all OnChange callbacks.
 func (m *Manager) SaveAndReload(next *Config) (*Config, error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	if next == nil {
 		return nil, fmt.Errorf("config must not be nil")
 	}
@@ -111,6 +114,8 @@ func (m *Manager) OnChange(fn func(oldCfg, newCfg *Config)) {
 // Reload re-reads and validates the configuration file. If validation fails,
 // the previous active configuration remains unchanged.
 func (m *Manager) Reload() (*Config, error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	m.mu.Lock()
 	data, err := os.ReadFile(m.path)
 	if err != nil {

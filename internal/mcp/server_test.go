@@ -264,7 +264,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 
 	pubTok, pubURL, _ := srv.RegisterSession(SessionBinding{
 		Channel: "native", ChatID: "chatA", SenderID: "userA",
-		Profile: runtime.ProfileChatPublic, MediaSandboxDir: sandboxDir,
+		Profile: runtime.ProfileChatPublic, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
 		Capabilities: DefaultP0Capabilities(),
 	})
 	admTok, admURL, _ := srv.RegisterSession(SessionBinding{
@@ -376,5 +376,73 @@ func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	got, ok := s.authenticate(req)
 	if next.URL != endpoint.URL || !ok || got.SenderID != "second" {
 		t.Fatal("warm endpoint lost its current sender")
+	}
+}
+
+func TestBridgeRequiresSessionOwnership(t *testing.T) {
+	root := t.TempDir()
+	own := filepath.Join(root, "public", "a")
+	b := NewImageBridge(ImageBridgeConfig{AllowlistDirs: []string{root}, AutoCleanup: true})
+	for _, dir := range []string{own, filepath.Join(root, "public", "b"), filepath.Join(root, "admin", "private")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "private.png")
+		if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.ValidateFileForSend(runtime.ProfileChatPublic, "", path); err == nil {
+			t.Fatal("brain file allowed as generic attachment")
+		}
+		_, temporary, err := b.validateImage(runtime.ProfileChatPublic, "a", "", own, path)
+		if (err == nil) != (dir == own) || temporary != (dir == own) {
+			t.Fatalf("wrong image access for %s", dir)
+		}
+		if _, temp, err := b.ValidateForSend(runtime.ProfileAdminPrivate, "owner", "", path); temp || err != nil {
+			t.Fatal("admin file eligible for cleanup")
+		}
+	}
+	link := filepath.Join(root, "linked")
+	if err := os.Symlink(own, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.validateImage(runtime.ProfileChatPublic, "b", "", link, filepath.Join(own, "private.png")); err == nil {
+		t.Fatal("redirected output accepted")
+	}
+}
+
+func TestToolErrorDoesNotEchoCredentials(t *testing.T) {
+	srv := NewServer(ServerOptions{Gateway: &fakeGateway{sendTextErr: &GatewayError{Code: "secret-marker", Message: "secret-marker"}}})
+	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfileChatPublic, Capabilities: DefaultP0Capabilities()}
+	res := srv.executeToolCall(t.Context(), b, "wechat_send_text", map[string]any{"text": "test"})
+	raw, _ := json.Marshal(res)
+	if !res.IsError || bytes.Contains(raw, []byte("secret-marker")) {
+		t.Fatalf("unsafe tool response: %s", raw)
+	}
+}
+
+type pendingImageGateway struct{ fakeGateway }
+
+func (g *pendingImageGateway) SendImage(context.Context, string, SendImageRequest) (SendResult, error) {
+	return SendResult{Status: "queued"}, nil
+}
+func TestUnconfirmedImageIsRetained(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "generated.png")
+	if err := os.WriteFile(path, []byte("img"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerOptions{Gateway: &pendingImageGateway{}, Images: NewImageBridge(ImageBridgeConfig{AllowlistDirs: []string{root}, AutoCleanup: true})})
+	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfileChatPublic, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
+	_, code, err := srv.callSendImage(t.Context(), b, map[string]any{"path": path})
+	if err == nil || code != "send_unconfirmed" {
+		t.Fatal(code, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("unconfirmed image removed")
+	}
+	b.StartedAt = time.Now().Add(time.Minute)
+	if _, code, _ = srv.callSendImage(t.Context(), b, map[string]any{"path": path}); code != "permission_denied" {
+		t.Fatal("image from previous turn accepted")
 	}
 }

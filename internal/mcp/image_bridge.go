@@ -96,6 +96,10 @@ func (b *ImageBridge) SetClock(nowFn func() time.Time) {
 // It returns the resolved path and whether it originated from a configured
 // nanobanana output allowlist directory.
 func (b *ImageBridge) ValidateForSend(profile runtime.Profile, chatID, mediaSandboxDir, rawPath string) (string, bool, error) {
+	return b.validateImage(profile, chatID, mediaSandboxDir, "", rawPath)
+}
+
+func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandboxDir, outputDir, rawPath string) (string, bool, error) {
 	b.mu.RLock()
 	allowlistDirs := b.allowlistDirs
 	denylist := b.credentialDenylist
@@ -125,7 +129,17 @@ func (b *ImageBridge) ValidateForSend(profile runtime.Profile, chatID, mediaSand
 		return "", false, fmt.Errorf("%w: unsupported image extension %q", ErrInvalidMediaFile, ext)
 	}
 
-	fromAllowlist := isWithinAnyDir(resolved, allowlistDirs)
+	// A configured root alone never establishes ownership. Only the runtime
+	// can bind a public session's output directory. Reject redirected roots.
+	owned := false
+	if outputDir != "" && profile == runtime.ProfileChatPublic {
+		abs, err := filepath.Abs(outputDir)
+		real, resolveErr := filepath.EvalSymlinks(abs)
+		if err == nil && resolveErr == nil && real == abs {
+			_, owned = runtime.IsPathWithinDir(resolved, real)
+		}
+	}
+	fromAllowlist := owned && isWithinAnyDir(resolved, allowlistDirs)
 	inSandbox := false
 	if strings.TrimSpace(mediaSandboxDir) != "" {
 		_, inSandbox = runtime.IsPathWithinDir(resolved, mediaSandboxDir)
@@ -148,7 +162,6 @@ func (b *ImageBridge) ValidateForSend(profile runtime.Profile, chatID, mediaSand
 // ValidateFileForSend validates a generic file attachment path before sending.
 func (b *ImageBridge) ValidateFileForSend(profile runtime.Profile, mediaSandboxDir, rawPath string) (string, error) {
 	b.mu.RLock()
-	allowlistDirs := b.allowlistDirs
 	denylist := b.credentialDenylist
 	maxBytes := b.maxBytes
 	b.mu.RUnlock()
@@ -170,12 +183,12 @@ func (b *ImageBridge) ValidateFileForSend(profile runtime.Profile, mediaSandboxD
 	}
 
 	if profile != runtime.ProfileAdminPrivate {
-		inAllowlist := isWithinAnyDir(resolved, allowlistDirs)
+
 		inSandbox := false
 		if strings.TrimSpace(mediaSandboxDir) != "" {
 			_, inSandbox = runtime.IsPathWithinDir(resolved, mediaSandboxDir)
 		}
-		if !inAllowlist && !inSandbox {
+		if !inSandbox {
 			return "", fmt.Errorf("%w: %s", ErrPathOutsideAllowlist, rawPath)
 		}
 	}

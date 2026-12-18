@@ -64,6 +64,23 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 		if e.rt == nil {
 			return "运行时未初始化，无法重置会话。"
 		}
+		if ctx.Err() != nil || e.IsPaused() || !e.access(e.cfgFn(), ev, profile) {
+			return ""
+		}
+		if e.store != nil {
+			if err := e.store.ResetHistory(ctx, ev.Channel, ev.ChatID, ev.ReceiptID); err != nil {
+				return "重置历史记录失败。"
+			}
+		}
+		e.generation(ev.Channel, ev.ChatID, true)
+		e.debouncer.Reset(ev.Channel, ev.ChatID)
+		// Invalidate queued turns before waiting for an active turn to finish.
+		lock := e.lockForChat(ev.Channel, ev.ChatID)
+		lock.Lock()
+		defer lock.Unlock()
+		if ctx.Err() != nil || !e.access(e.cfgFn(), ev, profile) {
+			return ""
+		}
 		if err := e.rt.ResetSession(ctx, ev.Channel, ev.ChatID); err != nil {
 			return fmt.Sprintf("重置会话失败：%v", err)
 		}

@@ -68,6 +68,8 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 
 // SessionSpec identifies the WeChat chat, security tier, and session setup.
 type SessionSpec struct {
+	Valid            func() bool
+	SetOutputDir     func(string)
 	Channel          string
 	ChatID           string
 	SenderID         string

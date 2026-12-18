@@ -95,7 +95,11 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 							"create_time_ms": time.Now().UTC().UnixMilli(),
 							"context_token":  "ctx-token-1",
 							"item_list": []map[string]any{
-								{"type": 1, "text_item": map[string]any{"text": "看看这张图"}},
+								{"type": 1, "text_item": map[string]any{"text": "看看这张图"}, "ref_msg": map[string]any{
+									"message_item": map[string]any{"type": 2, "image_item": map[string]any{
+										"aeskey": keyHex, "media": map[string]any{"encrypt_query_param": "dl-param-1"},
+									}},
+								}},
 								{
 									"type": 2,
 									"image_item": map[string]any{
@@ -196,6 +200,9 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	if ev.MessageID != "oc-msg-1" || ev.Text != "看看这张图" || len(ev.Attachments) != 1 {
 		t.Fatalf("unexpected inbound weixinoc event: %+v", ev)
 	}
+	if ev.Quote == nil || ev.Quote.ImagePath == "" {
+		t.Fatal("missing quoted image")
+	}
 	decrypted, err := os.ReadFile(ev.Attachments[0].LocalPath)
 	if err != nil || string(decrypted) != "decrypted-image-bytes" {
 		t.Fatalf("unexpected decrypted CDN attachment: %q err=%v", decrypted, err)
@@ -204,12 +211,12 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	// Wait until poll #2 (-14) clears sync_buf and context_token.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := st.GetContextToken(ctx, "weixinoc", "oc_user_1"); errors.Is(err, store.ErrNotFound) {
+		if _, err := st.GetContextToken(ctx, "weixinoc", "bot-1", "oc_user_1"); errors.Is(err, store.ErrNotFound) {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if _, err := st.GetContextToken(ctx, "weixinoc", "oc_user_1"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := st.GetContextToken(ctx, "weixinoc", "bot-1", "oc_user_1"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected context_token cleared on -14, got err=%v", err)
 	}
 	cur, err := st.GetCursor(ctx, "weixinoc", "bot-1")
@@ -221,7 +228,7 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	_ = adapter.Close()
 
 	// Persist fresh context_token and test SendText & SendImage.
-	if err := st.SaveContextToken(ctx, "weixinoc", "oc_user_1", "fresh-ctx-tok"); err != nil {
+	if err := st.SaveContextToken(ctx, "weixinoc", "bot-1", "oc_user_1", "fresh-ctx-tok"); err != nil {
 		t.Fatalf("SaveContextToken: %v", err)
 	}
 	if _, err := adapter.SendText(ctx, mcp.SendTextRequest{ChatID: "oc_user_1", Text: "你好"}); err != nil {
@@ -238,5 +245,25 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	defer mu.Unlock()
 	if len(sentBodies) != 2 || len(uploadedBytes) == 0 {
 		t.Fatalf("expected 2 sendmessage calls and encrypted CDN upload, got sends=%d uploadLen=%d", len(sentBodies), len(uploadedBytes))
+	}
+}
+
+func TestOCRejectsAmbiguousResponses(t *testing.T) {
+	db, err := store.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.SaveContextToken(t.Context(), channelName, "bot", "peer", "context"); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"{}", "null", "{", `{"ret":0,"errcode":3}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+		a := New(Options{Store: db, Config: config.WeixinOCChannelConfig{BaseURL: srv.URL, BotID: "bot"}})
+		_, err := a.SendText(t.Context(), mcp.SendTextRequest{ChatID: "peer", Text: "test"})
+		srv.Close()
+		if err == nil {
+			t.Fatalf("accepted %q", body)
+		}
 	}
 }

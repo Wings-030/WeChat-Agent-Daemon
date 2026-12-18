@@ -52,7 +52,7 @@
       data = { error: text };
     }
     if (!resp.ok) {
-      throw new Error(data.error || `请求失败 (${resp.status})`);
+      throw Object.assign(new Error(data.error || `请求失败 (${resp.status})`), { status: resp.status });
     }
     return data;
   }
@@ -255,10 +255,12 @@
     await loadOverview();
   });
 
+  let qrController;
   const qr = $("qr");
   $("close-qr").onclick = () => qr.close();
   qr.onclose = () => {
     qrRequest++;
+    qrController?.abort();
     clearTimeout(polling);
     $("qr-img").removeAttribute("src");
     $("qr-url").removeAttribute("href");
@@ -266,6 +268,10 @@
   };
   async function openQR(name) {
     const id = ++qrRequest;
+    qrController?.abort();
+    qrController = new AbortController();
+    const { signal } = qrController;
+    let retries = 0;
     const path = "/api/channels/" + name + "/qr";
     $("qr-title").textContent = (name === "native" ? "WeChat Native" : "Weixin OC") + " 扫码登录";
     const state = $("qr-state");
@@ -274,7 +280,7 @@
     state.textContent = "正在获取登录信息…";
     qr.showModal();
     try {
-      const result = await api(path, { method: "POST" });
+      const result = await api(path, { method: "POST", signal });
       if (id !== qrRequest || !qr.open) return;
       if (result.qrCodeUrl) {
         link.hidden = false;
@@ -284,7 +290,8 @@
       if (!result.operationId) throw new Error("渠道没有返回登录操作 ID");
       const poll = async () => {
         try {
-          const data = await api(path + "/" + encodeURIComponent(result.operationId));
+          const data = await api(path + "/" + encodeURIComponent(result.operationId), { signal });
+          retries = 0;
           if (id !== qrRequest || !qr.open) return;
           if (data.qrPngBase64) {
             $("qr-img").src = "data:image/png;base64," + data.qrPngBase64;
@@ -301,7 +308,13 @@
           state.textContent = "请使用微信扫码并确认登录";
           polling = setTimeout(poll, 3000);
         } catch (err) {
-          if (id === qrRequest) state.textContent = err.message;
+          if (id !== qrRequest || !qr.open || signal.aborted) return;
+          if ((err.status && err.status < 500 && ![408, 429].includes(err.status)) || ++retries > 3) {
+            state.textContent = err.message;
+            return;
+          }
+          state.textContent = "暂时无法获取登录状态，正在重试…";
+          polling = setTimeout(poll, retries * 2000);
         }
       };
       await poll();
@@ -369,7 +382,7 @@
       box.classList.remove("hidden");
       box.textContent = [
         target,
-        `状态：${res.skipped ? "[SKIP] 模型决定不发送" : "已发送"}`,
+        `状态：${res.skipped ? "[SKIP] 模型决定不发送" : "渠道已受理"}`,
         `耗时：${res.latencyMs}ms · 会话：${res.sessionId}`,
         `拆条结果：\n${(res.bubbles || []).map((b, i) => `${i + 1}. ${b}`).join("\n") || "(无)"}`,
       ].join("\n\n");

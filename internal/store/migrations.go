@@ -108,6 +108,26 @@ CREATE INDEX inbox_pending ON inbound_inbox(channel,account_id,state,id);
 CREATE UNIQUE INDEX inbox_event ON inbound_inbox(channel,account_id,event_key) WHERE state='pending';
 CREATE INDEX inbox_recall ON inbound_inbox(channel,account_id,chat_id,message_id);
 `},
+	{version: 3, sql: `
+-- Legacy tokens have no provable owner. Wait for fresh inbound credentials.
+DROP TABLE channel_context_tokens;
+CREATE TABLE channel_context_tokens (
+ channel TEXT NOT NULL, account_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+ context_token TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
+ PRIMARY KEY(channel,account_id,peer_id)
+);
+CREATE TABLE message_aliases (
+ channel TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+ server_id TEXT NOT NULL, message_id TEXT NOT NULL,
+ PRIMARY KEY(channel,account_id,chat_id,server_id)
+);
+CREATE TABLE chat_progress (
+ channel TEXT NOT NULL, chat_id TEXT NOT NULL, reset_id INTEGER NOT NULL DEFAULT 0,
+ seen_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(channel,chat_id)
+);
+CREATE INDEX chat_log_progress ON chat_logs(channel,chat_id,id);
+CREATE INDEX inbox_started ON inbound_inbox(created_ms) WHERE state='started';
+`},
 }
 
 func (s *Store) migrate(ctx context.Context) error {

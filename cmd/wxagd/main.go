@@ -135,27 +135,6 @@ func run() error {
 		isSmoke    = strings.TrimSpace(*smokePrompt) != ""
 	)
 
-	if !isSmoke {
-		if cfg.Channels.Native.Enabled {
-			nativeCh = native.New(native.Options{
-				Config:  cfg.Channels.Native,
-				Store:   coreStore,
-				Sandbox: sandbox,
-				Logger:  logger.With("component", "channel.native"),
-			})
-			chRegistry.Register(nativeCh)
-		}
-		if cfg.Channels.WeixinOC.Enabled {
-			weixinocCh = weixinoc.New(weixinoc.Options{
-				Config:  cfg.Channels.WeixinOC,
-				Store:   coreStore,
-				Sandbox: sandbox,
-				Logger:  logger.With("component", "channel.weixinoc"),
-			})
-			chRegistry.Register(weixinocCh)
-		}
-	}
-
 	mcpListenAddr := cfg.MCP.ListenAddr
 	if isSmoke {
 		mcpListenAddr = "127.0.0.1:0"
@@ -211,50 +190,83 @@ func run() error {
 
 	chRegistry.SetPauseGuard(pipeEngine.IsPaused)
 
-	for _, ch := range chRegistry.All() {
-		if startErr := ch.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
-			return fmt.Errorf("start channel %s: %w", ch.Name(), startErr)
+	// Initial startup and hot reload use the same adapter lifecycle.
+	reconcile := func(prev, next *config.Config) error {
+		chMu.Lock()
+		defer chMu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		for _, name := range []string{"native", "weixinoc"} {
+			if prev != nil {
+				if name == "native" && prev.Channels.Native == next.Channels.Native {
+					continue
+				}
+				if name == "weixinoc" && prev.Channels.WeixinOC == next.Channels.WeixinOC {
+					continue
+				}
+			}
+			if old, ok := chRegistry.Get(name); ok {
+				chRegistry.Unregister(name)
+				pipeEngine.RevokeChannel(name)
+				_ = old.Close()
+				if name == "native" {
+					nativeCh = nil
+				} else {
+					weixinocCh = nil
+				}
+				// Never replay the previous binding's queue after a disable or rebind.
+				if prev != nil {
+					n, o := prev.Channels.Native, prev.Channels.WeixinOC
+					if name == "native" && (!next.Channels.Native.Enabled || n.AccountID != next.Channels.Native.AccountID || n.Token != next.Channels.Native.Token || n.BaseURL != next.Channels.Native.BaseURL) {
+						if err := coreStore.DiscardPending(ctx, name, n.AccountID); err != nil {
+							return err
+						}
+					}
+					if name == "weixinoc" && (!next.Channels.WeixinOC.Enabled || o.BotID != next.Channels.WeixinOC.BotID || o.BotToken != next.Channels.WeixinOC.BotToken || o.BaseURL != next.Channels.WeixinOC.BaseURL) {
+						if err := coreStore.DiscardPending(ctx, name, o.BotID); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			var ch channel.Channel
+			if name == "native" && next.Channels.Native.Enabled {
+				nativeCh = native.New(native.Options{Config: next.Channels.Native, Store: coreStore, Sandbox: sandbox, Logger: logger.With("component", "channel.native"), DeferMedia: true})
+				ch = nativeCh
+			}
+			if name == "weixinoc" && next.Channels.WeixinOC.Enabled {
+				weixinocCh = weixinoc.New(weixinoc.Options{Config: next.Channels.WeixinOC, Store: coreStore, Sandbox: sandbox, Logger: logger.With("component", "channel.weixinoc"), DeferMedia: true})
+				ch = weixinocCh
+			}
+			if ch != nil {
+				chRegistry.Register(ch)
+				if err := ch.Start(ctx, pipeEngine.Handler(name)); err != nil {
+					chRegistry.Unregister(name)
+					return fmt.Errorf("start channel %s: %w", name, err)
+				}
+			}
+		}
+		return nil
 	}
 	defer func() {
 		chMu.Lock()
-		n, oc := nativeCh, weixinocCh
-		chMu.Unlock()
-		if n != nil {
-			_ = n.Close()
-		}
-		if oc != nil {
-			_ = oc.Close()
+		defer chMu.Unlock()
+		for _, ch := range chRegistry.All() {
+			pipeEngine.RevokeChannel(ch.Name())
+			_ = ch.Close()
 		}
 	}()
-
+	if err := reconcile(nil, cfg); err != nil {
+		return err
+	}
 	cfgMgr.OnChange(func(prev, next *config.Config) {
-		if prev.Channels.WeixinOC == next.Channels.WeixinOC {
-			return
+		if prev.Daemon.Paused != next.Daemon.Paused {
+			pipeEngine.SetPaused(next.Daemon.Paused)
 		}
-		chMu.Lock()
-		defer chMu.Unlock()
-		cfgOC := cfgMgr.Get().Channels.WeixinOC
-		if weixinocCh != nil {
-			chRegistry.Unregister("weixinoc")
-			_ = weixinocCh.Close()
-			weixinocCh = nil
+		if err := reconcile(prev, next); err != nil {
+			logger.Error("reload channels", "error", err)
 		}
-		if !cfgOC.Enabled || ctx.Err() != nil {
-			return
-		}
-		oc := weixinoc.New(weixinoc.Options{
-			Config:  cfgOC,
-			Store:   coreStore,
-			Sandbox: sandbox,
-			Logger:  logger.With("component", "channel.weixinoc"),
-		})
-		if startErr := oc.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
-			logger.Error("restart weixinoc failed", "error", startErr)
-			return
-		}
-		weixinocCh = oc
-		chRegistry.Register(oc)
 	})
 
 	var webSrv *webui.Server
@@ -296,6 +308,20 @@ func run() error {
 		}
 	}
 
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := coreStore.PruneInbox(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				logger.Warn("prune inbox", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	go sandbox.StartCleanupLoop(ctx, 30*time.Minute, 24*time.Hour)
 
 	cfgMgr.OnChange(func(_, next *config.Config) {
@@ -305,7 +331,6 @@ func run() error {
 		}
 		memStore.SetEmbedder(buildEmbedder(next))
 		pipeEngine.SetSTT(buildSTT(next))
-		pipeEngine.SetPaused(next.Daemon.Paused)
 		policyEngine.UpdateConfig(next.Security)
 		imageBridge.UpdateConfig(
 			next.Runtime.Agy.ImageOutputAllowlist,
@@ -366,19 +391,6 @@ func runSmokeTurn(
 		return fmt.Errorf("create smoke sandbox: %w", err)
 	}
 
-	tok, mcpURL, err := mcpSrv.RegisterSession(mcp.SessionBinding{
-		Channel:         "native",
-		ChatID:          chatID,
-		SenderID:        "smoke-user",
-		Profile:         profile,
-		MediaSandboxDir: chatSandbox,
-		Capabilities:    mcp.DefaultP0Capabilities(),
-	})
-	if err != nil {
-		return fmt.Errorf("register smoke mcp session: %w", err)
-	}
-	defer mcpSrv.UnregisterSession(tok)
-
 	memProfile, err := memStore.GetProfile(ctx)
 	if err != nil {
 		return fmt.Errorf("load memory profile: %w", err)
@@ -392,10 +404,8 @@ func runSmokeTurn(
 		ModelID:         modelID,
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: chatSandbox,
-		MCPServers: []runtime.MCPServerSpec{
-			{Name: "wxagd", URL: mcpURL},
-		},
 	}
+	mcpSrv.AttachTurn(ctx, &spec, mcp.DefaultP0Capabilities())
 
 	res, err := agyAdapter.RunTurn(ctx, spec, runtime.PromptInput{Text: prompt}, func(ev runtime.TurnEvent) {
 		if ev.Type == runtime.EventToolCall && ev.Tool != nil {

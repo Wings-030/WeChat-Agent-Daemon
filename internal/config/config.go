@@ -355,6 +355,19 @@ func (c *Config) ApplyDefaults() {
 	if strings.TrimSpace(c.Runtime.Agy.PublicSandboxCWD) == "" {
 		c.Runtime.Agy.PublicSandboxCWD = filepath.Join(dataDir, "sandbox-empty")
 	}
+	// Resolve paths before the CLI switches into its isolated working directory.
+	agy := &c.Runtime.Agy
+	paths := []*string{&agy.PublicGeminiDir, &agy.AdminGeminiDir, &agy.PublicSandboxCWD, &agy.AdminCWD, &c.Daemon.MediaSandboxDir}
+	for i := range agy.ImageOutputAllowlist {
+		paths = append(paths, &agy.ImageOutputAllowlist[i])
+	}
+	for _, p := range paths {
+		if strings.TrimSpace(*p) != "" {
+			if abs, err := filepath.Abs(*p); err == nil {
+				*p = abs
+			}
+		}
+	}
 }
 
 // Load reads, decodes (strictly rejecting unknown fields), defaults, and

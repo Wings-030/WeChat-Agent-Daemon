@@ -337,3 +337,22 @@ func TestOpenAICompatEmbedderHTTP(t *testing.T) {
 		t.Fatalf("error leaked API key: %v", err)
 	}
 }
+
+func TestStrongerFTSMatchRanksFirst(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	access := PublicChatAccess("a")
+	for _, text := range []string{"matcha matcha matcha", "matcha green drink", "one two three", "four five six", "foo bar baz", "apple pear plum", "cat dog bird"} {
+		if _, err := s.Save(ctx, access, SaveRequest{Scope: ChatScope("a"), Content: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.Search(ctx, access, SearchRequest{Query: "matcha"})
+	if err != nil || len(res.Hits) != 2 || res.Hits[0].Memory.Content != "matcha matcha matcha" {
+		t.Fatalf("ranking: %+v %v", res.Hits, err)
+	}
+}
