@@ -30,6 +30,7 @@ func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent) {
 }
 func (e *Engine) learnLoop(c classifier) {
 	defer close(e.learnDone)
+	cooldown := make(map[string]time.Time)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -44,7 +45,7 @@ func (e *Engine) learnLoop(c classifier) {
 			interval := time.Duration(e.cfgFn().Pipeline.IdleReview)
 			last := e.lastActivity.Load()
 			idle := interval > 0 && time.Since(time.UnixMilli(last)) >= interval && e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
-			err := e.learn(ctx, c, idle)
+			err := e.learn(ctx, c, idle, cooldown)
 			if idle && err == nil && !e.IsPaused() {
 				err = e.memory.ArchiveDuplicates(ctx)
 			}
@@ -55,7 +56,7 @@ func (e *Engine) learnLoop(c classifier) {
 		}
 	}
 }
-func (e *Engine) learn(ctx context.Context, c classifier, idle bool) error {
+func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown map[string]time.Time) (err error) {
 	cfg := e.cfgFn()
 	dm, g := cfg.Pipeline.MemoryDMRounds, cfg.Pipeline.MemoryGroupMessages
 	if dm <= 0 {
@@ -67,10 +68,25 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool) error {
 	if idle {
 		dm, g = 1, 1
 	}
-	batch, err := e.store.LearningBatch(ctx, dm, g)
+	now := time.Now()
+	var skip []string
+	for window, until := range cooldown {
+		if now.Before(until) {
+			skip = append(skip, window)
+		} else {
+			delete(cooldown, window)
+		}
+	}
+	batch, err := e.store.LearningBatch(ctx, dm, g, skip...)
 	if err != nil || len(batch) == 0 {
 		return err
 	}
+	// The single learning loop owns this map. Pending samples stay durable.
+	defer func() {
+		if err != nil && !errors.Is(err, context.Canceled) && !e.IsPaused() && e.cfgFn() == cfg {
+			cooldown[batch[0].Window] = time.Now().Add(10 * time.Minute)
+		}
+	}()
 	valid := func(r store.Sample) (memory.Audience, bool) {
 		group := strings.HasSuffix(r.Chat, "@chatroom")
 		ev := channel.InboundEvent{Channel: r.Channel, AccountID: r.Account, ChatID: r.Chat, SenderID: r.Sender, IsGroup: group}
