@@ -61,6 +61,7 @@
     session++;
     clearMemory();
     $("memory-form").reset();
+    memoryQuery = "";
     overviewRequest++;
     currentOverview = null;
     uptimeStart = null;
@@ -186,102 +187,156 @@
     } catch (err) { showToast(err.message, true); }
   }
 
-  let memoryRequest = 0, memoryOffset = 0;
+  let memoryRequest = 0, memoryOffset = 0, memoryQuery = "";
+  const memoryDate = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+
   function editMemory(action, entry = {}) {
     const removing = action === "forget";
     const field = $("memory-content");
-    $("memory-title").textContent = ({create:"新增私密记忆",correct:"更正私密记忆",forget:"遗忘整条记忆"})[action];
-    $("memory-hint").textContent = removing ? "将永久清除所有版本、同来源记录及派生摘要。确认遗忘「" + entry.Content + "」？" : "仅保存至已核验管理员的 L4 私密范围。";
-    field.hidden = field.disabled = removing;
-    $("memory-retention").hidden = action !== "create";
-    $("memory-expiry").value = "";
-    $("memory-pin").checked = $("memory-expiry").disabled = false;
-    $("memory-pin").onchange = () => { $("memory-expiry").disabled = $("memory-pin").checked; };
+    const submit = $("memory-submit");
+    $("memory-title").textContent = {create: "新增私密记忆", correct: "更正私密记忆", forget: "遗忘记忆"}[action];
+    $("memory-hint").textContent = {
+      create: "仅已核验的管理员本人可见。",
+      correct: "保存后将生成新版本，原记录保留在历史版本中。",
+      forget: "所有版本、同来源记录及派生摘要都会永久删除。此操作无法撤销。",
+    }[action];
+    $("memory-error").textContent = "";
+    $("memory-preview").hidden = !removing;
+    $("memory-preview").textContent = removing ? entry.Content : "";
+    $("memory-field").hidden = field.disabled = removing;
     field.value = removing ? "" : entry.Content || "";
-    $("memory-submit").disabled = false;
-    $("memory-editor").onsubmit = async event => {
+    const expiry = $("memory-expiry"), pin = $("memory-pin");
+    $("memory-retention").hidden = action !== "create";
+    expiry.value = "";
+    pin.checked = expiry.disabled = false;
+    pin.onchange = () => { expiry.disabled = pin.checked; };
+    submit.textContent = removing ? "确认遗忘" : "保存记忆";
+    submit.classList.toggle("memory-danger", removing);
+    submit.disabled = false;
+    const editor = $("memory-editor");
+    editor.onsubmit = async event => {
       event.preventDefault();
       const request = memoryRequest;
-      $("memory-submit").disabled = true;
+      const handler = editor.onsubmit;
+      submit.disabled = true;
+      $("memory-error").textContent = "";
       try {
-        await api("/api/memory/change", {method:"POST", headers:{"Content-Type":"application/json","X-Wxagd-Action":"memory"},
-          body:JSON.stringify({action, id:entry.ID, content:field.value, pinned:$("memory-pin").checked,
-          expires:!$("memory-expiry").disabled && $("memory-expiry").value ? new Date($("memory-expiry").value).getTime() : 0, confirm:removing ? entry.ID : undefined})});
-        if (request === memoryRequest) {
-          showToast("记忆已更新");
-          $("memory-query").value = "";
-          loadMemory(0);
-        }
+        await api("/api/memory/change", {
+          method: "POST", headers: {"Content-Type": "application/json", "X-Wxagd-Action": "memory"},
+          body: JSON.stringify({
+            action, id: entry.ID, content: field.value, pinned: pin.checked,
+            expires: !pin.checked && expiry.value ? new Date(expiry.value).getTime() : 0,
+            confirm: removing ? entry.ID : undefined,
+          }),
+        });
+        if (request !== memoryRequest) return;
+        showToast(removing ? "记忆已遗忘" : "记忆已保存");
+        $("memory-query").value = "";
+        loadMemory(0);
       } catch (err) {
-        if (request === memoryRequest) {
-          $("memory-hint").textContent = err.message;
-          $("memory-submit").disabled = false;
-          if (err.status === 409) { loadMemory(0); showToast(err.message, true); }
-        }
+        if (request !== memoryRequest || editor.onsubmit !== handler) return;
+        $("memory-error").textContent = err.message;
+        submit.disabled = false;
+        if (err.status === 409) { loadMemory(0); showToast(err.message, true); }
       }
     };
     $("memory-dialog").showModal();
+    (removing ? $("memory-cancel") : field).focus();
   }
   $("memory-add").onclick = () => editMemory("create");
   $("memory-cancel").onclick = () => $("memory-dialog").close();
+
   function clearMemory() {
+    memoryRequest++;
     $("memory-dialog").close();
     $("memory-editor").onsubmit = null;
-    $("memory-hint").textContent = $("memory-content").value = "";
-    $("memory-add").hidden = true;
-    memoryRequest++;
-    for (const id of ["memory-list", "memory-owner", "memory-status", "memory-page"]) $(id).replaceChildren();
-    $("memory-prev").disabled = $("memory-next").disabled = true;
+    $("memory-content").value = "";
+    $("memory-add").hidden = $("memory-pager").hidden = true;
+    for (const id of ["memory-list", "memory-owner", "memory-status", "memory-preview", "memory-error"]) $(id).replaceChildren();
+    for (const id of ["memory-scope", "memory-pending", "memory-resets"]) $(id).textContent = "—";
+    $("memory-scope").className = "badge";
+    $("memory-status").className = "";
   }
-  async function loadMemory(offset) {
+
+  function memoryRow(entry, bound) {
+    const row = $("memory-row").content.firstElementChild.cloneNode(true);
+    const find = selector => row.querySelector(selector);
+    const expired = entry.Expires > 0 && entry.Expires <= Date.now();
+    const badge = find(".badge");
+    badge.textContent = expired ? "历史版本" : entry.Disputed ? "待确认" : "已记录";
+    if (!expired) badge.classList.add(entry.Disputed ? "badge-warn" : "badge-ok");
+    find("time").dateTime = new Date(entry.Created).toISOString();
+    find("time").textContent = memoryDate.format(entry.Created);
+    const kind = {person: "人物", relationship: "关系", event: "事件", summary: "摘要", self: "自身", admin_private: "管理员", fact: "事实"};
+    const level = {0: "公开", 1: "社交", 4: "私密"};
+    find("small").textContent = [
+      kind[entry.Kind] || entry.Kind, ("L" + entry.Level + " " + (level[entry.Level] || "")).trim(),
+      entry.Pinned && "长期保留", !expired && entry.Expires > 0 && "有效期至 " + memoryDate.format(entry.Expires),
+    ].filter(Boolean).join(" · ");
+    find("p").textContent = entry.Content;
+    for (const [name, value] of [
+      ["编号", entry.ID], ["上一版", entry.Previous], ["关系方", entry.Other],
+      ["窗口", entry.Window], ["来源", entry.Source],
+    ]) {
+      if (!value) continue;
+      const term = document.createElement("dt"), detail = document.createElement("dd");
+      term.textContent = name;
+      detail.textContent = value;
+      find("dl").append(term, detail);
+    }
+    if (bound && entry.Level === 4) {
+      for (const [action, label] of [["correct", "更正"], ["forget", "遗忘"]]) {
+        if (action === "correct" && expired) continue;
+        const button = document.createElement("button");
+        button.textContent = label;
+        if (action === "forget") button.className = "memory-forget";
+        button.onclick = () => editMemory(action, entry);
+        find(".actions").append(button);
+      }
+    }
+    return row;
+  }
+
+  async function loadMemory(offset, query = $("memory-query").value.trim()) {
     clearMemory();
     const request = memoryRequest;
-    $("memory-status").textContent = "查询中…";
+    $("memory-status").textContent = "正在读取记忆…";
     try {
-      const {center, pending} = await api("/api/memory", {method: "POST", body: JSON.stringify({query: $("memory-query").value, offset})});
+      const {center, pending} = await api("/api/memory", {method: "POST", body: JSON.stringify({query, offset})});
       if (request !== memoryRequest) return;
       memoryOffset = offset;
-      $("memory-status").textContent = "待整理 " + pending + " 条 · 待清理 " + center.PendingResets + " 个窗口";
-      $("memory-owner").textContent = center.Bound ? "已核验 Native 与 OC 管理员绑定 · " + (center.Aliases || []).join(" / ") : "未核验双端绑定，仅展示全局公开记录。";
+      memoryQuery = query;
+      $("memory-scope").textContent = center.Bound ? "公开与本人记录" : "仅公开记录";
+      if (center.Bound) $("memory-scope").classList.add("badge-ok");
+      $("memory-pending").textContent = pending + " 条";
+      $("memory-resets").textContent = center.PendingResets + " 个";
+      $("memory-owner").textContent = center.Bound
+        ? ["Native 与 OC 管理员身份已核验", ...(center.Aliases || [])].join(" · ")
+        : "核验 Native 与 OC 管理员绑定后，可管理本人私密记忆。";
       $("memory-add").hidden = !center.Bound;
-      const list = $("memory-list");
-      if (!center.Entries?.length) list.textContent = "没有匹配的记录";
-      for (const e of center.Entries || []) {
-        const item = document.createElement("article");
-        const add = (tag, text) => {
-          const el = document.createElement(tag);
-          el.textContent = text;
-          item.append(el);
-        };
-        const kind = ({person:"人物", relationship:"关系", event:"事件", summary:"摘要", self:"自身", admin_private:"管理员"})[e.Kind] || e.Kind;
-        const state = e.Expires && e.Expires <= Date.now() ? "历史版本" : e.Disputed ? "待确认" : "已记录";
-        add("small", [new Date(e.Created).toLocaleString(), kind, "L"+e.Level, state, e.Pinned && "长期保留"].filter(Boolean).join(" · "));
-        if (e.Expires > Date.now()) add("small", "有效期至 " + new Date(e.Expires).toLocaleString());
-        add("p", e.Content);
-        add("small", "编号 " + e.ID + (e.Previous ? " · 上一版 " + e.Previous : ""));
-        if (e.Other) add("small", "关系方 " + e.Other);
-        if (e.Window) add("small", "窗口 " + e.Window.slice(0,12) + " · 来源 " + e.Source);
-        if (center.Bound && e.Level === 4) {
-          for (const [action,label] of [["correct","更正"],["forget","遗忘"]]) {
-            if (action === "correct" && e.Expires && e.Expires <= Date.now()) continue;
-            const button = document.createElement("button");
-            button.textContent = label;
-            button.onclick = () => editMemory(action, e);
-            item.append(button);
-          }
-        }
-        list.append(item);
-      }
-      $("memory-page").textContent = "第 " + (offset/30+1) + " 页";
+      const entries = center.Entries || [];
+      $("memory-status").textContent = entries.length ? "" : query ? "没有匹配的记录，请尝试其他关键词。" : "当前范围内暂无记忆。";
+      $("memory-list").replaceChildren(...entries.map(entry => memoryRow(entry, center.Bound)));
+      $("memory-pager").hidden = !entries.length && !offset;
+      $("memory-page").textContent = "第 " + (offset / 30 + 1) + " 页 · 本页 " + entries.length + " 条";
       $("memory-prev").disabled = offset === 0;
       $("memory-next").disabled = !center.More;
     } catch (err) {
-      if (request === memoryRequest) $("memory-status").textContent = err.message;
+      if (request !== memoryRequest) return;
+      $("memory-status").className = "error";
+      $("memory-status").textContent = err.message;
     }
   }
   $("memory-form").onsubmit = event => { event.preventDefault(); loadMemory(0); };
-  $("memory-prev").onclick = () => loadMemory(memoryOffset - 30);
-  $("memory-next").onclick = () => loadMemory(memoryOffset + 30);
+  function pageMemory(step) {
+    $("memory-query").value = memoryQuery;
+    loadMemory(memoryOffset + step, memoryQuery);
+    $("memory-form").scrollIntoView({block: "start"});
+  }
+  $("memory-prev").onclick = () => pageMemory(-30);
+  $("memory-next").onclick = () => pageMemory(30);
 
   function openTab(name) {
     if (name === "memory") loadMemory(0);
