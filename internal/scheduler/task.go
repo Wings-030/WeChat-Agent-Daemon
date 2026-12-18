@@ -11,9 +11,9 @@ import (
 type Target struct{ Channel, Account, Chat, Owner, Profile string }
 type Task struct {
 	Target
-	ID, Prompt, Cron, Status string
-	Next                     int64
-	Paused                   bool
+	ID, Prompt, Cron, Status, Source string
+	Next                             int64
+	Paused                           bool
 }
 
 func Next(now time.Time, at, expr string) (int64, error) {

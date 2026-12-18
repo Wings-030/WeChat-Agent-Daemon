@@ -588,7 +588,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		payload, errCode, err = callAdmin(ctx, b, toolName, args)
 	case "wechat_search_messages", "wechat_get_contact", "wechat_get_group", "wechat_group_members", "wechat_recall_message", "wechat_download_media", "wechat_get_chat", "wechat_send_video", "wechat_send_media_batch", "wechat_send_contact_card", "wechat_send_share", "wechat_group_note", "wechat_pat", "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_prepare_sticker":
 		payload, errCode, err = s.callNative(ctx, b, toolName, args)
-	case "schedule_create", "schedule_list", "schedule_delete":
+	case "schedule_create", "schedule_list", "schedule_delete", "schedule_edit", "schedule_pause", "schedule_resume", "schedule_history":
 		payload, errCode, err = s.callSchedule(ctx, b, toolName, args)
 	case "wechat_send_voice":
 		payload, errCode, err = s.callSendVoice(ctx, b, args)
