@@ -1,8 +1,25 @@
-window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatNameByID, toast, history, memory, modelPicker, modelLabel}) => {
+window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatNameByID, toast, replySettings, history, memory, modelPicker, modelLabel}) => {
   const panel = document.getElementById("native-body");
   const status = document.getElementById("native-status");
   const section = document.getElementById("native-section");
-  let generation = 0;
+  let generation = 0, policyTarget = "";
+  const pages = [
+    ["我的微信",["profile","个人资料"]],
+    ["通讯录",["contacts","好友"],["labels","标签"],["requests","好友申请"]],
+    ["表情包",["stickers","我的收藏"],["sticker_settings","自动收藏"],["policy","使用偏好"]],
+    ["操作记录",["operations","操作记录"]]
+  ];
+  function pageTabs() {
+    const current=pages.find(p=>p.slice(1).some(([id])=>id===section.value));
+    const tab=(name,value,active)=>{
+      const el=button(name,()=>{section.value=value; return load();});
+      el.setAttribute("aria-pressed",String(active));
+      el.classList.toggle("primary",active);
+      return el;
+    };
+    document.getElementById("wx-categories").replaceChildren(...pages.map(p=>tab(p[0],p[1][0],p===current)));
+    document.getElementById("wx-pages").replaceChildren(...(current.length>2?current.slice(1).map(([id,name])=>tab(name,id,id===section.value)):[]));
+  }
   function clear() {
     generation++;
     panel.replaceChildren();
@@ -30,6 +47,11 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
     box.append(...children);
     return box;
   }
+  function operationDetail(op) {
+    const d=node("details");
+    d.append(node("summary","详情"),node("code",op.action+" · "+(op.upstreamId || op.requestId)));
+    return d;
+  }
   function key() {
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
   }
@@ -37,6 +59,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
     clear();
     const gen = generation;
     const view = section.value;
+    pageTabs();
     try {
       const {account, preview, enabled} = await post("native", {action:"binding"});
       if (gen !== generation) return;
@@ -65,7 +88,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
         if (result?.state && !["available","succeeded","accepted"].includes(result.state)) {
           throw Error("操作状态 " + result.state + "，请查看操作记录");
         }
-        toast("操作已完成");
+        toast(result?.state==="accepted"?"微信渠道已受理":"操作已完成");
         await done(result);
       }
       if (view==="sticker_settings") {
@@ -127,7 +150,8 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
         return;
       }
       if (view === "policy") {
-        const chat=input("会话 ID，留空设置全局"), editor=node("div");
+        const chat=input("会话 ID，留空设置全局",policyTarget), editor=node("div");
+        policyTarget="";
         if (preview) panel.append(row(...[["全局",""],["桌游群","10001@chatroom"],["研发群","10002@chatroom"],["陈小雨","wxid_friend_alice"],["阿泽","wxid_friend_bob"]].map(([title,id])=>button(title,()=>{chat.value=id;return read();}))));
         async function read() {
           const id=chat.value.trim(), {effective,local}=await call("policy",{id});
@@ -307,7 +331,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
         for (const op of ops) {
           const state = node("code", stateLabel(op.state));
           panel.append(row(node("time",new Date(op.createdMs).toLocaleString("zh-CN")),node("strong",actionLabel(op.action)),
-            node("code",op.upstreamId || op.requestId), state, button("查询结果",async () => {
+            operationDetail(op), state, button("查询结果",async () => {
               state.textContent = stateLabel((await call("poll",{requestId:op.requestId})).state);
             })));
         }
@@ -392,28 +416,29 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
         for (const c of data.items || []) {
           const id=c.id, version=c.version;
           if (view==="requests") {
-            const card=row(node("strong",c.displayName),node("code",c.peerId),c.direction==="incoming"?"收到":"发出",c.state,node("p",c.message));
+            const card=row(node("strong",c.displayName),node("code",c.peerId),stateLabel(c.state),node("p",c.message));
             if (c.actionable && c.direction==="incoming") card.append(button("通过",()=>mutate("accept",{id,version})));
-            card.append(button("删除本地记录",()=>confirm("仅删除本地记录，不会拒绝或撤销微信申请。继续？")&&mutate("delete_request",{id,version})));
+            card.append(button("移除本地记录",()=>confirm("仅删除本地记录，不会拒绝或撤销微信申请。继续？")&&mutate("delete_request",{id,version})));
             results.append(card);
             continue;
           }
           if (label.value && !c.labels?.some(l=>l.name.includes(label.value))) continue;
           const labels=(c.labels||[]).map(l=>l.name).join(" · ");
-          results.append(row(node("strong",(c.icon||"")+" "+(c.displayName||c.nickname)),node("code",id),c.remark||"",labels,
+          results.append(row(node("strong",(c.icon||"")+" "+(c.displayName||c.nickname)),c.remark||"",labels,
             c.privacyPending||c.remarkPending?"同步中":"",button("详情",async()=>{
               const item=preview?c:await call("contact",{id});
               const photo=node("div");
               detail.replaceChildren(row(node("h2",item.displayName||id),node("code",id),
                 button("头像",async()=>photo.replaceChildren(await call("avatar",{id}))),
                 button("刷新头像",()=>mutate("refresh_avatar",{id})),button("同步资料",()=>mutate("refresh_contact",{id})),
-                button("聊天流水",()=>history(id)),button("记忆中心",()=>memory(preview?item.displayName:id))),photo);
+                button("聊天记录",()=>history(id)),button("回复范围",replySettings),
+                button("表情偏好",()=>{policyTarget=id;section.value="policy";return load();}),button("记忆中心",()=>memory(preview?item.displayName:id))),photo);
               if (item.privacyVersion) {
                 const update=data=>mutate("update_contact",{id,version:item.privacyVersion,data});
                 const remark=input("备注",item.remark);
                 detail.append(row(remark,button("保存备注",()=>update({remark:remark.value||null})),
                   button(item.starred?"取消星标":"星标",()=>update({starred:!item.starred})),
-                  button(item.blocked?"取消拉黑":"拉黑",()=>confirm("变更 "+id+" 的微信黑名单状态，守护进程准入和记忆授权保持原值。继续？")&&update({blocked:!item.blocked}))));
+                  button(item.blocked?"取消拉黑":"拉黑",()=>confirm("修改「"+(item.displayName||id)+"」的黑名单状态？助手回复权限和记忆授权会保留。")&&update({blocked:!item.blocked}))));
                 let tagRow;
                 try {
                   const all=((await call("labels")).items||[]).slice(), known=new Set(all.map(l=>Number(l.id)));
@@ -437,11 +462,15 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
                   }));
                 }
                 detail.append(tagRow);
-                if (item.privacy) for (const [k,title] of Object.entries({chatsOnly:"仅聊天",hideMyPosts:"不让对方看我的朋友圈",hideTheirPosts:"不看对方的朋友圈"})) {
-                  detail.append(button((item.privacy[k]?"关闭":"开启")+title,()=>update({privacy:{...item.privacy,[k]:!item.privacy[k]}})));
+                if (item.privacy) for (const [k,title] of Object.entries({chatsOnly:"仅聊天",hideMyPosts:"允许对方查看我的朋友圈",hideTheirPosts:"查看对方的朋友圈"})) {
+                  const reverse=k!=="chatsOnly", enabled=reverse?!item.privacy[k]:!!item.privacy[k];
+                  const toggle=button(title+" · "+(enabled?"开启":"关闭"),()=>update({privacy:{...item.privacy,[k]:!item.privacy[k]}}));
+                  toggle.setAttribute("aria-pressed",String(enabled));
+                  toggle.disabled=reverse && !!item.privacy.chatsOnly;
+                  detail.append(toggle);
                 }
               }
-              detail.append(button("删除好友",()=>confirm("删除微信好友 "+id+"，保留聊天历史、准入与记忆授权。继续？")&&mutate("delete_contact",{id})));
+              detail.append(button("删除好友",()=>confirm("删除微信好友「"+(item.displayName||id)+"」？聊天记录、回复权限与记忆授权会保留。")&&mutate("delete_contact",{id})));
               detail.scrollIntoView({block:"nearest"});
             })));
         }
