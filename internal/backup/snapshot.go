@@ -22,13 +22,34 @@ const layout = "20060102T150405.000000000Z"
 var names = [3]string{"core.db", "memory.db", "config.yaml"}
 
 type Manager struct {
-	Root  string
-	Paths [3]string
-	busy  atomic.Bool
+	Root    string
+	Paths   [3]string
+	busy    atomic.Bool
+	failure atomic.Pointer[Failure]
 }
+type Failure struct {
+	At     time.Time
+	Reason string
+}
+
+func (m *Manager) LastFailure() *Failure { return m.failure.Load() }
+func (m *Manager) recordFailure(err error) {
+	reason := "无法创建或校验快照，请检查数据库、配置和磁盘空间"
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		reason = "没有文件读写权限"
+	case errors.Is(err, os.ErrNotExist):
+		reason = "缺少备份源文件或快照文件"
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "备份超时"
+	}
+	m.failure.Store(&Failure{time.Now(), reason})
+}
+
 type Info struct {
-	ID    string
-	Bytes int64
+	Created time.Time
+	ID      string
+	Bytes   int64
 }
 
 func (m *Manager) List() ([]Info, error) {
@@ -44,10 +65,11 @@ func (m *Manager) List() ([]Info, error) {
 		if !e.IsDir() {
 			continue
 		}
-		if _, err := time.Parse(layout, e.Name()); err != nil {
+		created, err := time.Parse(layout, e.Name())
+		if err != nil {
 			continue
 		}
-		i := Info{ID: e.Name()}
+		i := Info{ID: e.Name(), Created: created}
 		for _, file := range names {
 			stat, err := os.Stat(filepath.Join(m.Root, i.ID, file))
 			if err != nil {
@@ -156,7 +178,12 @@ func (m *Manager) capture(ctx context.Context, dir string) error {
 	return os.WriteFile(filepath.Join(dir, names[2]), b, 0600)
 }
 
-func (m *Manager) Create(ctx context.Context) (string, error) {
+func (m *Manager) Create(ctx context.Context) (id string, err error) {
+	defer func() {
+		if err != nil {
+			m.recordFailure(err)
+		}
+	}()
 	if !m.busy.CompareAndSwap(false, true) {
 		return "", errors.New("snapshot in progress")
 	}
@@ -193,7 +220,7 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	if err = os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0600); err != nil {
 		return "", err
 	}
-	id := time.Now().UTC().Format(layout)
+	id = time.Now().UTC().Format(layout)
 	if err = os.Rename(dir, filepath.Join(m.Root, id)); err != nil {
 		return "", err
 	}
@@ -221,6 +248,7 @@ func (m *Manager) Due(ctx context.Context, interval time.Duration) error {
 	}
 	list, err := m.List()
 	if err != nil {
+		m.recordFailure(err)
 		return err
 	}
 	if len(list) > 0 {

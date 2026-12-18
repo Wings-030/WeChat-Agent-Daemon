@@ -121,3 +121,13 @@ func TestRestore(t *testing.T) {
 		t.Fatal("resurrected erased fact")
 	}
 }
+
+func TestCreateFailure(t *testing.T) {
+	m := fixture(t)
+	if _, err := m.Create(t.Context()); err == nil || m.LastFailure() == nil || m.LastFailure().Reason == "" {
+		t.Fatal("missing failure")
+	}
+	if items, err := m.List(); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+}

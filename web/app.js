@@ -1246,31 +1246,51 @@
     $("backup-list").replaceChildren();
     $("cleanup-report").textContent = "";
     $("backup-status").textContent = "";
-    for (const id of ["core-size","mem-size","backup-interval"]) $(id).textContent = "—";
+    for (const id of ["core-size","mem-size","backup-interval","backup-root","backup-latest","backup-failure"]) $(id).textContent = "—";
   }
-  async function snapshots(action, id) {
+  async function snapshots(action, id, interval) {
     if (action === "create" && !confirm("立即在服务器生成快照？超过七份时将移除最早的一份。")) return;
     const request = ++opsRequest, status = $("backup-status");
     status.textContent = "处理中…";
+    const lock = busy => {
+      for (const el of all("#tab-ops button,#tab-ops input")) el.disabled=busy;
+      $("backup-hours").disabled=busy||!$("backup-auto").checked;
+    };
+    lock(true);
+    const date=value=>new Date(value).toLocaleString("zh-CN");
     const size = bytes => (bytes / 1048576).toFixed(2) + " MiB";
     try {
-      const data = await adminPost("backups", {action, id});
+      const data = await adminPost("backups", {action, id, interval});
       if (request !== opsRequest) return;
       const report = data.cleanup;
       $("cleanup-report").textContent = (report.At.startsWith("0001") ? "等待首次巡检" :
         new Date(report.At).toLocaleString("zh-CN") + " · 清理 " + report.Removed + " 个文件" + (report.Failed ? " · 部分文件处理失败" : "")) + " · 保留最近 24 小时";
       $("core-size").textContent = size(data.sizes[0]);
       $("mem-size").textContent = size(data.sizes[1]);
-      $("backup-interval").textContent = data.interval === "0s" ? "已关闭" : data.interval;
-      status.textContent = action === "verify" ? id + " 校验通过" : action === "create" ? "备份完成" : data.items.length ? "" : "还没有快照";
+      $("backup-interval").textContent = data.hours ? "每 "+data.hours+" 小时" : "已关闭";
+      $("backup-auto").checked=!!data.hours;
+      $("backup-hours").value=data.hours||24;
+      $("backup-root").textContent=data.root;
+      $("backup-latest").textContent="最近成功备份 · "+(data.items.length?date(data.items[0].Created):"暂无");
+      $("backup-failure").textContent="本次启动后最近失败 · "+(data.failure?date(data.failure.At)+" · "+data.failure.Reason:"暂无");
+      status.textContent = action === "interval" ? "间隔已保存" : action === "verify" ? id + " 校验通过" : action === "create" ? "备份完成" : data.items.length ? "" : "还没有快照";
       $("backup-list").replaceChildren(...data.items.map(item => {
-        const row = node("article", "", "ops-row"), button = node("button", "校验");
+        const row = node("article", "", "ops-row"), button = node("button", "检查完整性");
         button.onclick = () => snapshots("verify", item.ID);
-        row.append(node("code", item.ID), node("span",size(item.Bytes)), button);
+        const detail=node("details");
+        detail.append(node("summary",date(item.Created)),node("code",item.ID));
+        row.append(detail, node("span",size(item.Bytes)), button);
         return row;
       }));
     } catch (err) { if (request === opsRequest) status.textContent = err.message; }
+    finally { if (request===opsRequest) lock(false); }
   }
+  $("backup-auto").onchange=()=>{ $("backup-hours").disabled=!$("backup-auto").checked; };
+  $("backup-form").onsubmit=e=>{
+    e.preventDefault();
+    const hours=$("backup-auto").checked?$("backup-hours").valueAsNumber:0;
+    snapshots("interval",undefined,(hours*3600).toFixed(9)+"s");
+  };
   $("backup-create").onclick = () => snapshots("create");
   $("backup-refresh").onclick = () => snapshots("list");
   function openTab(name, contact) {
