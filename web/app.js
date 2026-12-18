@@ -187,7 +187,43 @@
   }
 
   let memoryRequest = 0, memoryOffset = 0;
+  function editMemory(action, entry = {}) {
+    const removing = action === "forget";
+    const field = $("memory-content");
+    $("memory-title").textContent = ({create:"新增私密记忆",correct:"更正私密记忆",forget:"遗忘整条记忆"})[action];
+    $("memory-hint").textContent = removing ? "将永久清除所有版本、同来源记录及派生摘要。确认遗忘「" + entry.Content + "」？" : "仅保存至已核验管理员的 L4 私密范围。";
+    field.hidden = field.disabled = removing;
+    field.value = removing ? "" : entry.Content || "";
+    $("memory-submit").disabled = false;
+    $("memory-editor").onsubmit = async event => {
+      event.preventDefault();
+      const request = memoryRequest;
+      $("memory-submit").disabled = true;
+      try {
+        await api("/api/memory/change", {method:"POST", headers:{"Content-Type":"application/json","X-Wxagd-Action":"memory"},
+          body:JSON.stringify({action, id:entry.ID, content:field.value, confirm:removing ? entry.ID : undefined})});
+        if (request === memoryRequest) {
+          showToast("记忆已更新");
+          $("memory-query").value = "";
+          loadMemory(0);
+        }
+      } catch (err) {
+        if (request === memoryRequest) {
+          $("memory-hint").textContent = err.message;
+          $("memory-submit").disabled = false;
+          if (err.status === 409) { loadMemory(0); showToast(err.message, true); }
+        }
+      }
+    };
+    $("memory-dialog").showModal();
+  }
+  $("memory-add").onclick = () => editMemory("create");
+  $("memory-cancel").onclick = () => $("memory-dialog").close();
   function clearMemory() {
+    $("memory-dialog").close();
+    $("memory-editor").onsubmit = null;
+    $("memory-hint").textContent = $("memory-content").value = "";
+    $("memory-add").hidden = true;
     memoryRequest++;
     for (const id of ["memory-list", "memory-owner", "memory-status", "memory-page"]) $(id).replaceChildren();
     $("memory-prev").disabled = $("memory-next").disabled = true;
@@ -202,6 +238,7 @@
       memoryOffset = offset;
       $("memory-status").textContent = "待整理 " + pending + " 条 · 待清理 " + center.PendingResets + " 个窗口";
       $("memory-owner").textContent = center.Bound ? "已核验 Native 与 OC 管理员绑定 · " + (center.Aliases || []).join(" / ") : "未核验双端绑定，仅展示全局公开记录。";
+      $("memory-add").hidden = !center.Bound;
       const list = $("memory-list");
       if (!center.Entries?.length) list.textContent = "没有匹配的记录";
       for (const e of center.Entries || []) {
@@ -218,6 +255,15 @@
         add("small", "编号 " + e.ID + (e.Previous ? " · 上一版 " + e.Previous : ""));
         if (e.Other) add("small", "关系方 " + e.Other);
         if (e.Window) add("small", "窗口 " + e.Window.slice(0,12) + " · 来源 " + e.Source);
+        if (center.Bound && e.Level === 4) {
+          for (const [action,label] of [["correct","更正"],["forget","遗忘"]]) {
+            if (action === "correct" && e.Expires) continue;
+            const button = document.createElement("button");
+            button.textContent = label;
+            button.onclick = () => editMemory(action, e);
+            item.append(button);
+          }
+        }
         list.append(item);
       }
       $("memory-page").textContent = "第 " + (offset/30+1) + " 页";
