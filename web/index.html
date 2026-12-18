@@ -292,6 +292,10 @@
               <section id="group-4">
                 <h2>消息处理</h2>
                 <div class="row field">
+                  <label for="cfg-review">空闲复盘间隔（0s 关闭，至少 5m）</label>
+                  <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required data-duration type="text" placeholder="30m">
+                </div>
+                <div class="row field">
                   <label for="cfg-debounce">防抖时间窗（如 3s）</label>
                   <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required data-duration="" type="text" placeholder="3s">
                 </div>

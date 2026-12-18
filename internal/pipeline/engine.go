@@ -40,18 +40,19 @@ type Options struct {
 // Engine orchestrates dedupe, STT, ACL/triggering, debounce, local commands,
 // per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
-	learnDone chan struct{}
-	cfgFn     func() *config.Config
-	store     *store.Store
-	memory    *memory.Store
-	rt        runtime.AgentRuntime
-	mcpSrv    *mcp.Server
-	channels  *channel.Registry
-	sandbox   *media.Sandbox
-	logger    *slog.Logger
-	acl       *ACL
-	debouncer *Debouncer
-	randFloat func() float64
+	lastActivity atomic.Int64
+	learnDone    chan struct{}
+	cfgFn        func() *config.Config
+	store        *store.Store
+	memory       *memory.Store
+	rt           runtime.AgentRuntime
+	mcpSrv       *mcp.Server
+	channels     *channel.Registry
+	sandbox      *media.Sandbox
+	logger       *slog.Logger
+	acl          *ACL
+	debouncer    *Debouncer
+	randFloat    func() float64
 
 	sttMu sync.RWMutex
 	stt   media.Transcriber
@@ -107,6 +108,7 @@ func NewEngine(opts Options) *Engine {
 		e.paused.Store(true)
 	}
 	if c, ok := e.rt.(classifier); ok && e.store != nil && e.memory != nil {
+		e.lastActivity.Store(time.Now().UnixMilli())
 		e.learnDone = make(chan struct{})
 		go e.learnLoop(c)
 	}
@@ -173,6 +175,7 @@ type ProactiveResult struct {
 // TriggerProactive executes a single manual proactive generation turn from WebUI
 // for the target channel and chat, applying humanization rules.
 func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
+	e.lastActivity.Store(time.Now().UnixMilli())
 	if e.rt == nil {
 		return ProactiveResult{}, fmt.Errorf("pipeline: runtime is not configured")
 	}
@@ -378,6 +381,7 @@ func (e *Engine) reserve(ctx context.Context, ids []int64) error {
 }
 
 func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEvent) {
+	e.lastActivity.Store(time.Now().UnixMilli())
 	if ev.IsFromSelf {
 		return
 	}
