@@ -103,7 +103,7 @@ func (e *Engine) learn(ctx context.Context, c classifier) error {
 	for i, r := range batch {
 		kind := choices[i]
 		if a, ok := valid(r); ok && texts[i] != "" && (kind == "person" || kind == "event") {
-			if _, err := e.memory.Record(ctx, a, r.Body, kind, "", 0.7); err != nil && !errors.Is(err, memory.ErrScopeForbidden) {
+			if _, err := e.memory.Record(ctx, a, r.Body, kind, "", 0.7); err != nil && !errors.Is(err, memory.ErrScopeForbidden) && !errors.Is(err, memory.ErrPendingConfirmation) {
 				return err
 			}
 		}

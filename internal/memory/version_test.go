@@ -98,3 +98,35 @@ func TestForgetChainAfterRestart(t *testing.T) {
 	a.Window = "elsewhere"
 	save("其他群同消息编号")
 }
+
+func TestOppositePreference(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a := Audience{Person: "a", Group: true, Window: "g", Source: "1", Text: "我喜欢红茶。"}
+	old, err := s.Remember(ctx, a, a.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []Audience{{Person: "b", Group: true, Window: "g", Source: "2", Text: "我不喜欢红茶"}, {Person: "a", Group: true, Window: "h", Source: "3", Text: "我不喜欢红茶"}} {
+		if _, err = s.Remember(ctx, b, b.Text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Source = "4"
+	a.Text = "我不喜欢红茶"
+	pending, err := s.Record(ctx, a, a.Text, "person", "", 0.7)
+	if !errors.Is(err, ErrPendingConfirmation) || pending.ID != old.ID {
+		t.Fatal(pending, err)
+	}
+	r, err := s.Search(ctx, a.Access(), SearchRequest{Query: "红茶"})
+	if err != nil || len(r.Hits) != 1 || r.Hits[0].Memory.Content != a.Text {
+		t.Fatal(r, err)
+	}
+	if blocked, err := s.BlockedSource(ctx, a.Window, a.Source); err != nil || !blocked {
+		t.Fatal(blocked, err)
+	}
+}
