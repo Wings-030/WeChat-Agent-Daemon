@@ -1825,6 +1825,7 @@
     "cfg-presets": "点击添加即可配置，留空时使用三个默认预设。",
     "cfg-commands": "名称需以 / 开头（如 /hours），对准入会话公开且不调用模型。",
     "cfg-concurrency": "保存后立即调整，新上限不会中断正在执行的对话。",
+    "cfg-idle-ttl": "空闲超过该时长后关闭对应的 agy 进程以释放内存；0 表示不回收，进程常驻更占内存。",
   };
   const duration = /^(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/;
   function listItems(field) {

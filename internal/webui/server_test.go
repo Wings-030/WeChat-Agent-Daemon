@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
@@ -186,6 +187,9 @@ webui:
 	if !strings.Contains(string(indexBytes), "WeChat-Agent-Daemon") {
 		t.Fatalf("unexpected embedded index.html")
 	}
+	if !strings.Contains(string(indexBytes), `data-path="runtime.idle_process_ttl"`) {
+		t.Fatalf("advanced settings missing idle_process_ttl field")
+	}
 
 	// 2. Unauthenticated API calls must return 401.
 	resp, _ = client.Get(srv.BaseURL() + "/api/overview")
@@ -302,6 +306,11 @@ webui:
 		Config map[string]any `json:"config"`
 	}
 	_ = json.Unmarshal(cfgBody, &cfgResp)
+	runtimeCfg, ok := cfgResp.Config["runtime"].(map[string]any)
+	if !ok || runtimeCfg["idle_process_ttl"] != "15m0s" {
+		t.Fatalf("GET /api/config missing idle_process_ttl: %v", cfgResp.Config["runtime"])
+	}
+	runtimeCfg["idle_process_ttl"] = "45m0s"
 	cfgResp.Config["persona"] = map[string]any{"system_prompt": "更新后的 Agent 人格"}
 	peripherals := cfgResp.Config["peripherals"].(map[string]any)
 	tts := peripherals["tts"].(map[string]any)
@@ -327,6 +336,9 @@ webui:
 	}
 	if cfgMgr.Get().Persona.SystemPrompt != "更新后的 Agent 人格" {
 		t.Fatalf("expected hot-reloaded persona, got %q", cfgMgr.Get().Persona.SystemPrompt)
+	}
+	if got := cfgMgr.Get().Runtime.IdleProcessTTL.Std(); got != 45*time.Minute {
+		t.Fatalf("expected idle_process_ttl 45m, got %s", got)
 	}
 	if cfgMgr.Get().Peripherals.STT.APIKey != "super-secret-stt-key" {
 		t.Fatalf("expected untouched STT API key preserved after blank submit")

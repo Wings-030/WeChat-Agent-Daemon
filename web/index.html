@@ -512,6 +512,10 @@
                   <input id="cfg-concurrency" data-path="runtime.global_concurrency" data-default="5" type="number" required min="1">
                 </div>
                 <div class="row field">
+                  <label for="cfg-idle-ttl">空闲多久后回收 AI 进程（分钟，0 = 不回收）</label>
+                  <input id="cfg-idle-ttl" data-path="runtime.idle_process_ttl" data-default="15m" required type="number" data-unit="60" step="any" min="0">
+                </div>
+                <div class="row field">
                   <label for="cfg-public-rpm">普通聊天每分钟最多请求次数</label>
                   <input id="cfg-public-rpm" data-path="security.public_rate_limit_per_min" data-default="12" type="number" required min="0">
                 </div>
