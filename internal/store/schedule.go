@@ -10,19 +10,22 @@ import (
 )
 
 func (s *Store) CreateTask(ctx context.Context, target scheduler.Target, prompt, at, expr string, now time.Time) (scheduler.Task, error) {
+	return s.CreateTaskFrom(ctx, target, prompt, at, expr, now, "")
+}
+func (s *Store) CreateTaskFrom(ctx context.Context, target scheduler.Target, prompt, at, expr string, now time.Time, source string) (scheduler.Task, error) {
 	next, err := scheduler.Next(now, at, expr)
 	if err != nil {
 		return scheduler.Task{}, err
 	}
-	t := scheduler.Task{Target: target, ID: rand.Text(), Prompt: prompt, Cron: expr, Next: next, Status: "pending"}
-	_, err = s.db.ExecContext(ctx, "INSERT INTO schedules(id,channel,account,chat,owner,profile,prompt,cron,next_ms,status) VALUES(?,?,?,?,?,?,?,?,?,?)", t.ID, t.Channel, t.Account, t.Chat, t.Owner, t.Profile, t.Prompt, t.Cron, t.Next, t.Status)
+	t := scheduler.Task{Target: target, ID: rand.Text(), Prompt: prompt, Cron: expr, Next: next, Status: "pending", Source: source}
+	_, err = s.db.ExecContext(ctx, "INSERT INTO schedules(id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.Channel, t.Account, t.Chat, t.Owner, t.Profile, t.Prompt, t.Cron, t.Next, t.Status, source)
 	return t, err
 }
 
 const taskScope = "channel=? AND account=? AND chat=? AND owner=? AND profile=?"
 
 func (s *Store) Tasks(ctx context.Context, a scheduler.Target) ([]scheduler.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,prompt,cron,next_ms,status,paused FROM schedules WHERE "+taskScope+" ORDER BY next_ms=0,next_ms,id LIMIT 100", a.Channel, a.Account, a.Chat, a.Owner, a.Profile)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,prompt,cron,next_ms,status,paused,source FROM schedules WHERE "+taskScope+" ORDER BY next_ms=0,next_ms,id LIMIT 100", a.Channel, a.Account, a.Chat, a.Owner, a.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +33,7 @@ func (s *Store) Tasks(ctx context.Context, a scheduler.Target) ([]scheduler.Task
 	out := []scheduler.Task{}
 	for rows.Next() {
 		t := scheduler.Task{Target: a}
-		if err := rows.Scan(&t.ID, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused); err != nil {
+		if err := rows.Scan(&t.ID, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -118,7 +121,7 @@ type TaskRun struct {
 }
 
 func (s *Store) TaskPage(ctx context.Context, offset int) ([]scheduler.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,paused FROM schedules ORDER BY next_ms=0,next_ms,id LIMIT 31 OFFSET ?", offset)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,paused,source FROM schedules ORDER BY next_ms=0,next_ms,id LIMIT 31 OFFSET ?", offset)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +129,7 @@ func (s *Store) TaskPage(ctx context.Context, offset int) ([]scheduler.Task, err
 	tasks := []scheduler.Task{}
 	for rows.Next() {
 		var t scheduler.Task
-		if err := rows.Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused); err != nil {
+		if err := rows.Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, t)
@@ -162,4 +165,38 @@ func (s *Store) ManageTask(ctx context.Context, id, action string) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+func (s *Store) TaskByID(ctx context.Context, id string) (scheduler.Task, error) {
+	var t scheduler.Task
+	err := s.db.QueryRowContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,paused,source FROM schedules WHERE id=?", id).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source)
+	return t, err
+}
+
+// EditTask keeps ownership immutable and rejects concurrent dispatch or edits.
+func (s *Store) EditTask(ctx context.Context, t scheduler.Task, prompt, at, cron string, now time.Time) (scheduler.Task, error) {
+	next := t.Next
+	if at != "" || cron != "" {
+		var err error
+		next, err = scheduler.Next(now, at, cron)
+		if err != nil {
+			return scheduler.Task{}, err
+		}
+	} else {
+		if prompt == "" {
+			return scheduler.Task{}, sql.ErrNoRows
+		}
+		cron = t.Cron
+	}
+	if prompt == "" {
+		prompt = t.Prompt
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE schedules SET prompt=?,cron=?,next_ms=? WHERE id=? AND next_ms=? AND prompt=? AND cron=? AND next_ms>1 AND status<>'unconfirmed' AND "+taskScope, prompt, cron, next, t.ID, t.Next, t.Prompt, t.Cron, t.Channel, t.Account, t.Chat, t.Owner, t.Profile)
+	if err != nil {
+		return scheduler.Task{}, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return scheduler.Task{}, sql.ErrNoRows
+	}
+	return s.TaskByID(ctx, t.ID)
 }

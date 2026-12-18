@@ -13,7 +13,7 @@ import (
 )
 
 func (e *Engine) taskAllowed(c *config.Config, t scheduler.Target) bool {
-	ev := channel.InboundEvent{Channel: t.Channel, AccountID: t.Account, ChatID: t.Chat, SenderID: t.Owner, IsGroup: strings.HasSuffix(t.Chat, "@chatroom")}
+	ev := channel.InboundEvent{Channel: t.Channel, AccountID: t.Account, ChatID: t.Chat, SenderID: t.Chat, IsGroup: strings.HasSuffix(t.Chat, "@chatroom")}
 	return !e.IsPaused() && mcp.ScheduleAllowed(c, t) && e.access(c, ev, runtime.Profile(t.Profile))
 }
 func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {

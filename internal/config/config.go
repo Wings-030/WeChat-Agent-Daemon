@@ -731,3 +731,18 @@ func (a AgyConfig) ModelFor(channel, chat string) string {
 func (a AccessConfig) Interjects() bool {
 	return a.GroupMode != "disabled" && (a.ProbabilityReply.Enabled || a.GroupMode == "probability")
 }
+
+func (a AccessConfig) AllowsGroup(chat string) bool {
+	if a.GroupMode == "disabled" {
+		return false
+	}
+	if a.GroupScope == "all" || a.GroupScope == "" && len(a.GroupWhitelist) == 0 {
+		return true
+	}
+	for _, id := range a.GroupWhitelist {
+		if strings.TrimSpace(id) == chat {
+			return true
+		}
+	}
+	return false
+}
