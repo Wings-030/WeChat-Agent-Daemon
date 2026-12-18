@@ -488,6 +488,10 @@
                   <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
+                  <label for="cfg-turn-timeout">单轮任务最长运行时间（分钟）</label>
+                  <input id="cfg-turn-timeout" data-path="runtime.turn_timeout" data-default="3s" required type="number" data-unit="60" step="any" min="1" max="60">
+                </div>
+                <div class="row field">
                   <label for="cfg-send-confirm">发送结果确认等待（秒）</label>
                   <input id="cfg-send-confirm" data-path="channels.native.send_confirm_timeout" data-default="20s" required type="number" data-unit="1" step="any" min="1" max="120">
                 </div>
