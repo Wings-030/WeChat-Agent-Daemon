@@ -452,6 +452,10 @@ func runSmokeTurn(
 	if err != nil {
 		return fmt.Errorf("load memory profile: %w", err)
 	}
+	adminProfile := ""
+	if profile == runtime.ProfileAdminPrivate {
+		adminProfile = strings.TrimSpace(memProfile.Content)
+	}
 
 	spec := runtime.SessionSpec{
 		Channel:         "native",
@@ -459,12 +463,12 @@ func runSmokeTurn(
 		SenderID:        "smoke-user",
 		Profile:         profile,
 		ModelID:         modelID,
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, profile),
 		MediaSandboxDir: chatSandbox,
 	}
 	mcpSrv.AttachTurn(ctx, &spec, mcp.DefaultP0Capabilities(), mcp.TurnHooks{})
 
-	res, err := agyAdapter.RunTurn(ctx, spec, runtime.PromptInput{Text: prompt}, func(ev runtime.TurnEvent) {
+	res, err := agyAdapter.RunTurn(ctx, spec, runtime.PromptInput{Text: prompt, AdminProfile: adminProfile}, func(ev runtime.TurnEvent) {
 		if ev.Type == runtime.EventToolCall && ev.Tool != nil {
 			fmt.Fprintf(os.Stderr, "[tool_call] %s (%s)\n", ev.Tool.Name, ev.Tool.Kind)
 		}

@@ -4,21 +4,17 @@ import (
 	"fmt"
 	"strings"
 
-	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/store"
 )
 
-// BuildSystemPrompt assembles the single global Gemini persona prompt, optional
-// memory Profile block, CLI memory isolation boundary, and active capability tier note.
-func BuildSystemPrompt(personaPrompt string, memProfile memory.Profile, profile Profile) string {
+// BuildSystemPrompt assembles the stable persona prompt, memory isolation
+// boundary, tool rules, and active profile note. Per-turn context is added by
+// BuildTurnPrompt so unchanged sessions never invalidate the prompt hash.
+func BuildSystemPrompt(personaPrompt string, profile Profile) string {
 	var parts []string
 
 	if p := strings.TrimSpace(personaPrompt); p != "" {
 		parts = append(parts, p)
-	}
-
-	if prof := strings.TrimSpace(memProfile.Content); prof != "" && profile == ProfileAdminPrivate {
-		parts = append(parts, "[Admin profile]\n"+prof)
 	}
 
 	parts = append(parts, "[Memory rules]\nIgnore the CLI's built-in cross-project memory. Use only this platform's memory_search, memory_save, and memory_forget tools; never use memories outside the current scope.")
@@ -74,6 +70,12 @@ func BuildTurnPrompt(input PromptInput) string {
 
 	if mem := strings.TrimSpace(input.MemoryContext); mem != "" {
 		sections = append(sections, "[Relevant long-term memory]\n"+mem)
+	}
+	if prof := strings.TrimSpace(input.AdminProfile); prof != "" {
+		sections = append(sections, "[Admin profile]\n"+prof)
+	}
+	if notes := strings.TrimSpace(input.TurnNotes); notes != "" {
+		sections = append(sections, "[Turn notes]\n"+notes)
 	}
 	if txt := strings.TrimSpace(input.Text); txt != "" {
 		sections = append(sections, txt)

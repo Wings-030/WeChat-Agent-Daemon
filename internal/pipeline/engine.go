@@ -186,6 +186,20 @@ type ProactiveResult struct {
 
 // TriggerProactive executes a single manual proactive generation turn from WebUI
 // for the target channel and chat, applying humanization rules.
+// adminProfileContext returns the administrator's long-term profile only for
+// admin_private turns. It travels with the user message so profile updates do
+// not change the stable system prompt hash.
+func (e *Engine) adminProfileContext(ctx context.Context, profile runtime.Profile) string {
+	if e.memory == nil || profile != runtime.ProfileAdminPrivate {
+		return ""
+	}
+	prof, err := e.memory.GetProfile(ctx)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(prof.Content)
+}
+
 func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
 	e.lastActivity.Store(time.Now().UnixMilli())
 	if e.rt == nil {
@@ -291,7 +305,6 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		}
 	}
 	aud := audience(cfg, chName, account, chatID, chatID, isGroup, profile)
-	var memProfile memory.Profile
 	var memCtx string
 	if e.memory != nil {
 		access := aud.Access()
@@ -299,6 +312,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			memCtx = memory.FormatContextBlock(resp.Hits)
 		}
 	}
+	adminProfile := e.adminProfileContext(ctx, profile)
 
 	sandboxDir := ""
 	if e.sandbox != nil {
@@ -314,7 +328,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SenderID:        "webui_admin",
 		Profile:         profile,
 		ModelID:         cfg.Runtime.Agy.ModelFor(chName, chatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, profile),
 		MediaSandboxDir: sandboxDir,
 	}
 	hooks := mcp.TurnHooks{}
@@ -333,6 +347,8 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		Text:          prefix + prompt,
 		RecoverText:   recoveryText(DebouncedBatch{AccountID: account, IsGroup: isGroup}, nil, nil, cfg.Pipeline, prefix+prompt),
 		MemoryContext: memCtx,
+		AdminProfile:  adminProfile,
+		TurnNotes:     delivery.turnNotes,
 	}, nil)
 	if err != nil {
 		return ProactiveResult{}, err
@@ -777,7 +793,6 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Profile)
 	aud.Text = batch.Items[len(batch.Items)-1].Text
 	aud.Source = batch.Items[len(batch.Items)-1].MessageID
-	var memProfile memory.Profile
 	var memCtx string
 	if e.memory != nil {
 		access := aud.Access()
@@ -788,6 +803,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			memCtx = memory.FormatContextBlock(resp.Hits)
 		}
 	}
+	adminProfile := e.adminProfileContext(ctx, turnProfile)
 
 	// Prepare per-chat media sandbox and ephemeral MCP session binding.
 	sandboxDir := ""
@@ -804,7 +820,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		SenderID:        batch.SenderID,
 		Profile:         turnProfile,
 		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, turnProfile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, turnProfile),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode := cfg.Access.GroupReply
@@ -866,6 +882,8 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		RecoverText:   recoveryText(*batch, lines, logs, cfg.Pipeline, userText),
 		Images:        images,
 		MemoryContext: memCtx,
+		AdminProfile:  adminProfile,
+		TurnNotes:     delivery.turnNotes,
 	}, nil)
 	if err != nil {
 		e.logger.Error("agent turn failed",
