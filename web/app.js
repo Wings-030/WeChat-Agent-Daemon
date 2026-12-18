@@ -246,7 +246,21 @@
     return data;
   }
 
+  const nativePanel = window.nativePanel({
+    post: adminPost, node, toast: showToast,
+    history(id) {
+      $("activity-view").value = "messages";
+      openTab("activity", id);
+    },
+    memory(id) {
+      $("memory-query").value = id;
+      setMemoryView("list", false);
+      openTab("memory");
+      loadMemory(0, id);
+    }
+  });
   function showLogin() {
+    nativePanel.clear();
     $("health-alert").hidden = true;
     clearOps();
     session++;
@@ -875,7 +889,7 @@
     $("activity-rows").replaceChildren();
     $("activity-hint").textContent = "";
   }
-  async function loadActivity(refresh = false) {
+  async function loadActivity(refresh = false, contact) {
     const id = ++activityRequest;
     const view = $("activity-view").value, chat = $("activity-chat");
     const hint = $("activity-hint"), list = $("activity-rows");
@@ -886,11 +900,12 @@
       const params = new URLSearchParams({view});
       if (!chat.hidden) {
         if (refresh || !chat.options.length) {
-          const previous = chat.value;
+          const previous = contact ? JSON.stringify(["native",contact]) : chat.value;
           const data = await api("/api/chats");
           if (id !== activityRequest) return;
           chat.replaceChildren(...(data.chats || []).map(c => new Option(c.channel + " / " + (c.name || c.chatId), JSON.stringify([c.channel, c.chatId]))));
           if ([...chat.options].some(o => o.value === previous)) chat.value = previous;
+          else if (contact) { chat.selectedIndex = -1; hint.textContent = "该联系人暂无流水"; return; }
         }
         if (!chat.value) { hint.textContent = "暂无会话"; return; }
         const [channel, target] = JSON.parse(chat.value);
@@ -1081,13 +1096,15 @@
   }
   $("backup-create").onclick = () => snapshots("create");
   $("backup-refresh").onclick = () => snapshots("list");
-  function openTab(name) {
+  function openTab(name, contact) {
+    nativePanel.clear();
+    if (name === 'native') nativePanel.load();
     clearOps();
     if (name === "ops") snapshots("list");
     clearTasks();
     if (name === "tasks") loadTasks();
     clearActivity();
-    if (name === "activity") loadActivity();
+    if (name === "activity") loadActivity(false, contact);
     if (name === "memory") {
       setMemoryView(memoryViewMode, false);
     } else clearMemory();
