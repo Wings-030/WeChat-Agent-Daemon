@@ -235,6 +235,17 @@ func (a *Adapter) Manage(ctx context.Context, auth Authority, q ManagementReques
 	if ctx.Err() != nil || !auth.Valid() {
 		return out, denied
 	}
+	if q.Action == "sticker_sync" {
+		// Sync first, then fetch every pending original in the background so
+		// previews and sticker sends work as soon as the button finishes.
+		op.State = "running"
+		if saved, e := a.store.UpdateNativeOperation(context.WithoutCancel(ctx), op); e == nil {
+			op = saved
+			out.Operation = &op
+		}
+		go a.runStickerSync(context.WithoutCancel(ctx), op)
+		return out, nil
+	}
 	resp, e := a.httpClient.Do(req)
 	if e != nil {
 		return out, unconfirmed
@@ -294,6 +305,16 @@ func (a *Adapter) saveOutcome(ctx context.Context, op store.NativeOperation, raw
 
 func (a *Adapter) pollManagement(ctx context.Context, op store.NativeOperation) (ManagementResult, error) {
 	out := ManagementResult{Operation: &op}
+	if op.Action == "sticker_sync" {
+		// The background task owns the state; only expire stuck operations.
+		if (op.State == "queued" || op.State == "pending" || op.State == "running") && time.Since(time.UnixMilli(op.CreatedMS)) > stickerSyncTimeout {
+			op.State = "failed"
+			if saved, e := a.store.UpdateNativeOperation(ctx, op); e == nil {
+				op = saved
+			}
+		}
+		return ManagementResult{Operation: &op}, nil
+	}
 	switch op.State {
 	case "unknown", "queued", "pending", "running", "needs_review":
 	default:

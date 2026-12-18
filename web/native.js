@@ -81,9 +81,21 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
         if (preview) throw Error("预览模式禁止提交");
         const requestId = key();
         let result = await call(action, {...args,requestId});
-        for (let i=0; i<8 && ["queued","running","pending"].includes(result?.state); i++) {
+        // 从微信同步会顺带下载缺少的原图，可能要几十秒，多等一会儿。
+        const maxPolls = action==="sticker_sync" ? 90 : 8;
+        for (let i=0; i<maxPolls && ["queued","running","pending"].includes(result?.state); i++) {
           await new Promise(resolve => setTimeout(resolve, 700));
           result = await call("poll", {requestId});
+        }
+        if (action==="sticker_sync" && ["queued","running","pending"].includes(result?.state)) {
+          toast("同步完成，原图还在下载，稍后刷新即可");
+          await done(result);
+          return;
+        }
+        if (action==="sticker_sync" && result?.state==="partial") {
+          toast("同步完成，部分原图下载失败，可稍后再同步一次");
+          await done(result);
+          return;
         }
         if (result?.state && !["available","succeeded","accepted"].includes(result.state)) {
           throw Error("操作状态 " + result.state + "，请查看操作记录");
