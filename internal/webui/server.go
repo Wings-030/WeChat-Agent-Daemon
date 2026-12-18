@@ -461,7 +461,17 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Daemon.DataDir = current.Daemon.DataDir
 		next.Daemon.DBPath = current.Daemon.DBPath
 		next.Daemon.MemoryDBPath = current.Daemon.MemoryDBPath
-		next.Channels.Native = current.Channels.Native
+		// The native account and its credential are managed outside the form,
+		// but the send confirmation timeout is an ordinary form field.
+		native := current.Channels.Native
+		if rawChannels, ok := body.Config["channels"].(map[string]any); ok {
+			if rawNative, ok := rawChannels["native"].(map[string]any); ok {
+				if _, ok := rawNative["send_confirm_timeout"]; ok {
+					native.SendConfirmTimeout = next.Channels.Native.SendConfirmTimeout
+				}
+			}
+		}
+		next.Channels.Native = native
 		restoreBlankSecrets(next, current)
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
