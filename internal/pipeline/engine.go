@@ -676,17 +676,24 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			}
 		}
 	}
-	userText, images := assembleBatchInput(*batch)
+	lines, images := assembleBatchInput(*batch)
+	userText := strings.Join(lines, "\n")
 	if strings.TrimSpace(userText) == "" && len(images) == 0 {
 		e.finish(ctx, ids)
 		return
 	}
 
-	// Build incremental missed group context since last reply.
-	incrementalCtx := ""
+	promptText := userText
 	var through int64
-	if batch.IsGroup && e.store != nil {
-		incrementalCtx, through = e.buildIncrementalGroupContext(ctx, *batch)
+	if batch.IsGroup {
+		var logs []store.ChatLog
+		if e.store != nil {
+			logs, _ = e.store.MissedMessages(ctx, batch.Channel, batch.ChatID)
+			if len(logs) > 0 {
+				through = logs[len(logs)-1].ID
+			}
+		}
+		promptText = groupTimeline(*batch, lines, logs)
 	}
 
 	// Retrieve scoped long-term memories (empty string on zero hits).
@@ -775,10 +782,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
-		Text:               userText,
-		Images:             images,
-		IncrementalContext: incrementalCtx,
-		MemoryContext:      memCtx,
+		Text:          promptText,
+		Images:        images,
+		MemoryContext: memCtx,
 	}, nil)
 	if err != nil {
 		e.logger.Error("agent turn failed",
@@ -803,43 +809,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	e.finish(ctx, ids)
 }
 
-func (e *Engine) buildIncrementalGroupContext(ctx context.Context, batch DebouncedBatch) (string, int64) {
-	logs, err := e.store.MissedMessages(ctx, batch.Channel, batch.ChatID)
-	if err != nil || len(logs) == 0 {
-		return "", 0
-	}
-	batchMsgIDs := make(map[string]struct{}, len(batch.Items))
-	for _, it := range batch.Items {
-		if it.MessageID != "" {
-			batchMsgIDs[it.MessageID] = struct{}{}
-		}
-	}
-
-	var missed []store.ChatLog
-	for _, l := range logs {
-		if l.Direction == "outgoing" {
-			continue
-		}
-		if l.MessageID != "" {
-			if _, inBatch := batchMsgIDs[l.MessageID]; inBatch {
-				continue
-			}
-		}
-		missed = append(missed, l)
-	}
-	return runtime.FormatColdStartHistory(missed), logs[len(logs)-1].ID
-}
-
-func assembleBatchInput(batch DebouncedBatch) (string, []runtime.ImageInput) {
-	var lines []string
+func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput) {
+	lines := make([]string, len(batch.Items))
 	var images []runtime.ImageInput
 
-	senderLabel := strings.TrimSpace(batch.SenderName)
-	if senderLabel == "" {
-		senderLabel = batch.SenderID
-	}
-
-	for _, it := range batch.Items {
+	for i, it := range batch.Items {
 		var parts []string
 		if q := it.Quote; q != nil && !q.Recalled && q.ImagePath != "" {
 			if data, err := os.ReadFile(q.ImagePath); err == nil && len(data) > 0 {
@@ -884,17 +858,9 @@ func assembleBatchInput(batch DebouncedBatch) (string, []runtime.ImageInput) {
 				}
 			}
 		}
-		if len(parts) > 0 {
-			line := strings.Join(parts, " ")
-			if batch.IsGroup && senderLabel != "" {
-				lines = append(lines, fmt.Sprintf("%s: %s", senderLabel, line))
-			} else {
-				lines = append(lines, line)
-			}
-		}
+		lines[i] = strings.Join(parts, " ")
 	}
-
-	return strings.Join(lines, "\n"), images
+	return lines, images
 }
 
 func (e *Engine) lockForChat(ch, chatID string) *sync.Mutex {
