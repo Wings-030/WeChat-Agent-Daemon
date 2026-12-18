@@ -1080,9 +1080,9 @@
         const head = node("div"), main = node("div"), actions = node("div", "", "actions");
         const channel = taskChannelLabel(t.Channel), place = taskChatLabel(t.Channel, t.Chat);
         const prompt = t.Prompt === "正文受限" ? "内容不可展示（受权限或安全策略限制）" : t.Prompt;
-        head.append(node("small", channel), node("h3", place), node("code", taskCronLabel(t.Cron)));
+        head.append(node("small", channel+" · "+(({web:"管理页创建",wechat:"微信创建"})[t.Source]||"来源未知")), node("h3", place), node("code", taskCronLabel(t.Cron)));
         if (place !== t.Chat) head.querySelector("h3").title = "会话 ID：" + t.Chat;
-        const next = t.Next === 1 ? "等待调度" : t.Next ? "下次 " + memoryDate.format(t.Next) : "无后续计划";
+        const next = t.Next === 1 ? "等待调度" : t.Next ? "下次 " + data.dates[t.ID] : "无后续计划";
         main.append(node("span", t.Paused ? "已暂停" : taskState[t.Status] || t.Status,
           "badge " + (t.Paused || ["denied","unconfirmed"].includes(t.Status) ? "badge-warn" : "badge-ok")), node("p", prompt), node("code", next));
         const history = node("details");
@@ -1097,11 +1097,11 @@
           } catch (err) { showToast(err.message,true); }
         };
         main.append(history);
-        for (const [action, label] of [[t.Paused ? "resume":"pause",t.Paused ? "恢复":"暂停"],["run","立即执行"],["delete","删除"]]) {
-          if ((!t.Next && action === "pause") || (action === "run" && (t.Paused || t.Next === 1))) continue;
+        for (const [action, label] of [[t.Paused ? "resume":"pause",t.Paused ? "恢复":"暂停"],["run",t.Cron?"立即执行":"提前执行"],["delete","删除"]]) {
+          if ((!t.Next && action === "pause") || (action === "run" && (t.Paused || t.Next <= 1 || t.Status==="unconfirmed" || t.Prompt==="正文受限"))) continue;
           const btn = node("button", label);
           btn.onclick = async () => {
-            if (["run","delete"].includes(action) && !confirm("确认" + label + "「" + place + "」的任务？")) return;
+            if (["run","delete"].includes(action) && !confirm("确认" + label + "「" + place + "」的任务？"+(action!=="run"?"":t.Cron?"将真实执行，后续按原周期调度。":"原定时间不会再次执行。"))) return;
             btn.disabled = true;
             try {
               await adminPost("tasks",{id:t.ID, action});
