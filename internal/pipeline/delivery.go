@@ -50,7 +50,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 				if p.Mode != "exact" {
 					hooks.React = d.react
 				}
-				spec.SystemPrompt += fmt.Sprintf("\n本轮可自行决定是否调用表情工具。使用倾向 %s，选图模式 %s，最多 %d 张。只传简短情绪或场景，禁止传聊天原文。queued 表示已排队，文字后发送。单发表情时留空正文，[SKIP] 会取消表情。", p.Tendency, p.Mode, *p.Limit)
+				spec.SystemPrompt += fmt.Sprintf("\nYou may decide whether to use sticker tools this turn. Tendency: %s; mode: %s; max: %d. Pass only a brief emotion or scene, never chat text. queued means sent after text. For a sticker-only reply, leave the final text empty; [SKIP] cancels stickers.", p.Tendency, p.Mode, *p.Limit)
 			}
 		}
 	}

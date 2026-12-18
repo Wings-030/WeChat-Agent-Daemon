@@ -199,7 +199,7 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 
 func TestPromptHelpersOmitEmptySections(t *testing.T) {
 	sys := BuildSystemPrompt("你是测试助手", memory.Profile{}, ProfileChatPublic)
-	if strings.Contains(sys, "[管理员长期画像]") {
+	if strings.Contains(sys, "[Admin profile]") {
 		t.Fatalf("expected empty profile block omitted, got: %s", sys)
 	}
 	if !strings.Contains(sys, "memory_search") || !strings.Contains(sys, "[SKIP]") {
@@ -225,7 +225,7 @@ func TestPromptHelpersOmitEmptySections(t *testing.T) {
 		MemoryContext: "- [global/fact] likes tea",
 		Text:          "reply",
 	})
-	if !strings.Contains(fullTurn, "reply") || !strings.Contains(fullTurn, "[相关长期记忆]") {
+	if !strings.Contains(fullTurn, "reply") || !strings.Contains(fullTurn, "[Relevant long-term memory]") {
 		t.Fatalf("expected both context headers, got %q", fullTurn)
 	}
 }
