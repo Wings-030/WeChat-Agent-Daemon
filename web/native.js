@@ -150,12 +150,6 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker}) => {
         const batch=button("批量改分类",()=>setSelecting(!selecting)), batchHelp=node("small","给选中的表情统一设置分类：勾选表情 → 填分类名 → 点「设为该分类」","sticker-batch-hint");
         const batchRow=row(batch,category,apply,summary);
         category.hidden=apply.hidden=summary.hidden=batchHelp.hidden=true;
-        const chat=input("来源会话 ID（哪个聊天）"), msg=input("消息 ID（哪条消息）"), asset=input("原表情附件 ID"), prep=input("制作记录 ID");
-        const add=node("details","","sticker-add");
-        add.append(node("summary","手动收藏（需要编号）"),
-          node("p","手动收藏适合知道微信内部编号的情况：要填写表情所在会话、消息和附件的编号。日常收藏直接在微信里收藏表情，再点「从微信同步」。","sticker-add-hint"),
-          row(chat,msg,asset,button("收藏这条表情",()=>mutate("sticker_add",{id:chat.value,data:{messageId:msg.value,assetId:asset.value}}))),
-          row(prep,button("收藏制作结果",()=>mutate("sticker_add",{data:{preparationId:prep.value}}))));
         const previews=new Map(), pending=new Map();
         function loadPreview(id) {
           if (previews.has(id)) return Promise.resolve(previews.get(id));
@@ -274,7 +268,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker}) => {
           panel.append(dialog);
           dialog.showModal();
         }
-        panel.append(row(button("从微信同步",()=>mutate("sticker_sync",{})),query,count),batchRow,batchHelp,add,catOptions,results,pager);
+        panel.append(row(button("从微信同步",()=>mutate("sticker_sync",{})),query,count),batchRow,batchHelp,catOptions,results,pager);
         query.oninput=()=>draw(); draw();
         return;
       }
