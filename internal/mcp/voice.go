@@ -32,7 +32,7 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 		if !valid() {
 			return denied()
 		}
-		res, err := s.gateway.SendText(ctx, b.Channel, SendTextRequest{ChatID: b.ChatID, Text: text})
+		res, err := s.sendTurnText(ctx, b, SendTextRequest{ChatID: b.ChatID, Text: text})
 		if err == nil {
 			err = res.Check()
 		}

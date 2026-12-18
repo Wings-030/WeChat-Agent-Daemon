@@ -75,6 +75,8 @@ access:
   chase_bot: {} # {"group@chatroom": ["wxid_user"]}
   dm_mode: whitelist            # whitelist | open | disabled
   dm_whitelist: []
+  group_reply: quote # quote | mention
+  group_replies: {} # {"group@chatroom": "mention"}
   group_mode: mention_or_prefix # mention_or_prefix | probability | disabled
   group_whitelist: []
   wake_prefixes: []

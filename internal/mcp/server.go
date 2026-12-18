@@ -25,9 +25,20 @@ import (
 
 const mcpProtocolVersion = "2025-03-26"
 
+type TextSender func(context.Context, string) (SendResult, error)
+type TurnHooks struct{ Text TextSender }
+
+func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTextRequest) (SendResult, error) {
+	if b.Hooks.Text != nil {
+		return b.Hooks.Text(ctx, req.Text)
+	}
+	return s.gateway.SendText(ctx, b.Channel, req)
+}
+
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and capability profile.
 type SessionBinding struct {
+	Hooks           TurnHooks
 	Audience        *memory.Audience
 	Lifetime        context.Context
 	StartedAt       time.Time
@@ -162,12 +173,12 @@ func (s *Server) RegisterSession(binding SessionBinding) (string, string, error)
 
 // AttachTurn shares the session directory only after the runtime has
 // established its session ID. Neither the model nor tool arguments can set it.
-func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps Capabilities) {
+func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps Capabilities, hooks TurnHooks) {
 	var output atomic.Pointer[string]
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
-		Audience: spec.Audience,
-		Channel:  spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
+		Hooks: hooks, Audience: spec.Audience,
+		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
 		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
 		Lifetime: ctx, StartedAt: time.Now(),
 		OutputDir: func() string {
@@ -636,13 +647,13 @@ func (s *Server) callSendText(ctx context.Context, b SessionBinding, args map[st
 		return nil, "invalid_arguments", errors.New("text must not be empty")
 	}
 	quote := strings.TrimSpace(strArg(args, "quote_message_id"))
-	if quote != "" && b.Profile != runtime.ProfileAdminPrivate {
+	if b.Hooks.Text == nil && quote != "" && b.Profile != runtime.ProfileAdminPrivate {
 		msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, quote)
 		if err != nil || msg.ChatID != chatID || msg.MessageID != quote {
 			return nil, "permission_denied", errors.New("message unavailable")
 		}
 	}
-	res, err := s.gateway.SendText(ctx, b.Channel, SendTextRequest{
+	res, err := s.sendTurnText(ctx, b, SendTextRequest{
 		ChatID:         chatID,
 		Text:           text,
 		QuoteMessageID: quote,
