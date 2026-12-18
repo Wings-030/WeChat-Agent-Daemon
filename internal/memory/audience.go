@@ -73,13 +73,47 @@ func (a Audience) Level(content string) (int, error) {
 	return 3, nil
 }
 func (s *Store) Remember(ctx context.Context, a Audience, content string) (Memory, error) {
+	return s.Record(ctx, a, content, "person", "", 1)
+}
+
+type Evidence struct {
+	Audience
+	Level                 int
+	Kind, Other, Previous string
+	Confidence            float64
+	Pinned                bool
+	Expires               int64
+}
+
+// Record preserves attribution even for claims about other people. A relationship
+// does not grant either participant access to the speaker's private notes.
+func (s *Store) Record(ctx context.Context, a Audience, content, kind, other string, confidence float64) (Memory, error) {
+	switch kind {
+	case "relationship":
+		if other == "" || other == a.Person {
+			return Memory{}, ErrScopeForbidden
+		}
+	case "event", "group", "person", "self", "admin_private":
+	default:
+		return Memory{}, ErrScopeForbidden
+	}
+	if confidence < 0 || confidence > 1 {
+		return Memory{}, ErrScopeForbidden
+	}
 	level, err := a.Level(content)
 	if err != nil {
 		return Memory{}, err
 	}
+	if kind == "admin_private" && !a.Admin || kind == "group" && !a.Group {
+		return Memory{}, ErrScopeForbidden
+	}
+	if kind != "person" && level == 1 {
+		return Memory{}, ErrScopeForbidden
+	}
 	access := a.Access()
 	if level == 1 {
-		access.writeScopes[a.scope(1)] = struct{}{}
+		access.writeScopes[a.scope(level)] = struct{}{}
 	}
-	return s.Save(ctx, access, SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Category: "person"})
+	ev := &Evidence{Audience: a, Level: level, Kind: kind, Other: other, Confidence: confidence, Pinned: strings.Contains(a.Text, "永久记住")}
+	return s.Save(ctx, access, SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Category: kind, Evidence: ev})
 }
