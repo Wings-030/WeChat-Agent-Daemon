@@ -13,7 +13,8 @@
 - **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
 - **阶段 1（已完成）**：已完成脱敏日志（`internal/logging`）、配置校验与热重载（`internal/config`）、核心 SQLite 存储（`internal/store`）、作用域隔离混合记忆库（`internal/memory`）、守护进程入口（`cmd/wxagd`）、配置模板与 Linux 静态编译脚本。
 - **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
-- **阶段 3（下一步）**：接入 `agent-wechat-native` 与 `weixin_oc` 双微信渠道、入站 STT 语音转写、防抖/唤醒/概率插话与拟人化输出管线及 试运行模式。
+- **阶段 3（已完成，待实流 试运行验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与 试运行拦截网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化/试运行管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
+- **阶段 4（下一步）**：实现内嵌中文管理 WebUI（`internal/webui` + `web/`）与记忆数据导入工具（`cmd/memory-import`），随后在 `sgroot` 开启 试运行验证并灰度发布。
 
 ## 目录规划
 

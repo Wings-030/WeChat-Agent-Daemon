@@ -11,10 +11,15 @@ import (
 	"syscall"
 	"time"
 
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/channel/native"
+	"wechat-agent-daemon/internal/channel/weixinoc"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/logging"
 	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/media"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/pipeline"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/runtime/agy"
 	"wechat-agent-daemon/internal/store"
@@ -105,6 +110,11 @@ func run() error {
 		}
 	}()
 
+	sandbox, err := media.NewSandbox(cfg.Daemon.MediaSandboxDir, logger.With("component", "media"))
+	if err != nil {
+		return fmt.Errorf("init media sandbox: %w", err)
+	}
+
 	policyEngine := runtime.NewPolicyEngine(cfg.Security, coreStore)
 	imageBridge := mcp.NewImageBridge(mcp.ImageBridgeConfig{
 		AllowlistDirs:      cfg.Runtime.Agy.ImageOutputAllowlist,
@@ -113,14 +123,35 @@ func run() error {
 		AutoCleanup:        true,
 	})
 
+	chRegistry := channel.NewRegistry()
+	isSmoke := strings.TrimSpace(*smokePrompt) != ""
+	if !isSmoke {
+		if cfg.Channels.Native.Enabled {
+			chRegistry.Register(native.New(native.Options{
+				Config:  cfg.Channels.Native,
+				Store:   coreStore,
+				Sandbox: sandbox,
+				Logger:  logger.With("component", "channel.native"),
+			}))
+		}
+		if cfg.Channels.WeixinOC.Enabled {
+			chRegistry.Register(weixinoc.New(weixinoc.Options{
+				Config:  cfg.Channels.WeixinOC,
+				Store:   coreStore,
+				Sandbox: sandbox,
+				Logger:  logger.With("component", "channel.weixinoc"),
+			}))
+		}
+	}
+
 	mcpListenAddr := cfg.MCP.ListenAddr
-	if strings.TrimSpace(*smokePrompt) != "" {
+	if isSmoke {
 		mcpListenAddr = "127.0.0.1:0"
 	}
 
 	mcpSrv := mcp.NewServer(mcp.ServerOptions{
 		ListenAddr: mcpListenAddr,
-		Gateway:    mcp.UnavailableGateway{},
+		Gateway:    chRegistry,
 		Memory:     memStore,
 		Images:     imageBridge,
 		Audit:      coreStore,
@@ -149,9 +180,47 @@ func run() error {
 		}
 	}()
 
-	if strings.TrimSpace(*smokePrompt) != "" {
+	if isSmoke {
 		return runSmokeTurn(ctx, cfg, memStore, mcpSrv, agyAdapter, *smokePrompt, *smokeProfile, *smokeChat, *smokeModel)
 	}
+
+	pipeEngine := pipeline.NewEngine(pipeline.Options{
+		Config:   cfgMgr.Get,
+		Store:    coreStore,
+		Memory:   memStore,
+		Runtime:  agyAdapter,
+		MCP:      mcpSrv,
+		Channels: chRegistry,
+		Sandbox:  sandbox,
+		STT:      buildSTT(cfg),
+		Logger:   logger.With("component", "pipeline"),
+	})
+	defer pipeEngine.Close()
+
+	chRegistry.SetOutboundGuards(pipeEngine.IsShadowChat, pipeEngine.IsPaused, func(chName, chatID, kind, summary string) {
+		_, _ = coreStore.RecordShadow(context.Background(), store.ShadowRecord{
+			Channel:       chName,
+			ChatID:        chatID,
+			SenderID:      "mcp_tool",
+			TriggerReason: "mcp_outbound_" + kind,
+			DraftReply:    summary,
+			BubblesJSON:   "[]",
+			ToolCallsJSON: "[]",
+		})
+	})
+
+	for _, ch := range chRegistry.All() {
+		if startErr := ch.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
+			return fmt.Errorf("start channel %s: %w", ch.Name(), startErr)
+		}
+		defer func(c channel.Channel) {
+			if closeErr := c.Close(); closeErr != nil {
+				logger.Error("close channel failed", "channel", c.Name(), "error", closeErr)
+			}
+		}(ch)
+	}
+
+	go sandbox.StartCleanupLoop(ctx, 30*time.Minute, 24*time.Hour)
 
 	cfgMgr.OnChange(func(_, next *config.Config) {
 		secretRegistry.Replace(next.Secrets())
@@ -159,6 +228,8 @@ func run() error {
 			levelVar.Set(lvl)
 		}
 		memStore.SetEmbedder(buildEmbedder(next))
+		pipeEngine.SetSTT(buildSTT(next))
+		pipeEngine.SetPaused(next.Daemon.Paused)
 		policyEngine.UpdateConfig(next.Security)
 		imageBridge.UpdateConfig(
 			next.Runtime.Agy.ImageOutputAllowlist,
@@ -169,12 +240,13 @@ func run() error {
 
 	go cfgMgr.Watch(ctx, 5*time.Second, logger)
 
-	logger.Info("wxagd runtime core started",
+	logger.Info("wxagd daemon started",
 		"version", version,
 		"engine", agyAdapter.Name(),
 		"mcp_url", mcpSrv.BaseURL(),
+		"channels", len(chRegistry.All()),
 		"shadow", cfg.Shadow.Enabled,
-		"paused", cfg.Daemon.Paused,
+		"paused", pipeEngine.IsPaused(),
 		"db_path", cfg.Daemon.DBPath,
 		"memory_db_path", cfg.Daemon.MemoryDBPath,
 	)
@@ -264,5 +336,18 @@ func buildEmbedder(cfg *config.Config) memory.Embedder {
 		embCfg.APIKey,
 		embCfg.Model,
 		embCfg.Timeout.Std(),
+	)
+}
+
+func buildSTT(cfg *config.Config) media.Transcriber {
+	sttCfg := cfg.Peripherals.STT
+	if !sttCfg.Enabled {
+		return nil
+	}
+	return media.NewWhisperSTTClient(
+		sttCfg.BaseURL,
+		sttCfg.APIKey,
+		sttCfg.Model,
+		sttCfg.Timeout.Std(),
 	)
 }
