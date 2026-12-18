@@ -1046,7 +1046,7 @@
     $("task-dialog").close();
     $("task-form").reset();
     $("task-chat-select").replaceChildren(new Option("手动输入", ""));
-    syncTaskChat();
+    $("task-chat-select").onchange();
     $("task-rows").replaceChildren();
   }
   const taskState = {completed:"已执行", unconfirmed:"结果未确认", skipped:"未发言", denied:"权限失效", pending:"待执行"};
@@ -1293,7 +1293,18 @@
   };
   $("backup-create").onclick = () => snapshots("create");
   $("backup-refresh").onclick = () => snapshots("list");
+  const menu=$("menu-toggle");
+  function setMenu(open) {
+    menu.setAttribute("aria-expanded",String(open));
+    if (open) document.querySelector("#main-nav .active").focus();
+    else if ($("main-nav").contains(document.activeElement) && menu.offsetWidth) menu.focus();
+  }
+  menu.onclick=()=>setMenu(menu.getAttribute("aria-expanded")!=="true");
+  document.addEventListener("keydown",e=>{
+    if (e.key==="Escape" && menu.getAttribute("aria-expanded")==="true") setMenu(false);
+  });
   function openTab(name, contact) {
+    setMenu(false);
     nativePanel.clear();
     if (name === 'native') nativePanel.load();
     clearOps();
@@ -1310,10 +1321,8 @@
       btn.classList.toggle("active", active);
       if (active) {
         btn.setAttribute("aria-current", "page");
-        if (window.matchMedia("(max-width:800px)").matches) {
-          const nav = btn.parentElement;
-          nav.scrollLeft += btn.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - btn.offsetWidth) / 2;
-        }
+        $("menu-title").textContent=btn.lastChild.textContent;
+        document.title=$("menu-title").textContent+" · WXAGD";
       }
       else btn.removeAttribute("aria-current");
       $("tab-" + btn.dataset.tab).classList.toggle("hidden", !active);
@@ -1935,7 +1944,7 @@
       const data = await api("/api/config");
       if (!dirty().length) populate(data);
     } catch (err) {
-      $("changes").textContent = "加载失败，请重新进入系统配置";
+      $("changes").textContent = "加载失败，请重新进入 Agent 设置";
       showToast(err.message, true);
     } finally {
       reading = false;
