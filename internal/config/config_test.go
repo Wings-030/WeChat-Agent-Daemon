@@ -94,12 +94,12 @@ channels:
 			want: "loopback",
 		},
 		{
-			name: "rejects missing token when native enabled",
+			name: "rejects implicit local token on other endpoints",
 			yaml: `
 channels:
   native:
     enabled: true
-    base_url: http://127.0.0.1:6174
+    base_url: http://127.0.0.1:6175
     account_id: acc-1
 `,
 			want: "channels.native.token",

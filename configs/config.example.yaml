@@ -20,10 +20,10 @@ admins:
 
 channels:
   native:
-    # Enable after setting token and account_id for agent-wechat-native (127.0.0.1:6174).
+    # The console discovers local Agent WeChat accounts. Enable one in Overview.
     enabled: false
     base_url: http://127.0.0.1:6174
-    token: ""
+    token: "" # Blank uses the local wx credential only at http://127.0.0.1:6174.
     account_id: ""
     consumer_id: wxagd
     sse_idle_timeout: 45s

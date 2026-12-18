@@ -196,16 +196,13 @@ func (a *Adapter) StartQRLogin(ctx context.Context, forceQR bool) (channel.QRLog
 	if err != nil {
 		return channel.QRLoginSession{}, err
 	}
-	var op struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}
+	var op loginOperation
 	if err := json.Unmarshal(raw, &op); err != nil {
 		return channel.QRLoginSession{}, fmt.Errorf("native: decode login op: %w", err)
 	}
 	return channel.QRLoginSession{
 		OperationID: op.ID,
-		Status:      op.Status,
+		Status:      op.state(),
 	}, nil
 }
 
@@ -217,13 +214,11 @@ func (a *Adapter) PollAccountOperation(ctx context.Context, opID string) (string
 	if err != nil {
 		return "", err
 	}
-	var op struct {
-		Status string `json:"status"`
-	}
+	var op loginOperation
 	if err := json.Unmarshal(raw, &op); err != nil {
 		return "", fmt.Errorf("native: decode op status: %w", err)
 	}
-	return op.Status, nil
+	return op.state(), nil
 }
 
 // GetLoginQR fetches the PNG QR code for an awaiting_scan operation.
@@ -448,9 +443,14 @@ func (a *Adapter) SendTyping(ctx context.Context, chatID string, typing bool) er
 func (a *Adapter) eventLoop(ctx context.Context, handler channel.EventHandler, done chan struct{}) {
 	defer close(done)
 
-	// Best-effort connect on startup.
-	if err := a.Connect(ctx); err != nil {
-		a.logger.Warn("native startup connect returned non-fatal error", "error", err)
+	// Reuse an existing upstream login without triggering another connection.
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	account, err := a.Account(probe)
+	cancel()
+	if err != nil || !account.Authenticated || account.Connection != "online" {
+		if err := a.Connect(ctx); err != nil {
+			a.logger.Warn("native startup connect returned non-fatal error", "error", err)
+		}
 	}
 
 	for {
@@ -1301,8 +1301,10 @@ func (a *Adapter) newAuthedRequest(ctx context.Context, method, path string, bod
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(a.cfg.Token) != "" {
-		req.Header.Set("Authorization", "Bearer "+a.cfg.Token)
+	if token := a.cfg.NativeToken(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	} else if a.cfg.UsesLocalToken() {
+		return nil, errors.New("未找到本机 Agent WeChat 登录凭据，请使用同一 Linux 用户启动 wx 服务")
 	}
 	return req, nil
 }

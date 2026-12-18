@@ -215,6 +215,8 @@ func (s *Server) routes() http.Handler {
 
 	// Channel login / connect / toggle
 	mux.HandleFunc("/api/channels/native/connect", s.requireAuth(s.handleNativeConnect))
+	mux.HandleFunc("/api/channels/native/toggle", s.requireAuth(s.handleNativeToggle))
+	mux.HandleFunc("/api/channels/native/account", s.requireAuth(s.handleNativeAccount))
 	mux.HandleFunc("/api/channels/native/qr", s.requireAuth(s.handleNativeQRStart))
 	mux.HandleFunc("/api/channels/native/qr/", s.requireAuth(s.handleNativeQRPoll))
 	mux.HandleFunc("/api/channels/weixinoc/qr", s.requireAuth(s.handleWeixinOCQRStart))
@@ -459,8 +461,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Daemon.DataDir = current.Daemon.DataDir
 		next.Daemon.DBPath = current.Daemon.DBPath
 		next.Daemon.MemoryDBPath = current.Daemon.MemoryDBPath
+		next.Channels.Native = current.Channels.Native
 		restoreBlankSecrets(next, current)
-
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
 			return
@@ -560,49 +562,33 @@ func (s *Server) handleNativeConnect(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleNativeQRStart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	na := s.getNativeAdapter()
-	if na == nil {
-		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
-		return
-	}
-	sess, err := na.StartQRLogin(r.Context(), true)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, sess)
-}
-
 func (s *Server) handleNativeQRPoll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	na := s.getNativeAdapter()
+	na := s.loginClient(w, r)
 	if na == nil {
-		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
 		return
 	}
 	opID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/channels/native/qr/"))
-	if opID == "" {
+	if opID == "" || opID == "." || opID == ".." || strings.ContainsAny(opID, "/\\") {
 		writeJSONError(w, http.StatusBadRequest, "missing operation id")
 		return
 	}
 	st, err := na.PollAccountOperation(r.Context(), opID)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
+		writeJSONError(w, http.StatusBadGateway, "无法查询登录进度，请检查 Agent WeChat 服务")
 		return
 	}
 	resp := map[string]any{"status": st}
 	if st == "awaiting_scan" {
-		if pngBytes, qrErr := na.GetLoginQR(r.Context(), opID); qrErr == nil && len(pngBytes) > 0 {
-			resp["qrPngBase64"] = base64.StdEncoding.EncodeToString(pngBytes)
+		pngBytes, qrErr := na.GetLoginQR(r.Context(), opID)
+		if qrErr != nil || len(pngBytes) == 0 {
+			writeJSONError(w, 502, "未获取到登录二维码，请重新尝试")
+			return
 		}
+		resp["qrPngBase64"] = base64.StdEncoding.EncodeToString(pngBytes)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

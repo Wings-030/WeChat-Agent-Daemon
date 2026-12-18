@@ -69,9 +69,13 @@
         <header class="heading"><div><small>01 / Overview</small><h1>系统总览</h1></div><button id="refresh">↻　刷新状态</button></header>
         <div class="section-title"><h2>微信渠道</h2><small id="connected">—</small></div>
         <article class="channel">
-          <div><h3>微信 · 好友和群聊</h3></div>
+          <div><h3>微信 · 好友和群聊</h3>
+            <select id="native-account" aria-label="Agent WeChat 账号" hidden></select>
+            <p id="native-login-state" role="status"></p>
+          </div>
           <div><span id="native-status-badge" class="badge">—</span><p id="native-status-detail"></p></div>
           <div class="actions">
+            <button id="btn-native-toggle" disabled>启用渠道</button>
             <button id="btn-native-connect" disabled>尝试重连</button>
             <button id="btn-native-qr" disabled>扫码登录</button>
           </div>
