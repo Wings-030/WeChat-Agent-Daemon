@@ -402,6 +402,9 @@ func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
 func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	var tools []toolDefinition
 	caps := b.Capabilities
+	if _, ok := s.gateway.(NativeGateway); ok {
+		tools = append(tools, nativeTools(b)...)
+	}
 	if _, ok := s.scheduleTarget(b); ok {
 		tools = append(tools, scheduleTools()...)
 	}
@@ -548,6 +551,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	)
 
 	switch toolName {
+	case "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_prepare_sticker":
+		payload, errCode, err = s.callNative(ctx, b, toolName, args)
 	case "schedule_create", "schedule_list", "schedule_delete":
 		payload, errCode, err = s.callSchedule(ctx, b, toolName, args)
 	case "wechat_send_voice":

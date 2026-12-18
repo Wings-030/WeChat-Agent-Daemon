@@ -213,3 +213,26 @@ func (r *Registry) ListChats(ctx context.Context, channelName string, limit int)
 	}
 	return ch.ListChats(ctx, limit)
 }
+
+func (r *Registry) NativeAction(ctx context.Context, req mcp.NativeRequest) (any, error) {
+	if err := r.checkOutbound(); err != nil {
+		return nil, err
+	}
+	ch, err := r.requireChannel("native")
+	if err != nil {
+		return nil, err
+	}
+	gw, ok := ch.(mcp.NativeGateway)
+	if !ok {
+		return nil, &mcp.GatewayError{Code: "unsupported"}
+	}
+	valid := req.Valid
+	req.Valid = func() bool {
+		current, ok := r.Get("native")
+		return ok && current == ch && r.checkOutbound() == nil && valid()
+	}
+	if !req.Valid() {
+		return nil, context.Canceled
+	}
+	return gw.NativeAction(ctx, req)
+}

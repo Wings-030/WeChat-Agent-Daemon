@@ -317,7 +317,7 @@ func (a *Adapter) SendSticker(ctx context.Context, req mcp.SendStickerRequest) (
 		source["packId"] = req.PackID
 	}
 	if req.PreparedID != "" {
-		source["preparedId"] = req.PreparedID
+		source["preparationId"] = req.PreparedID
 	}
 	body := map[string]any{
 		"kind":     "sticker",
@@ -1335,9 +1335,13 @@ func decodeSendIntent(raw []byte) mcp.SendResult {
 		ID        string `json:"id"`
 		MessageID string `json:"messageId"`
 		Status    string `json:"status"`
+		State     string `json:"state"`
 	}
 	if json.Unmarshal(raw, &intent) != nil || (intent.ID == "" && intent.MessageID == "") {
 		return mcp.SendResult{Status: "unknown"}
+	}
+	if intent.Status == "" {
+		intent.Status = intent.State
 	}
 	return mcp.SendResult{MessageID: intent.MessageID, TaskID: intent.ID, Status: intent.Status}
 }
