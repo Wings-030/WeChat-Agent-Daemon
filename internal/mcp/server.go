@@ -491,6 +491,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 				Description: "Save an atomic fact into scoped long-term memory.",
 				InputSchema: objectSchema(map[string]any{
 					"content":        stringProp("Concise factual memory statement."),
+					"derived_from":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 8, "uniqueItems": true, "description": "For summaries, list every contributing memory ID. Use only same-speaker facts from the same audience."},
 					"conflicts_with": stringProp("Current ID contradicted by an unconfirmed statement. Quote the exact claim as content. Ask for confirmation with 更正为： followed by the new statement."),
 					"replaces":       stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
 					"scope":          stringProp("Memory scope (defaults to current chat scope for chat_public)."),
@@ -794,6 +795,20 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	content := strings.TrimSpace(strArg(args, "content"))
 	if content == "" {
 		return nil, "invalid_arguments", errors.New("content is required")
+	}
+	if raw, ok := args["derived_from"]; ok {
+		items, valid := raw.([]any)
+		parents := strSliceArg(args, "derived_from")
+		_, replace := args["replaces"]
+		_, conflict := args["conflicts_with"]
+		if !valid || len(items) != len(parents) || b.Audience == nil || replace || conflict {
+			return nil, "scope_forbidden", memory.ErrScopeForbidden
+		}
+		saved, err := s.memory.Derive(ctx, *b.Audience, content, parents)
+		if err != nil {
+			return nil, "scope_forbidden", err
+		}
+		return saved, "", nil
 	}
 	if _, ok := args["conflicts_with"]; ok {
 		_, alsoReplacing := args["replaces"]

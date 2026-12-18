@@ -83,6 +83,7 @@ type Evidence struct {
 	Confidence            float64
 	Pinned                bool
 	Expires               int64
+	Parents               []string
 }
 
 // Record preserves attribution even for claims about other people. A relationship
@@ -116,6 +117,16 @@ func (s *Store) Record(ctx context.Context, a Audience, content, kind, other str
 	}
 	ev := &Evidence{Audience: a, Level: level, Kind: kind, Other: other, Confidence: confidence, Pinned: strings.Contains(a.Text, "永久记住")}
 	return s.Save(ctx, access, SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Category: kind, Evidence: ev})
+}
+
+// Derive accepts only sources with the same speaker and disclosure boundary.
+func (s *Store) Derive(ctx context.Context, a Audience, content string, parents []string) (Memory, error) {
+	level, err := a.Level(content)
+	if err != nil || len(parents) == 0 || len(parents) > 8 || a.Source == "" || level == 1 {
+		return Memory{}, ErrScopeForbidden
+	}
+	ev := &Evidence{Audience: a, Level: level, Kind: "summary", Confidence: 0.7, Parents: parents}
+	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Category: ev.Kind, Content: content, Actor: a.Person, Evidence: ev})
 }
 
 // Correct replaces only a current fact from the same speaker and audience.
