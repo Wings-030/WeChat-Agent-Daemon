@@ -470,7 +470,8 @@ func TestListChatsMapsUpstreamThreadFields(t *testing.T) {
 		_, _ = io.WriteString(w, `{"items":[
 			{"id":"alice","accountId":"acc","peerId":"alice","kind":"direct","displayName":"Alice",
 			 "lastMessage":{"id":"m1","senderId":"alice","senderName":"Alice","direction":"incoming","type":1,"text":"hi","createdAt":"2026-12-18T10:00:00Z"}},
-			{"id":"room@chatroom","accountId":"acc","peerId":"room@chatroom","kind":"group","displayName":"Room","lastMessage":null}
+			{"id":"room@chatroom","accountId":"acc","peerId":"room@chatroom","kind":"group","displayName":"Room","lastMessage":null},
+			{"id":"gone","deleted":true,"version":"v"}
 		],"nextCursor":""}`)
 	}))
 	defer srv.Close()

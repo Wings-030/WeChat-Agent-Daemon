@@ -347,6 +347,9 @@ func (a *Adapter) searchMessages(ctx context.Context, chatID string, limit int, 
 	}
 	out := make([]mcp.MessageSummary, 0, len(resp.Items))
 	for _, m := range resp.Items {
+		if m.Deleted {
+			continue
+		}
 		if chatID == "" || m.ThreadID != chatID {
 			return nil, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 		}
@@ -385,6 +388,7 @@ func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, 
 			ID          string `json:"id"`
 			Kind        string `json:"kind"`
 			DisplayName string `json:"displayName"`
+			Deleted     bool   `json:"deleted"`
 			LastMessage *struct {
 				CreatedAt string `json:"createdAt"`
 			} `json:"lastMessage"`
@@ -395,6 +399,9 @@ func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, 
 	}
 	out := make([]mcp.ChatSummary, 0, len(resp.Items))
 	for _, t := range resp.Items {
+		if t.Deleted {
+			continue
+		}
 		var ts time.Time
 		if t.LastMessage != nil && t.LastMessage.CreatedAt != "" {
 			ts, _ = time.Parse(time.RFC3339, t.LastMessage.CreatedAt)
@@ -850,6 +857,7 @@ type nativeMessage struct {
 	AccountID      string    `json:"accountId"`
 	Body           string    `json:"body"`
 	Recall         *struct{} `json:"recall"`
+	Deleted        bool      `json:"deleted"`
 	ID             string    `json:"id"`
 	ServerID       string    `json:"serverId"`
 	ThreadID       string    `json:"threadId"`
