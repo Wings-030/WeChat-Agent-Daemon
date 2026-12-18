@@ -54,18 +54,17 @@ func (e *Engine) analysisLoop() {
 				defer wg.Done()
 				ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
 				defer cancel()
-				valid := func() bool {
+				current := func(ctx context.Context) bool {
 					p, err := e.store.StickerSettings(ctx, account)
 					return err == nil && !p.Paused && p.Model == settings.Model && e.cfgFn() == cfg && !e.IsPaused() && ctx.Err() == nil
 				}
+				valid := func() bool { return current(ctx) }
 				if !valid() || e.slots.busy() {
 					return
 				}
 				success := false
 				defer func() {
-					if valid() {
-						_ = e.store.FinishAnalysis(ctx, account, job, success)
-					}
+					e.finishAnalysis(ctx, account, job, success, current)
 				}()
 				items, err := e.store.Saved(ctx, account)
 				if err != nil {
@@ -118,5 +117,18 @@ func (e *Engine) analysisLoop() {
 			}
 		}
 		wg.Wait()
+	}
+}
+
+// A timed-out job cannot use its own context to record failure. Shutdown,
+// pauses and configuration changes still leave unfinished work queued.
+func (e *Engine) finishAnalysis(jobCtx context.Context, account string, job store.AnalysisJob, success bool, current func(context.Context) bool) {
+	ctx, cancel := context.WithTimeout(e.ctx, 3*time.Second)
+	defer cancel()
+	if ctx.Err() != nil || !current(ctx) {
+		return
+	}
+	if err := e.store.FinishAnalysis(ctx, account, job, success && jobCtx.Err() == nil); err != nil && e.ctx.Err() == nil {
+		e.logger.Warn("could not save sticker analysis status")
 	}
 }

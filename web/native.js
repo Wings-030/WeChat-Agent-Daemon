@@ -100,7 +100,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
         if (blockers.length) analyze.disabled=true;
         const analysis=node("div","","sticker-analysis");
         analysis.append(node("h2","分析"), modelLine, embeddingLine, progress, row(analyze),
-          node("small",blockers.length?blockers.join("；"):"点一次就会补齐没有描述的表情、生成缺失的检索数据，并重试失败的项。"));
+          node("small",blockers.length?blockers.join("；"):"补齐缺失的描述和检索数据。超时或失败后自动停止，再点「一键分析」可重试。"));
         panel.append(analysis);
 
         const fields={}, advanced=node("details","","sticker-advanced");
