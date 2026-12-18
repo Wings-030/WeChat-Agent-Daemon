@@ -647,6 +647,56 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 		}
 	}
 
+	// Seed other contacts' L3 DM memories and L2 group memories so the admin
+	// constellation displays all contacts and groups on this WeChat account.
+	aliceID := memory.Identity{Channel: "native", Account: previewNativeAccount, User: "wxid_friend_alice"}
+	bobID := memory.Identity{Channel: "native", Account: previewNativeAccount, User: "wxid_friend_bob"}
+	linID := memory.Identity{Channel: "native", Account: previewNativeAccount, User: "wxid_colleague_lin"}
+	alicePerson := aliceID.ID()
+	bobPerson := bobID.ID()
+	linPerson := linID.ID()
+	for _, obs := range []struct {
+		id                  memory.Identity
+		person, chat, alias string
+	}{
+		{aliceID, alicePerson, "wxid_friend_alice", "陈小雨"},
+		{aliceID, alicePerson, "10001@chatroom", "陈小雨"},
+		{bobID, bobPerson, "wxid_friend_bob", "阿泽"},
+		{bobID, bobPerson, "10001@chatroom", "阿泽"},
+		{linID, linPerson, "wxid_colleague_lin", "林产品"},
+		{linID, linPerson, "10002@chatroom", "林产品"},
+	} {
+		if err := env.Memory.Observe(ctx, obs.id, obs.person, obs.chat, obs.alias); err != nil {
+			return err
+		}
+	}
+
+	aliceDM := memory.Window("native", previewNativeAccount, "wxid_friend_alice")
+	bobDM := memory.Window("native", previewNativeAccount, "wxid_friend_bob")
+	linDM := memory.Window("native", previewNativeAccount, "wxid_colleague_lin")
+	groupBoard := memory.Window("native", previewNativeAccount, "10001@chatroom")
+	groupDev := memory.Window("native", previewNativeAccount, "10002@chatroom")
+
+	otherMems := []struct {
+		aud  memory.Audience
+		text string
+	}{
+		{memory.Audience{Person: alicePerson, Window: aliceDM, Source: "a-1", Text: "陈小雨周末常去南山球馆打羽毛球双打。"}, "陈小雨周末常去南山球馆打羽毛球双打。"},
+		{memory.Audience{Person: alicePerson, Window: aliceDM, Source: "a-2", Text: "陈小雨平时点咖啡偏爱少冰燕麦抹茶拿铁。"}, "陈小雨平时点咖啡偏爱少冰燕麦抹茶拿铁。"},
+		{memory.Audience{Person: alicePerson, Window: aliceDM, Source: "a-3", Text: "陈小雨下个月打算和朋友一起去京都旅游。"}, "陈小雨下个月打算和朋友一起去京都旅游。"},
+		{memory.Audience{Person: bobPerson, Window: bobDM, Source: "b-1", Text: "阿泽收藏了《勃艮第城堡》豪华版和全套拓展。"}, "阿泽收藏了《勃艮第城堡》豪华版和全套拓展。"},
+		{memory.Audience{Person: bobPerson, Window: bobDM, Source: "b-2", Text: "阿泽偏爱客制化静音红轴机械键盘和精酿啤酒。"}, "阿泽偏爱客制化静音红轴机械键盘和精酿啤酒。"},
+		{memory.Audience{Person: linPerson, Window: linDM, Source: "l-1", Text: "林产品每周三下午组织产品研发同步会并跟进上线排期。"}, "林产品每周三下午组织产品研发同步会并跟进上线排期。"},
+		{memory.Audience{Person: bobPerson, Window: groupBoard, Source: "g-1", Group: true, Text: "周末桌游小分队约定每周五晚 19:30 开四人德策桌游局。"}, "周末桌游小分队约定每周五晚 19:30 开四人德策桌游局。"},
+		{memory.Audience{Person: alicePerson, Window: groupBoard, Source: "g-2", Group: true, Text: "桌游群里大家最想重开《方舟动物园》和《勃艮第城堡》。"}, "桌游群里大家最想重开《方舟动物园》和《勃艮第城堡》。"},
+		{memory.Audience{Person: linPerson, Window: groupDev, Source: "g-3", Group: true, Text: "产品研发日常群确认新版本采用 Go 零 CGO 静态部署方案。"}, "产品研发日常群确认新版本采用 Go 零 CGO 静态部署方案。"},
+	}
+	for _, om := range otherMems {
+		if _, err := env.Memory.Remember(ctx, om.aud, om.text); err != nil {
+			return err
+		}
+	}
+
 	// 7. Seed media sandbox cleanup report by pruning two expired demo temp files.
 	for _, fname := range []string{"expired-voice.silk", "expired-img.png"} {
 		if path, err := env.Sandbox.SaveBytes("native", previewNativeOwner, filepath.Ext(fname), []byte("preview-temp")); err == nil {

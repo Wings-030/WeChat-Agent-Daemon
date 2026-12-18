@@ -459,7 +459,7 @@
     const tag = $("star-detail-kind");
     tag.className = "star-tag";
     if (n.kind === "person") {
-      tag.textContent = "人物主星";
+      tag.textContent = n.id === "person:owner" ? "管理员主星" : "联系人主星";
       tag.classList.add("is-person");
     } else if (n.kind === "topic") {
       tag.textContent = "主题星核";
@@ -470,17 +470,24 @@
     } else if (n.level === 1) {
       tag.textContent = "L1 · 可社交使用";
       tag.classList.add("is-l1");
+    } else if (n.level === 2) {
+      tag.textContent = "L2 · 群聊记忆";
+      tag.classList.add("is-l2");
+    } else if (n.level === 3) {
+      tag.textContent = "L3 · 联系人私聊";
+      tag.classList.add("is-l3");
     } else {
       tag.textContent = "L4 · 管理员私密";
     }
 
-    $("star-detail-title").textContent = n.kind === "memory" ? n.cluster : n.label;
+    $("star-detail-title").textContent = n.kind === "memory" ? (n.personName && n.level !== 0 ? `${n.personName} · ${n.cluster}` : n.cluster) : n.label;
 
     const metaParts = [];
     if (n.kind === "person" && n.aliases?.length) metaParts.push("别名：" + n.aliases.join(" / "));
     if (n.kind === "topic") metaParts.push(`共 ${neighbors.filter(x => x.node.kind === "memory").length} 条关联记忆`);
     if (n.kind === "memory") {
       const expired = n.expires > 0 && n.expires <= Date.now();
+      if (n.personName) metaParts.push("归属 " + n.personName);
       if (n.created) metaParts.push(memoryDate.format(n.created));
       if (n.reads > 0) metaParts.push(`已召回 ${n.reads} 次`);
       if (n.pinned) metaParts.push("✦ 长期保留");
@@ -496,7 +503,9 @@
       body.textContent = n.content;
     } else if (n.kind === "person") {
       body.hidden = false;
-      body.textContent = "已核验的跨渠道管理员主体。点击下方星团或记忆节点可快速穿梭查看。";
+      body.textContent = n.id === "person:owner"
+        ? "已核验的跨渠道管理员主体。点击下方星团或记忆节点可快速穿梭查看。"
+        : "该联系人在对话中沉淀的独立记忆星团（聊天时仍严格执行跨会话隐私隔离，仅管理员后台可见全貌）。";
     } else {
       body.hidden = true;
       body.textContent = "";
@@ -540,7 +549,7 @@
 
     const actions = $("star-detail-actions");
     actions.replaceChildren();
-    if (n.kind === "memory" && memoryBound) {
+    if (n.kind === "memory") {
       const entry = {
         ID: n.id, Content: n.content, Kind: n.category || "person",
         Previous: n.previous || "", Window: n.window || "", Source: n.source || "",
@@ -550,7 +559,7 @@
       const expired = entry.Expires > 0 && entry.Expires <= Date.now();
       const shareable = entry.Level === 4 && entry.Window.startsWith("webui:") &&
         /^(我)?(喜欢|爱喝|不喜欢|偏好)[一-龥a-zA-Z ]{1,16}$/.test(entry.Content);
-      if (!entry.Previous && !expired && !entry.Disputed && !n.superseded && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
+      if (memoryBound && !entry.Previous && !expired && !entry.Disputed && !n.superseded && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
         const btn = node("button", shareable ? "授权社交使用" : "收回至私聊");
         btn.type = "button";
         btn.onclick = async () => {
@@ -566,15 +575,16 @@
         };
         actions.append(btn);
       }
-      if (entry.Level === 4) {
-        for (const [action, label] of [["correct", "更正"], ["forget", "遗忘"]]) {
-          if (action === "correct" && (expired || n.superseded)) continue;
-          const btn = node("button", label, action === "forget" ? "memory-forget" : "");
-          btn.type = "button";
-          btn.onclick = () => editMemory(action, entry);
-          actions.append(btn);
-        }
+      if (memoryBound && entry.Level === 4 && !expired && !n.superseded) {
+        const btn = node("button", "更正");
+        btn.type = "button";
+        btn.onclick = () => editMemory("correct", entry);
+        actions.append(btn);
       }
+      const del = node("button", "遗忘", "memory-forget");
+      del.type = "button";
+      del.onclick = () => editMemory("forget", entry);
+      actions.append(del);
     }
     actions.hidden = !actions.childElementCount;
   }
@@ -596,8 +606,8 @@
       };
       $("owner-pairs").append(btn);
     }
-    $("memory-scope").className = "badge" + (bound ? " badge-ok" : "");
-    $("memory-scope").textContent = bound ? "公开与本人记录" : "仅公开记录";
+    $("memory-scope").className = "badge badge-ok";
+    $("memory-scope").textContent = "全量记忆（含联系人与群聊）";
     $("memory-pending").textContent = pending + " 条";
     $("memory-resets").textContent = pendingResets + " 个";
     $("memory-owner").textContent = bound
@@ -716,9 +726,10 @@
     if (!expired) badge.classList.add(entry.Disputed ? "badge-warn" : "badge-ok");
     find("time").dateTime = new Date(entry.Created).toISOString();
     find("time").textContent = memoryDate.format(entry.Created);
-    const kind = {person: "人物", relationship: "关系", event: "事件", summary: "摘要", self: "自身", admin_private: "管理员", fact: "事实"};
-    const level = {0: "公开", 1: "社交", 4: "私密"};
+    const kind = {person: "人物", relationship: "关系", event: "事件", summary: "摘要", self: "自身", admin_private: "管理员", fact: "事实", rule: "规则"};
+    const level = {0: "公开", 1: "社交", 2: "群聊", 3: "联系人", 4: "私密"};
     find("small").textContent = [
+      entry.PersonName,
       kind[entry.Kind] || entry.Kind, ("L" + entry.Level + " " + (level[entry.Level] || "")).trim(),
       entry.Pinned && "长期保留", !expired && entry.Expires > 0 && "有效期至 " + memoryDate.format(entry.Expires),
     ].filter(Boolean).join(" · ");
@@ -748,16 +759,17 @@
       };
       find(".actions").append(button);
     }
-    if (bound && entry.Level === 4) {
-      for (const [action, label] of [["correct", "更正"], ["forget", "遗忘"]]) {
-        if (action === "correct" && expired) continue;
-        const button = document.createElement("button");
-        button.textContent = label;
-        if (action === "forget") button.className = "memory-forget";
-        button.onclick = () => editMemory(action, entry);
-        find(".actions").append(button);
-      }
+    if (bound && entry.Level === 4 && !expired) {
+      const button = document.createElement("button");
+      button.textContent = "更正";
+      button.onclick = () => editMemory("correct", entry);
+      find(".actions").append(button);
     }
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "遗忘";
+    delBtn.className = "memory-forget";
+    delBtn.onclick = () => editMemory("forget", entry);
+    find(".actions").append(delBtn);
     return row;
   }
 

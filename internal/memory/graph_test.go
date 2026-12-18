@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestGraphIsolatesStrangerAndIncludesVersionEdges(t *testing.T) {
+func TestGraphIncludesContactsGroupsAndVersionEdges(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, filepath.Join(t.TempDir(), "mem.db"), Options{})
 	if err != nil {
@@ -15,9 +15,17 @@ func TestGraphIsolatesStrangerAndIncludesVersionEdges(t *testing.T) {
 	}
 	defer st.Close()
 
-	// Stranger private memory must never appear in owner's graph.
-	stranger := Audience{Person: "stranger-1", Window: "dm-stranger", Source: "s1"}
-	if _, err := st.Remember(ctx, stranger, "stranger-secret-fact"); err != nil {
+	// Contact L3 DM memory and L2 group memory should be visible to the admin WebUI graph,
+	// while runtime chat-time search remains isolated.
+	contact := Audience{Person: "contact-1", Window: "dm-contact", Source: "s1"}
+	if err := st.Observe(ctx, Identity{Channel: "native", Account: "bot", User: "u2"}, "contact-1", "u2", "陈小雨"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Remember(ctx, contact, "陈小雨喜欢打羽毛球"); err != nil {
+		t.Fatal(err)
+	}
+	group := Audience{Person: "contact-1", Window: "room-1", Source: "g1", Group: true}
+	if _, err := st.Remember(ctx, group, "周末桌游群每周五晚开局"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -29,7 +37,7 @@ func TestGraphIsolatesStrangerAndIncludesVersionEdges(t *testing.T) {
 	if err := st.ChangePrivate(ctx, owner, CenterChange{Action: "create", Content: "平时喝拿铁偏爱标准糖。"}); err != nil {
 		t.Fatal(err)
 	}
-	center, err := st.Inspect(ctx, owner, "", 0)
+	center, err := st.Inspect(ctx, owner, "平时喝拿铁", 0)
 	if err != nil || len(center.Entries) != 1 {
 		t.Fatalf("inspect failed: %v %+v", err, center)
 	}
@@ -44,10 +52,13 @@ func TestGraphIsolatesStrangerAndIncludesVersionEdges(t *testing.T) {
 	if !g.Bound {
 		t.Fatal("expected bound graph")
 	}
-	hasEvolved := false
+	var hasContact, hasGroup, hasEvolved bool
 	for _, n := range g.Nodes {
-		if strings.Contains(n.Content, "stranger-secret-fact") {
-			t.Fatal("leaked stranger fact into owner graph")
+		if strings.Contains(n.Content, "陈小雨喜欢打羽毛球") && n.Level == 3 && n.PersonName == "陈小雨" {
+			hasContact = true
+		}
+		if strings.Contains(n.Content, "周末桌游群每周五晚开局") && n.Level == 2 {
+			hasGroup = true
 		}
 	}
 	for _, e := range g.Edges {
@@ -55,7 +66,7 @@ func TestGraphIsolatesStrangerAndIncludesVersionEdges(t *testing.T) {
 			hasEvolved = true
 		}
 	}
-	if !hasEvolved {
-		t.Fatalf("expected evolved edge between corrected versions, got edges=%+v", g.Edges)
+	if !hasContact || !hasGroup || !hasEvolved {
+		t.Fatalf("expected contact=%v group=%v evolved=%v", hasContact, hasGroup, hasEvolved)
 	}
 }

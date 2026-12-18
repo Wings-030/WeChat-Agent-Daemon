@@ -172,7 +172,7 @@
           const cl = this.clusters.get(rn.cluster);
           const ax = cl ? cl.anchorX : 0;
           const ay = cl ? cl.anchorY : 0;
-          if (rn.kind === "topic") {
+          if (rn.kind === "topic" || rn.kind === "person") {
             x = ax;
             y = ay;
           } else {
@@ -185,7 +185,8 @@
             y = ay + Math.sin(a) * d;
           }
         }
-        const radius = rn.kind === "person" ? 13
+        const radius = rn.id === "person:owner" ? 13.5
+          : rn.kind === "person" ? 10.5
           : rn.kind === "topic" ? 9.5
           : clamp(5.6 + Math.log2((rn.reads || 0) + 1) * 1.4 + (rn.pinned ? 1.8 : 0), 5.6, 10.5);
         const node = {
@@ -299,11 +300,11 @@
 
     _nodeVisible(n) {
       if (this.filterScope === "all") return true;
-      if (n.kind === "person") return true;
+      if (n.id === "person:owner") return true;
       const lvl = Number(this.filterScope);
       if (n.kind === "memory") return n.level === lvl;
-      if (n.kind === "topic") {
-        // Show topic hub if any connected memory passes filter.
+      if (n.kind === "topic" || n.kind === "person") {
+        // Show topic/contact hub if any connected memory passes filter.
         for (const nbId of this.adj.get(n.id) || []) {
           const nb = this.nodeMap.get(nbId);
           if (nb && nb.kind === "memory" && nb.level === lvl) return true;
@@ -468,7 +469,7 @@
         cl.cx = 0; cl.cy = 0; cl.count = 0; cl.radius = 60;
       }
       for (const n of nodes) {
-        if (n.kind === "person" || !this._nodeVisible(n)) continue;
+        if (n.id === "person:owner" || !this._nodeVisible(n)) continue;
         const cl = this.clusters.get(n.cluster);
         if (!cl) continue;
         cl.cx += n.x;
@@ -482,7 +483,7 @@
         }
       }
       for (const n of nodes) {
-        if (n.kind === "person" || !this._nodeVisible(n)) continue;
+        if (n.id === "person:owner" || !this._nodeVisible(n)) continue;
         const cl = this.clusters.get(n.cluster);
         if (!cl) continue;
         const d = Math.hypot(n.x - cl.cx, n.y - cl.cy) + n.r + 34;
@@ -629,10 +630,13 @@
     }
 
     _nodeColor(n) {
-      if (n.kind === "person") return { core: "#fbbf24", glow: "251, 191, 36", ring: "#fde68a" };
+      if (n.id === "person:owner") return { core: "#fbbf24", glow: "251, 191, 36", ring: "#fde68a" };
+      if (n.kind === "person") return { core: "#f59e0b", glow: "245, 158, 11", ring: "#fed7aa" };
       if (n.kind === "topic") return { core: "#38bdf8", glow: "56, 189, 248", ring: "#bae6fd" };
       if (n.level === 0) return { core: "#e2e8f0", glow: "203, 213, 225", ring: "#f8fafc" };
       if (n.level === 1) return { core: "#34d399", glow: "52, 211, 153", ring: "#a7f3d0" };
+      if (n.level === 2) return { core: "#22d3ee", glow: "34, 211, 238", ring: "#a5f3fc" };
+      if (n.level === 3) return { core: "#fb923c", glow: "251, 146, 60", ring: "#fed7aa" };
       return { core: "#a78bfa", glow: "167, 139, 250", ring: "#ddd6fe" }; // L4 private
     }
 

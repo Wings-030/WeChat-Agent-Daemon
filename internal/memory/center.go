@@ -8,10 +8,10 @@ import (
 )
 
 type CenterEntry struct {
-	ID, Content, Kind, Previous, Window, Source, Other string
-	Level                                              int
-	Created, Expires                                   int64
-	Pinned, Disputed                                   bool
+	ID, Content, Kind, Previous, Window, Source, Other, Person, PersonName, Scope string
+	Level                                                                         int
+	Created, Expires                                                              int64
+	Pinned, Disputed                                                              bool
 }
 type Center struct {
 	Entries       []CenterEntry
@@ -20,10 +20,10 @@ type Center struct {
 	PendingResets int
 }
 
-// Inspect is restricted to public settings and the verified owner's own
-// non-group facts. The WebUI never accepts a person or scope from the client.
+// Inspect returns all memories visible to the authenticated single-admin WebUI
+// console (global, owner private, contact DMs, and groups) while keeping
+// runtime chat-time recall strictly isolated per audience.
 func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (Center, error) {
-	a := Audience{Person: owner, Admin: true}
 	result := Center{Bound: owner != ""}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -36,6 +36,26 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM pending_reset").Scan(&result.PendingResets); err != nil {
 		return Center{}, err
 	}
+	aliasMap := make(map[string]string)
+	allAliasRows, err := tx.QueryContext(ctx, `SELECT person, alias FROM identities WHERE person<>'' AND alias<>'' ORDER BY seen DESC, alias`)
+	if err != nil {
+		return Center{}, err
+	}
+	for allAliasRows.Next() {
+		var p, a string
+		if err = allAliasRows.Scan(&p, &a); err != nil {
+			allAliasRows.Close()
+			return Center{}, err
+		}
+		if _, ok := aliasMap[p]; !ok {
+			aliasMap[p] = a
+		}
+	}
+	allAliasRows.Close()
+	if err = allAliasRows.Err(); err != nil {
+		return Center{}, err
+	}
+
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT alias FROM identities WHERE person=? AND person<>'' AND alias<>'' ORDER BY alias LIMIT 30`, owner)
 	if err != nil {
 		return Center{}, err
@@ -51,18 +71,23 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 	if err = rows.Err(); err != nil {
 		return Center{}, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.created_at_ms,coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),coalesce(e.level,0),coalesce(e.expires,0),coalesce(e.pinned,0),EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
+	rows, err = tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.scope,m.created_at_ms,
+ coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),coalesce(e.person,''),
+ coalesce(e.level,0),coalesce(e.expires,0),coalesce(e.pinned,0),EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
  FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id
- WHERE (m.scope=? OR (e.person=? AND e.person<>'' AND m.scope IN (?,?)))
- AND instr(lower(m.content),lower(?))>0 ORDER BY m.created_at_ms DESC,m.id LIMIT 31 OFFSET ?`, ScopeGlobal, owner, a.scope(1), a.scope(4), query, offset)
+ WHERE (?='' OR instr(lower(m.content),lower(?))>0 OR instr(lower(coalesce(e.person,'')),lower(?))>0 OR EXISTS(SELECT 1 FROM identities i WHERE i.person=e.person AND instr(lower(i.alias),lower(?))>0))
+ ORDER BY m.created_at_ms DESC,m.id LIMIT 31 OFFSET ?`, query, query, query, query, offset)
 	if err != nil {
 		return Center{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var e CenterEntry
-		if err = rows.Scan(&e.ID, &e.Content, &e.Kind, &e.Created, &e.Previous, &e.Window, &e.Source, &e.Other, &e.Level, &e.Expires, &e.Pinned, &e.Disputed); err != nil {
+		if err = rows.Scan(&e.ID, &e.Content, &e.Kind, &e.Scope, &e.Created, &e.Previous, &e.Window, &e.Source, &e.Other, &e.Person, &e.Level, &e.Expires, &e.Pinned, &e.Disputed); err != nil {
 			return Center{}, err
+		}
+		if e.Person != "" {
+			e.PersonName = aliasMap[e.Person]
 		}
 		if len(result.Entries) == 30 {
 			result.More = true
@@ -93,6 +118,28 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO memory_audit(memory_id,action,scope,actor,created_at_ms) VALUES('',?,'webui',?,unixepoch('subsec')*1000)`, "request_"+action, owner); err != nil {
 		return err
 	}
+	if action == "forget" {
+		if c.ID == "" || c.Confirm != c.ID || c.Content != "" {
+			return ErrScopeForbidden
+		}
+		var scope string
+		if err := s.db.QueryRowContext(ctx, "SELECT scope FROM memories WHERE id=?", c.ID).Scan(&scope); err != nil {
+			return ErrScopeForbidden
+		}
+		actor := owner
+		if actor == "" {
+			actor = "webui-admin"
+		}
+		access := AccessContext{
+			window:      "webui",
+			person:      owner,
+			admin:       true,
+			local:       true,
+			readScopes:  map[string]struct{}{scope: {}},
+			writeScopes: map[string]struct{}{scope: {}},
+		}
+		return s.Delete(ctx, access, c.ID, actor)
+	}
 	if owner == "" {
 		return ErrScopeForbidden
 	}
@@ -103,14 +150,6 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 	a := Audience{Person: owner, Window: "webui:" + key(owner), Source: source, Admin: true, Text: strings.TrimSpace(c.Content)}
 	if action == "share" || action == "restrict" {
 		return s.changeAudience(ctx, a, c)
-	}
-	if action == "forget" {
-		if c.ID == "" || c.Confirm != c.ID || c.Content != "" {
-			return ErrScopeForbidden
-		}
-		access := a.Access()
-		access.writeScopes = map[string]struct{}{a.scope(4): {}}
-		return s.Delete(ctx, access, c.ID, owner)
 	}
 	level, err := a.Level(a.Text)
 	if err != nil || level != 4 || a.Text == "" || c.Confirm != "" {
@@ -133,17 +172,18 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 
 type ExportEntry struct {
 	Content          string
+	Person           string `json:",omitempty"`
 	Level            int
 	Pinned           bool
 	Created, Expires int64
 }
 
-// Export uses one SQLite snapshot and omits source identities and history.
+// Export uses one SQLite snapshot across all scopes visible to the admin console
+// and omits raw source IDs and historical/disputed entries.
 func (s *Store) Export(ctx context.Context, owner string) ([]ExportEntry, error) {
-	a := Audience{Person: owner, Admin: true}
-	rows, err := s.db.QueryContext(ctx, `SELECT m.content,coalesce(e.level,0),coalesce(e.pinned,0),m.created_at_ms,coalesce(e.expires,0)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.content,coalesce((SELECT i.alias FROM identities i WHERE i.person=e.person AND i.alias<>'' ORDER BY i.seen DESC,i.alias LIMIT 1),''),coalesce(e.level,0),coalesce(e.pinned,0),m.created_at_ms,coalesce(e.expires,0)
  FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id
- WHERE (m.scope=? OR (e.person=? AND e.person<>'' AND m.scope IN (?,?)))`+versionFilter(false)+` ORDER BY m.created_at_ms,m.id `, ScopeGlobal, owner, a.scope(1), a.scope(4), time.Now().UnixMilli())
+ WHERE 1=1`+versionFilter(false)+` ORDER BY m.created_at_ms,m.id`, time.Now().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +192,7 @@ func (s *Store) Export(ctx context.Context, owner string) ([]ExportEntry, error)
 	size := 0
 	for rows.Next() {
 		var v ExportEntry
-		if err := rows.Scan(&v.Content, &v.Level, &v.Pinned, &v.Created, &v.Expires); err != nil {
+		if err := rows.Scan(&v.Content, &v.Person, &v.Level, &v.Pinned, &v.Created, &v.Expires); err != nil {
 			return nil, err
 		}
 		if !SafeInput(v.Content) {
