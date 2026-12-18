@@ -130,12 +130,9 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 }
 
 // queueAllAnalysis fills missing descriptions, refreshes missing vectors for
-// described stickers and retries failed jobs with one user action.
+// described stickers and leaves failures for explicit retry.
 func (s *Server) queueAllAnalysis(ctx context.Context, account string) error {
 	if err := s.store.QueueAnalysis(ctx, account, "describe", ""); err != nil {
-		return err
-	}
-	if err := s.store.QueueAnalysis(ctx, account, "retry", ""); err != nil {
 		return err
 	}
 	emb := s.cfgMgr.Get().Peripherals.Embedding

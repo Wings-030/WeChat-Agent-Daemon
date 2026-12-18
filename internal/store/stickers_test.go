@@ -79,4 +79,17 @@ func TestAutoAnalyzeOnlyNewSaved(t *testing.T) {
 	if len(jobs) != 2 {
 		t.Fatal(jobs)
 	}
+	check(s.FinishAnalysis(ctx, "a", jobs[0], false))
+	check(s.QueueAnalysis(ctx, "a", "describe", ""))
+	jobs, err = s.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 2 || jobs[0].State != "failed" {
+		t.Fatal(jobs)
+	}
+	check(s.QueueAnalysis(ctx, "a", "retry", ""))
+	jobs, err = s.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 2 || jobs[0].State != "waiting" {
+		t.Fatal(jobs)
+	}
 }

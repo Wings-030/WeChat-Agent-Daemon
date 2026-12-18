@@ -14,7 +14,7 @@ type AnalysisJob struct {
 
 func (s *Store) QueueAnalysis(ctx context.Context, a, kind, id string) error {
 	if kind == "retry" {
-		_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state='waiting' WHERE account=? AND state='failed'", a)
+		_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state='waiting' WHERE account=? AND state='failed' AND id IN (SELECT id FROM saved_stickers WHERE account=sticker_jobs.account AND removed=0)", a)
 		return e
 	}
 	if kind != "describe" && kind != "embed" {
@@ -24,7 +24,7 @@ func (s *Store) QueueAnalysis(ctx context.Context, a, kind, id string) error {
  SELECT account,id,?,'waiting' FROM saved_stickers WHERE account=? AND removed=0 AND (id=? OR ?='')
  AND ((?='describe' AND COALESCE(json_extract(annotation,'$.Description'),'')='') OR
  (?='embed' AND COALESCE(json_extract(annotation,'$.Description'),'')!=''))
- ON CONFLICT(account,id,kind) DO UPDATE SET state='waiting' WHERE sticker_jobs.state!='waiting'`, kind, a, id, id, kind, kind)
+ ON CONFLICT(account,id,kind) DO UPDATE SET state='waiting' WHERE sticker_jobs.state='done'`, kind, a, id, id, kind, kind)
 	return e
 }
 

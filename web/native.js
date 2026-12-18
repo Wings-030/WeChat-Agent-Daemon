@@ -112,64 +112,79 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
 
         const model=settings.Model||"", modelReady=Boolean(model);
         const modelLine=node("p",modelReady?"识图模型：已配置（"+(typeof modelLabel==="function"?modelLabel(model):model)+"）":"识图模型：未设置");
-        const embeddingLine=node("p",embeddingReady?"向量服务：已配置（"+embeddingModel+"）":"向量服务：未配置（请到「系统配置 → 外设服务」启用 Embedding）");
-        const progress=node("p","已收藏 "+total+" 个："+described+" 个有描述，"+vectors+" 个可按意思搜索"+(waiting?"；排队 "+waiting+" 个":"")+(failed?"；失败 "+failed+" 个":""));
-        const analyze=button("一键分析",()=>mutate("analysis",{message:"all"}));
+        const embeddingLine=node("p",embeddingReady?"向量服务：已配置（"+embeddingModel+"）":"向量服务：未配置（请到「Agent 设置 → 模型与服务」启用 Embedding）");
+        const progress=node("p",`收藏 ${total} · 有描述 ${described} · 可按意思搜索 ${vectors} · 排队 ${waiting} · 失败 ${failed}`);
+        const enqueue=(message,scope)=>confirm(scope+"。图片将交给 agy 识图，描述将发送至向量服务，可能产生费用。继续吗？") && mutate("analysis",{message});
+        const analyze=button("一键分析",()=>enqueue("all","补齐当前收藏缺失的描述和向量，跳过失败项"));
+        const retry=button("重试失败项",()=>enqueue("retry","仅重试失败任务（"+failed+" 项）"));
         const blockers=[];
         if (preview) blockers.push("本地预览不运行后台分析");
         if (settings.Paused) blockers.push("分析已暂停，请到高级规则里恢复");
         if (!modelReady) blockers.push("请先在高级规则里选择识图模型");
-        if (!embeddingReady) blockers.push("请先到「系统配置 → 外设服务」启用向量服务");
+        if (!embeddingReady) blockers.push("请先到「Agent 设置 → 模型与服务」启用向量服务");
         if (blockers.length) analyze.disabled=true;
         const analysis=node("div","","sticker-analysis");
-        analysis.append(node("h2","分析"), modelLine, embeddingLine, progress, row(analyze),
-          node("small",blockers.length?blockers.join("；"):"补齐缺失的描述和检索数据。超时或失败后自动停止，再点「一键分析」可重试。"));
+        retry.disabled=analyze.disabled||!failed;
+        analysis.append(node("h2","分析"), progress, row(analyze,retry),
+          node("small",blockers.length?blockers.join("；"):"首次同步建立基线。自动分析只处理新增收藏，失败或超时后需手动重试。"));
         panel.append(analysis);
 
         const fields={}, advanced=node("details","","sticker-advanced");
-        advanced.append(node("summary","高级规则"));
+        advanced.append(node("summary","高级规则"),modelLine,embeddingLine);
+        panel.append(node("p","在「我的收藏」点开图片，可勾选或取消「不自动收藏」并保存标注。"));
         if (preview) advanced.append(node("p","本地预览：只展示示例数据，后台任务不会运行。","sticker-advanced-note"));
-        for (const [k,title] of Object.entries({AutoSave:"启用自动收藏",Days:"统计最近几天",Global:"累计出现多少次自动收藏（私聊和群聊合计）",Daily:"每天最多自动收藏几个",Exclude:"永不自动收藏的表情（内容哈希，逗号分隔）",AutoAnalyze:"仅自动分析新增收藏（历史收藏请点「一键分析」）",Paused:"暂停 AI 分析",Model:"识图模型",Concurrency:"同时分析几个表情（1–3）"})) {
+        for (const [k,title] of Object.entries({AutoSave:"启用自动收藏",Days:"统计最近几天",Global:"累计出现多少次自动收藏（私聊和群聊合计）",Daily:"每天最多自动收藏几个",AutoAnalyze:"仅自动分析新增收藏（历史收藏请点「一键分析」）",Paused:"暂停 AI 分析",Model:"识图模型",Concurrency:"同时分析几个表情（1–3）"})) {
           if (k==="Model" && typeof modelPicker==="function") {
             const el=node("input"); el.type="hidden";
             const picker=modelPicker(settings[k]||"",id=>{el.value=id;});
-            el.value=picker.querySelector(".model-effort").value||picker.querySelector(".model-family").value||"";
+            el.value=settings[k]||"";
             fields[k]=el;
             advanced.append(row(node("strong",title),picker,el));
             continue;
           }
           const el=input(title,settings[k]);
           if (typeof settings[k]==="boolean") {el.type="checkbox";el.checked=settings[k];}
-          fields[k]=el;advanced.append(row(node("strong",title),el));
+          fields[k]=el; (k==="Concurrency"?advanced:panel).append(row(node("strong",title),el));
         }
-        advanced.append(button("保存规则",()=>{
-          for (const [k,el] of Object.entries(fields)) settings[k]=el.type==="checkbox"?el.checked:k==="Exclude"?el.value.split(",").map(v=>v.trim()).filter(Boolean):k==="Model"?el.value:Number(el.value);
+        panel.append(advanced,button("保存规则",()=>{
+          for (const [k,el] of Object.entries(fields)) settings[k]=el.type==="checkbox"?el.checked:k==="Model"?el.value:Number(el.value);
           return mutate("save_sticker_settings",{data:settings});
         }));
-        panel.append(advanced);
+
         return;
       }
       if (view === "policy") {
         const chat=input("会话 ID，留空设置全局",policyTarget), editor=node("div");
         policyTarget="";
-        if (preview) panel.append(row(...[["全局",""],["桌游群","10001@chatroom"],["研发群","10002@chatroom"],["陈小雨","wxid_friend_alice"],["阿泽","wxid_friend_bob"]].map(([title,id])=>button(title,()=>{chat.value=id;return read();}))));
+        let readVersion=0;
+        const labels={true:"允许",false:"关闭",exact:"精确",semantic:"语义",category:"分类随机",random:"完全随机",mixed:"混合",low:"偶尔",normal:"适中",high:"经常"};
         async function read() {
-          const id=chat.value.trim(), {effective,local}=await call("policy",{id});
-          editor.replaceChildren(node("h2",chatNameByID(id)||"全局默认"));
+          const version=++readVersion, id=chat.value.trim(), {effective,local}=await call("policy",{id});
+          if (version!==readVersion || chat.value.trim()!==id) return;
+          const advanced=node("details");
+          advanced.append(node("summary","高级选图与去重"));
+          editor.replaceChildren(node("h2",id?chatNameByID(id):"全局默认"),node("p","Agent 根据语境决定是否发送表情。"));
+
           const controls={};
           for (const [k,title,choices] of [
-            ["Enabled","开放工具",["true","false"]],["Mode","选图模式",["exact","semantic","category","random","mixed"]],
+            ["Enabled","允许发送",["true","false"]],["Mode","选图模式",["exact","semantic","category","random","mixed"]],
             ["Tendency","使用倾向",["low","normal","high"]],["Categories","分类（逗号分隔）"],
-            ["Limit","单轮上限 1–5"],["Cooldown","冷却秒数"],["Recent","近期去重条数"]]) {
+            ["Limit","每次最多几张（1–5）"],["Cooldown","冷却秒数"],["Recent","近期去重条数"]]) {
             const el=choices?node("select"):input("继承");
+            const source=id?"全局":"系统默认";
+            el.setAttribute("aria-label",title);
             if (choices) {
-              el.add(new Option("继承",""));
-              for (const choice of choices) el.add(new Option(({true:"开启",false:"关闭",exact:"精确",semantic:"语义",category:"分类随机",random:"完全随机",mixed:"混合",low:"低",normal:"正常",high:"高"})[choice],choice));
+              el.add(new Option("跟随"+source,""));
+              for (const choice of choices) el.add(new Option(labels[choice],choice));
             }
             el.value=local[k]??"";
             controls[k]=el;
-            editor.append(row(node("strong",title),el,node("small",(local[k]!=null&&local[k]!==""?"本级":"继承")+" · "+String(effective[k]??"")),button("恢复继承",()=>el.value="")));
+            const value=labels[effective[k]]||String(effective[k]??"")||"不限";
+            const origin=local[k]!=null&&local[k]!==""?(id?"单独设置":"全局"):source;
+            (["Enabled","Tendency","Limit"].includes(k)?editor:advanced).append(row(node("strong",title),el,node("small",origin+" · "+value),button("跟随"+source,()=>el.value="")));
           }
+          editor.append(advanced);
+          if (id) editor.append(button("全部恢复跟随全局",()=>{for(const el of Object.values(controls)) el.value="";}));
           editor.append(button("保存策略",async()=>{
             if (chat.value.trim()!==id) throw Error("请先加载该会话");
             const data={};
@@ -179,10 +194,10 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
               data[k]=k==="Enabled"?v==="true":k==="Categories"?v.split(",").map(s=>s.trim()).filter(Boolean):["Mode","Tendency"].includes(k)?v:Number(v);
               if (typeof data[k]==="number"&&!Number.isInteger(data[k])) throw Error("请输入整数");
             }
-            await call("save_policy",{id,data}); await read();
+            await mutate("save_policy",{id,data},read);
           }));
         }
-        panel.append(row(chat,button("加载策略",read)),editor);
+        panel.append(row(chat,button("加载偏好",read),button("全局默认",()=>{policyTarget="";return load();})),editor);
         pickNative(chat);
         await read();
         return;
@@ -199,6 +214,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
           if (!chosen.size) { toast("请先勾选要改分类的表情",true); return; }
           const name=category.value.trim();
           if (!name) { toast("请先填写分类名",true); return; }
+          if (!confirm("将 "+chosen.size+" 个表情改为「"+name+"」？")) return;
           return mutate("annotate",{data:[...chosen].map(x=>({...x,Category:name}))});
         });
         const batch=button("批量改分类",()=>setSelecting(!selecting)), batchHelp=node("small","给选中的表情统一设置分类：勾选表情 → 填分类名 → 点「设为该分类」","sticker-batch-hint");
@@ -249,7 +265,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
           count.textContent="共 "+items.filter(x=>!x.Removed).length+" 个收藏";
           const page=filtered.slice(start,start+20);
           for (const x of page) {
-            const id=x.ID, status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"禁止自动收藏":"";
+            const id=x.ID, status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"不自动收藏":"";
             const label=[x.Caption||x.Category||"未分类",x.Category,status].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" · ");
             const cell=node("div","","sticker-tile"+(x.Removed?" removed":"")+(x.Disabled?" disabled":"")+(x.Excluded?" excluded":""));
             const open=node("button","","sticker-open"), slot=node("span","","sticker-thumb");
@@ -284,11 +300,11 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
             const el=input(title,x[k]??""); fields[k]=el;
             fieldRows.push(row(node("strong",title),el));
           }
-          for (const [k,title] of Object.entries({Disabled:"停用",Excluded:"禁止自动收藏"})) {
+          for (const [k,title] of Object.entries({Disabled:"停用",Excluded:"不自动收藏"})) {
             const el=node("input"); el.type="checkbox"; el.checked=!!x[k]; fields[k]=el;
             fieldRows.push(row(node("strong",title),el));
           }
-          const status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"禁止自动收藏":"已收藏";
+          const status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"不自动收藏":"已收藏";
           const actions=[row(button("保存标注",()=>{
             const data={ID:id};
             for (const [k,el] of Object.entries(fields)) data[k]=el.type==="checkbox"?el.checked:k==="Weight"?Number(el.value):el.value;

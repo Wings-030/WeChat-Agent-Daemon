@@ -162,6 +162,12 @@
     effort.setAttribute("aria-label", "推理档位");
     wrap.append(family, effort);
     syncModelPicker(wrap, selectedID, onChange, disabled);
+    if (!selectedID && !family.disabled) {
+      family.prepend(Object.assign(new Option("请选择模型",""),{disabled:true}));
+      family.value="";
+      effort.replaceChildren();
+      effort.hidden=true;
+    }
     return wrap;
   }
 
