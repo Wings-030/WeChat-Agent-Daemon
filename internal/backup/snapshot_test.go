@@ -51,3 +51,49 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal("corrupt copy")
 	}
 }
+
+func TestRestore(t *testing.T) {
+	m := fixture(t)
+	ctx := t.Context()
+	a, err := store.Open(ctx, m.Paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := memory.Open(ctx, m.Paths[1], memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := memory.Audience{Person: "owner", Window: "dm", Admin: true, Source: "msg"}
+	fact, err := b.Remember(ctx, who, "测试记忆")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := m.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who.Source = "msg2"
+	if _, err = b.Remember(ctx, who, "另一条"); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	b.Close()
+	if err = m.Restore(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	b, err = memory.Open(ctx, m.Paths[1], memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := b.Export(ctx, "owner")
+	if err != nil || len(data) != 1 {
+		t.Fatal(data, err)
+	}
+	if err = b.Delete(ctx, who.Access(), fact.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	if m.Restore(ctx, id) == nil {
+		t.Fatal("resurrected erased fact")
+	}
+}
