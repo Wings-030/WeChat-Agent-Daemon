@@ -102,6 +102,11 @@ func TestWebUIAuthConfigHotReloadPauseAndProactive(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yaml")
 	initialYAML := `
+channels:
+  native:
+    enabled: true
+    account_id: test
+    token: mock
 daemon:
   data_dir: ` + filepath.ToSlash(dir) + `
 peripherals:
@@ -271,4 +276,26 @@ webui:
 		t.Fatalf("expected 401 after logout, got %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+func TestTokenRotationRevokesCookie(t *testing.T) {
+	s := NewServer(Options{AdminToken: "first"})
+	r := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"token":"first"}`))
+	w := httptest.NewRecorder()
+	s.handleLogin(w, r)
+	for _, cookie := range w.Result().Cookies() {
+		r.AddCookie(cookie)
+	}
+	s.UpdateAdminToken("first")
+	if !s.isAuthenticated(r) {
+		t.Fatal("same token revoked session")
+	}
+	s.UpdateAdminToken("second")
+	if s.isAuthenticated(r) || s.verifyToken("first") || !s.verifyToken("second") {
+		t.Fatal("rotation failed")
+	}
+	s.UpdateAdminToken("")
+	if s.verifyToken("second") || !s.TokenWasGenerated() {
+		t.Fatal("removed token accepted")
+	}
 }

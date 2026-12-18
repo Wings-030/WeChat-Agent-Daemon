@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -41,6 +42,10 @@ func NewSandbox(baseDir string, logger *slog.Logger) (*Sandbox, error) {
 func (s *Sandbox) ChatDir(channel, chatID string) (string, error) {
 	ch := sanitizePathSegment(channel)
 	cid := sanitizePathSegment(chatID)
+	// Two distinct IDs must never collapse to the same sanitized name.
+	if cid != chatID || len(cid) > 180 {
+		cid = fmt.Sprintf("~%x", sha256.Sum256([]byte(chatID)))
+	}
 	dir := filepath.Join(s.baseDir, ch, cid)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", fmt.Errorf("media: create chat sandbox %q: %w", dir, err)

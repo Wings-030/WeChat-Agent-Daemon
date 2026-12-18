@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"path"
 	"path/filepath"
 	"strings"
@@ -458,23 +458,6 @@ func sanitizeArgsSummary(args map[string]any) string {
 	if len(args) == 0 {
 		return ""
 	}
-	scrubbed := make(map[string]any, len(args))
-	for k, v := range args {
-		lower := strings.ToLower(k)
-		if strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
-			strings.Contains(lower, "password") || strings.Contains(lower, "key") {
-			scrubbed[k] = "[REDACTED]"
-			continue
-		}
-		scrubbed[k] = v
-	}
-	raw, err := json.Marshal(scrubbed)
-	if err != nil {
-		return ""
-	}
-	runes := []rune(string(raw))
-	if len(runes) > 256 {
-		return string(runes[:253]) + "..."
-	}
-	return string(runes)
+	// Values and even field names may contain credentials or user content.
+	return fmt.Sprintf("argument_count=%d", len(args))
 }

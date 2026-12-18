@@ -36,14 +36,16 @@ const (
 
 // Options configures the agent-wechat-native v4.10.1 adapter.
 type Options struct {
-	Config  config.NativeChannelConfig
-	Store   *store.Store
-	Sandbox *media.Sandbox
-	Logger  *slog.Logger
+	DeferMedia bool
+	Config     config.NativeChannelConfig
+	Store      *store.Store
+	Sandbox    *media.Sandbox
+	Logger     *slog.Logger
 }
 
 // Adapter connects wxagd to agent-wechat-native over loopback HTTP/SSE.
 type Adapter struct {
+	deferMedia bool
 	cfg        config.NativeChannelConfig
 	baseURL    string
 	store      *store.Store
@@ -71,11 +73,12 @@ func New(opts Options) *Adapter {
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(opts.Config.BaseURL), "/")
 	return &Adapter{
-		cfg:     opts.Config,
-		baseURL: baseURL,
-		store:   opts.Store,
-		sandbox: opts.Sandbox,
-		logger:  logger,
+		deferMedia: opts.DeferMedia,
+		cfg:        opts.Config,
+		baseURL:    baseURL,
+		store:      opts.Store,
+		sandbox:    opts.Sandbox,
+		logger:     logger,
 		httpClient: &http.Client{
 			Timeout:       20 * time.Second,
 			CheckRedirect: noRedirect,
@@ -248,7 +251,9 @@ func (a *Adapter) LookupSendByIdempotencyKey(ctx context.Context, key string) (m
 	if err != nil {
 		return mcp.SendResult{}, err
 	}
-	return decodeSendIntent(raw), nil
+	res := decodeSendIntent(raw)
+	res.IdempotencyKey = key
+	return res, res.Check()
 }
 
 // SendText sends a text/quote/mention message with an Idempotency-Key.
@@ -264,12 +269,7 @@ func (a *Adapter) SendText(ctx context.Context, req mcp.SendTextRequest) (mcp.Se
 	if len(req.MentionUserIDs) > 0 {
 		body["mentions"] = map[string]any{"userIds": req.MentionUserIDs}
 	}
-	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
-	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("txt"))
-	if err != nil {
-		return mcp.SendResult{}, err
-	}
-	return decodeSendIntent(raw), nil
+	return a.submitSend(ctx, body, "txt")
 }
 
 // SendImage uploads a local image and sends it via POST /v1/accounts/{a}/sends.
@@ -284,13 +284,7 @@ func (a *Adapter) SendImage(ctx context.Context, req mcp.SendImageRequest) (mcp.
 		"sourceId":     sourceID,
 		"imageQuality": "standard",
 	}
-	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
-	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("img"))
-	if err != nil {
-		a.deleteUploadBestEffort(sourceID)
-		return mcp.SendResult{}, err
-	}
-	return decodeSendIntent(raw), nil
+	return a.submitMedia(ctx, body, "img", sourceID)
 }
 
 // SendFile uploads a local file and sends it via POST /v1/accounts/{a}/sends.
@@ -308,13 +302,7 @@ func (a *Adapter) SendFile(ctx context.Context, req mcp.SendFileRequest) (mcp.Se
 		"threadId": req.ChatID,
 		"sourceId": sourceID,
 	}
-	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
-	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("file"))
-	if err != nil {
-		a.deleteUploadBestEffort(sourceID)
-		return mcp.SendResult{}, err
-	}
-	return decodeSendIntent(raw), nil
+	return a.submitMedia(ctx, body, "file", sourceID)
 }
 
 // SendSticker sends a native sticker (saved, pack, or prepared).
@@ -334,12 +322,7 @@ func (a *Adapter) SendSticker(ctx context.Context, req mcp.SendStickerRequest) (
 		"threadId": req.ChatID,
 		"source":   source,
 	}
-	path := fmt.Sprintf("/v1/accounts/%s/sends", url.PathEscape(a.cfg.AccountID))
-	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("stk"))
-	if err != nil {
-		return mcp.SendResult{}, err
-	}
-	return decodeSendIntent(raw), nil
+	return a.submitSend(ctx, body, "stk")
 }
 
 // ListMessages queries GET /v1/accounts/{a}/threads/{thread}/messages.
@@ -361,16 +344,22 @@ func (a *Adapter) ListMessages(ctx context.Context, chatID string, limit int) ([
 	}
 	out := make([]mcp.MessageSummary, 0, len(resp.Items))
 	for _, m := range resp.Items {
+		if chatID == "" || m.ThreadID != chatID {
+			return nil, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
+		}
 		out = append(out, m.toSummary())
 	}
 	return out, nil
 }
 
 // GetMessage fetches GET /v1/accounts/{a}/messages/{id}.
-func (a *Adapter) GetMessage(ctx context.Context, _, messageID string) (mcp.MessageSummary, error) {
+func (a *Adapter) GetMessage(ctx context.Context, chatID, messageID string) (mcp.MessageSummary, error) {
 	msg, err := a.fetchMessage(ctx, messageID)
 	if err != nil {
 		return mcp.MessageSummary{}, err
+	}
+	if strings.TrimSpace(chatID) == "" || msg.ThreadID != chatID || msg.ID != messageID {
+		return mcp.MessageSummary{}, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 	}
 	return msg.toSummary(), nil
 }
@@ -729,6 +718,9 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 		if msg.ThreadID == "" {
 			msg.ThreadID = p.ThreadID
 		}
+		if msg.ID != p.MessageID || msg.ThreadID == "" || (p.ThreadID != "" && p.ThreadID != msg.ThreadID) {
+			return fmt.Errorf("native: inconsistent message ownership")
+		}
 		inEv := a.convertMessage(ctx, ev, msg, p.Direction)
 		return commit(inEv)
 
@@ -741,16 +733,12 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 		if err := json.Unmarshal(ev.body(), &p); err != nil {
 			return err
 		}
-		msgID := p.MessageID
-		if msgID == "" {
-			msgID = p.ServerID
-		}
 		return commit(channel.InboundEvent{
-			Type:       channel.EventRecalled,
-			Channel:    channelName,
-			AccountID:  a.cfg.AccountID,
-			EventID:    ev.Cursor,
-			MessageID:  msgID,
+			Type:      channel.EventRecalled,
+			Channel:   channelName,
+			AccountID: a.cfg.AccountID,
+			EventID:   ev.Cursor,
+			MessageID: p.MessageID, ServerID: p.ServerID,
 			ChatID:     p.ThreadID,
 			IsGroup:    strings.HasSuffix(p.ThreadID, "@chatroom"),
 			OccurredAt: time.Now().UTC(),
@@ -804,12 +792,14 @@ type nativeMessage struct {
 		All     *bool    `json:"all"`
 	} `json:"mentions"`
 	Quote *struct {
-		ServerID     string `json:"serverId"`
-		MessageID    string `json:"messageId"`
-		State        string `json:"state"`
-		SenderID     string `json:"senderId"`
-		SenderName   string `json:"senderName"`
-		EmbeddedText string `json:"embeddedText"`
+		ServerID      string          `json:"serverId"`
+		MessageID     string          `json:"messageId"`
+		State         string          `json:"state"`
+		SenderID      string          `json:"senderId"`
+		SenderName    string          `json:"senderName"`
+		EmbeddedText  string          `json:"embeddedText"`
+		EmbeddedImage json.RawMessage `json:"embeddedImage"`
+		Type          int             `json:"type"`
 	} `json:"quote"`
 }
 
@@ -882,11 +872,11 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 	kind := m.kind()
 
 	out := channel.InboundEvent{
-		Type:       channel.EventMessage,
-		Channel:    channelName,
-		AccountID:  a.cfg.AccountID,
-		EventID:    eventKey,
-		MessageID:  m.ID,
+		Type:      channel.EventMessage,
+		Channel:   channelName,
+		AccountID: a.cfg.AccountID,
+		EventID:   eventKey,
+		MessageID: m.ID, ServerID: m.ServerID,
 		ChatID:     m.ThreadID,
 		IsGroup:    strings.HasSuffix(m.ThreadID, "@chatroom"),
 		SenderID:   m.SenderID,
@@ -922,13 +912,84 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 		out.Quote = q
 	}
 
-	// Download media for incoming image/voice/file messages into chat-isolated sandbox.
-	if !out.IsFromSelf && a.sandbox != nil && (kind == channel.KindImage || kind == channel.KindVoice || kind == channel.KindFile) {
-		att := a.downloadMessageMedia(ctx, m.ID, m.ThreadID, kind, m.DurationSec)
-		out.Attachments = append(out.Attachments, att)
+	if !out.IsFromSelf && a.sandbox != nil && (out.Quote != nil || kind == channel.KindImage || kind == channel.KindVoice || kind == channel.KindFile) {
+		pending := pendingMedia{Duration: m.DurationSec}
+		if m.Quote != nil && !out.Quote.Recalled {
+			pending.Image = m.Quote.EmbeddedImage
+			pending.IsImage = m.Quote.Type == 3
+			if m.Quote.MessageID == "" {
+				pending.ServerID = m.Quote.ServerID
+			}
+		}
+		out.PendingMedia, _ = json.Marshal(pending)
+		if !a.deferMedia {
+			a.ResolveMedia(ctx, &out)
+		}
 	}
-
 	return out
+}
+
+type pendingMedia struct {
+	Duration int
+	ServerID string
+	IsImage  bool
+	Image    json.RawMessage
+}
+
+func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
+	if len(out.PendingMedia) == 0 || out.AccountID != a.cfg.AccountID {
+		return
+	}
+	var pending pendingMedia
+	_ = json.Unmarshal(out.PendingMedia, &pending)
+	out.PendingMedia = nil
+	if out.Kind == channel.KindImage || out.Kind == channel.KindVoice || out.Kind == channel.KindFile {
+		out.Attachments = append(out.Attachments, a.downloadMessageMedia(ctx, out.MessageID, out.ChatID, out.Kind, pending.Duration))
+	}
+	q := out.Quote
+	if q == nil || q.Recalled {
+		return
+	}
+	if pending.ServerID != "" && a.store != nil {
+		if id, err := a.store.LocalMessageID(ctx, channelName, out.AccountID, out.ChatID, pending.ServerID); err == nil {
+			q.MessageID = id
+		}
+	}
+	if len(pending.Image) > 0 && string(pending.Image) != "null" {
+		var data []byte
+		if json.Unmarshal(pending.Image, &data) != nil {
+			var embedded struct {
+				Data   []byte `json:"data"`
+				Base64 []byte `json:"base64"`
+			}
+			if json.Unmarshal(pending.Image, &embedded) == nil {
+				data = embedded.Data
+				if len(data) == 0 {
+					data = embedded.Base64
+				}
+			}
+		}
+		if len(data) > 0 && len(data) <= 20<<20 {
+			mimeType := http.DetectContentType(data)
+			if strings.HasPrefix(mimeType, "image/") {
+				q.ImagePath, _ = a.sandbox.SaveBytes(channelName, out.ChatID, guessExtension("", mimeType, channel.KindImage), data)
+				if q.ImagePath != "" {
+					return
+				}
+			}
+		}
+		pending.IsImage = true
+	}
+	if q.MessageID != "" && (pending.IsImage || q.Text == "") {
+		if msg, err := a.GetMessage(ctx, out.ChatID, q.MessageID); err == nil && msg.Type == string(channel.KindImage) {
+			pending.IsImage = true
+			att := a.downloadMessageMedia(ctx, q.MessageID, out.ChatID, channel.KindImage, 0)
+			q.ImagePath = att.LocalPath
+		}
+	}
+	if pending.IsImage && q.ImagePath == "" {
+		q.Text += "[引用图片下载失败]"
+	}
 }
 
 func (a *Adapter) downloadMessageMedia(ctx context.Context, messageID, chatID string, kind channel.MessageKind, durationSec int) channel.MediaAttachment {
@@ -1128,6 +1189,14 @@ func (a *Adapter) uploadFile(ctx context.Context, filePath, filename string) (st
 	return uploaded.ID, nil
 }
 
+func (a *Adapter) submitMedia(ctx context.Context, body map[string]any, kind, sourceID string) (mcp.SendResult, error) {
+	res, err := a.submitSend(ctx, body, kind)
+	if res.Status == "failed" || res.Status == "cancelled" {
+		a.deleteUploadBestEffort(sourceID)
+	}
+	return res, err
+}
+
 func (a *Adapter) deleteUploadBestEffort(uploadID string) {
 	if uploadID == "" {
 		return
@@ -1197,6 +1266,7 @@ func (a *Adapter) doJSON(ctx context.Context, method, path string, body any, ide
 	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
+		req.GetBody = nil // never replay a send on a reused connection
 	}
 
 	resp, err := a.httpClient.Do(req)
@@ -1228,7 +1298,9 @@ func parseNativeError(status int, body io.Reader) error {
 		}
 	}
 	code := "native_http_" + strconv.Itoa(status)
-	if status == http.StatusGone {
+	if status == http.StatusNotFound {
+		code = "not_found"
+	} else if status == http.StatusGone {
 		code = "event_cursor_expired"
 	} else if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		code = "auth_required"
@@ -1246,16 +1318,58 @@ func decodeSendIntent(raw []byte) mcp.SendResult {
 		MessageID string `json:"messageId"`
 		Status    string `json:"status"`
 	}
-	_ = json.Unmarshal(raw, &intent)
-	msgID := intent.MessageID
-	if msgID == "" {
-		msgID = intent.ID
+	if json.Unmarshal(raw, &intent) != nil || (intent.ID == "" && intent.MessageID == "") {
+		return mcp.SendResult{Status: "unknown"}
 	}
-	status := intent.Status
-	if status == "" {
-		status = "accepted"
+	return mcp.SendResult{MessageID: intent.MessageID, TaskID: intent.ID, Status: intent.Status}
+}
+
+// submitSend issues exactly one POST. Only status queries may be repeated.
+func (a *Adapter) submitSend(ctx context.Context, body map[string]any, kind string) (mcp.SendResult, error) {
+	key := newIdempotencyKey(kind)
+	base := "/v1/accounts/" + url.PathEscape(a.cfg.AccountID)
+	raw, err := a.doJSON(ctx, http.MethodPost, base+"/sends", body, key)
+	res := decodeSendIntent(raw)
+	res.IdempotencyKey = key
+	if err == nil && res.TaskID != "" {
+		path := base + "/sends/" + url.PathEscape(res.TaskID)
+		poll, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for res.Status == "queued" || res.Status == "submitting" || res.Status == "running" || res.Status == "pending" {
+			select {
+			case <-poll.Done():
+				err = poll.Err()
+			case <-time.After(250 * time.Millisecond):
+				raw, err = a.doJSON(poll, http.MethodGet, path, nil, "")
+			}
+			if err != nil {
+				var gw *mcp.GatewayError
+				if kind != "txt" && errors.As(err, &gw) && gw.Code == "not_found" && strings.Contains(path, "/sends/") {
+					path = base + "/media-jobs/" + url.PathEscape(res.TaskID)
+					continue
+				}
+				break
+			}
+			next := decodeSendIntent(raw)
+			if next.TaskID != res.TaskID {
+				res.Status = "unknown"
+				break
+			}
+			next.IdempotencyKey = key
+			res = next
+		}
 	}
-	return mcp.SendResult{MessageID: msgID, Status: status}
+	if err != nil || res.Check() != nil {
+		a.logger.Warn("native send not confirmed", "idempotency_key", key, "task_id", res.TaskID)
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		if err != nil {
+			res.Status = "unknown"
+		}
+		return res, res.Check()
+	}
+	return res, nil
 }
 
 func isCursorExpired(err error) bool {

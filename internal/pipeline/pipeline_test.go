@@ -170,6 +170,7 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
 	cfg.Access.DMMode = "whitelist"
 	cfg.Access.DMWhitelist = []string{"alice"}
 	cfg.Pipeline.DebounceWindow = config.Duration(80 * time.Millisecond)
@@ -213,11 +214,11 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "第一条", OccurredAt: now,
 	})
 	eng.HandleEvent(ctx, channel.InboundEvent{
-		Type: channel.EventMessage, Channel: "native", EventID: "m2", MessageID: "m2",
+		Type: channel.EventMessage, Channel: "native", EventID: "m2", MessageID: "m2", ServerID: "server-2",
 		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "发错了撤回", OccurredAt: now,
 	})
 	eng.HandleEvent(ctx, channel.InboundEvent{
-		Type: channel.EventRecalled, Channel: "native", MessageID: "m2", ChatID: "alice",
+		Type: channel.EventRecalled, Channel: "native", ServerID: "server-2", ChatID: "alice",
 	})
 	eng.HandleEvent(ctx, channel.InboundEvent{
 		Type: channel.EventMessage, Channel: "native", EventID: "m3", MessageID: "m3",
@@ -257,6 +258,7 @@ func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
 	cfg.Admins.NativeIDs = []string{"admin1"}
 	cfg.Access.GroupMode = "mention_or_prefix"
 	cfg.Pipeline.DebounceWindow = 0
@@ -355,6 +357,7 @@ func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 func TestPerChatStrictSerialization(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
 	cfg.Access.DMMode = "open"
 	cfg.Pipeline.DebounceWindow = 0
 
@@ -391,6 +394,9 @@ func TestPerChatStrictSerialization(t *testing.T) {
 	if doneCount.Load() != 2 {
 		t.Fatalf("expected 2 completed turns, got %d", doneCount.Load())
 	}
+	if turns := rt.Turns(); len(turns) != 2 || turns[0].Text != "a" || turns[1].Text != "b" {
+		t.Fatalf("out of order: %+v", turns)
+	}
 	if rt.maxInFlight.Load() != 1 {
 		t.Fatalf("expected strict per-chat serialization (maxInFlight=1), got %d", rt.maxInFlight.Load())
 	}
@@ -398,6 +404,7 @@ func TestPerChatStrictSerialization(t *testing.T) {
 
 func TestACLProbabilityReplyAndCooldown(t *testing.T) {
 	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
 	cfg.Access.GroupMode = "probability"
 	cfg.Access.ProbabilityReply = config.ProbabilityReplyConfig{
 		Enabled:       true,
@@ -446,6 +453,7 @@ func TestACLProbabilityReplyAndCooldown(t *testing.T) {
 func TestRestartDuringDebounce(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
 	cfg.Access.DMMode = "open"
 	cfg.Pipeline.DebounceWindow = config.Duration(time.Hour)
 	path := filepath.Join(t.TempDir(), "core.db")
@@ -456,6 +464,7 @@ func TestRestartDuringDebounce(t *testing.T) {
 	rt := &stubRuntime{}
 	opts := Options{Config: func() *config.Config { return cfg }, Store: db, Runtime: rt}
 	first := NewEngine(opts)
+	cfg.Channels.Native.AccountID = "acc"
 	cur := store.ChannelCursor{Channel: "native", AccountID: "acc", Cursor: "42"}
 	msg := channel.InboundEvent{Type: channel.EventMessage, Channel: cur.Channel, AccountID: cur.AccountID, ChatID: "friend", SenderID: "friend", EventID: "m1", MessageID: "m1", Kind: channel.KindText, Text: "resume me", OccurredAt: time.Now()}
 	if err = channel.Receive(ctx, db, cur, []channel.InboundEvent{msg}, nil, time.Hour, first.HandleEvent); err != nil {
@@ -496,5 +505,139 @@ func TestRestartDuringDebounce(t *testing.T) {
 	}
 	if pending, err := db.Pending(ctx, cur.Channel, cur.AccountID, 0); err != nil || len(pending) != 0 {
 		t.Fatalf("dispatched turn still pending: %v", err)
+	}
+}
+
+type countingSTT struct{ calls atomic.Int32 }
+
+func (s *countingSTT) Transcribe(context.Context, string) (string, error) {
+	s.calls.Add(1)
+	return "voice", nil
+}
+
+func TestAdmissionBeforeSpeechAndCommands(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Access.DMMode = "whitelist"
+	cfg.Access.GroupMode = "disabled"
+	stt := &countingSTT{}
+	rt := &stubRuntime{}
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Runtime: rt, STT: stt, Channels: reg})
+	defer e.Close()
+	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", ChatID: "stranger", SenderID: "stranger", Kind: channel.KindVoice, Attachments: []channel.MediaAttachment{{Kind: channel.KindVoice, LocalPath: "audio"}}}
+	e.HandleEvent(t.Context(), ev)
+	ev.IsGroup = true
+	ev.ChatID = "room@chatroom"
+	ev.Text = "/reset"
+	e.HandleEvent(t.Context(), ev)
+	cfg.Access.GroupMode = "mention"
+	cfg.Access.GroupWhitelist = []string{"allowed@chatroom"}
+	e.HandleEvent(t.Context(), ev)
+	ev.ChatID = "allowed@chatroom"
+	ev.OccurredAt = time.Now().Add(-48 * time.Hour)
+	e.HandleEvent(t.Context(), ev)
+	ev.OccurredAt = time.Now()
+	e.SetPaused(true)
+	e.HandleEvent(t.Context(), ev)
+	if stt.calls.Load() != 0 || rt.resetCalls.Load() != 0 || len(ch.Sent()) != 0 {
+		t.Fatal("unauthorized speech or local command")
+	}
+}
+
+func TestQueuedAccessChangesAndReset(t *testing.T) {
+	for _, op := range []string{"revoke", "reset", "disable", "rebind", "stop"} {
+		t.Run(op, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Access.DMMode = "open"
+			cfg.Pipeline.DebounceWindow = config.Duration(time.Hour)
+			cfg.Admins.NativeIDs = []string{"owner"}
+			cfg.Admins.WeixinOCIDs = []string{"owner"}
+			cfg.Channels.Native.Enabled = true
+			cfg.Channels.WeixinOC.Enabled = true
+			cfg.Channels.WeixinOC.BotID = "one"
+			db, err := store.Open(t.Context(), ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			rt := &stubRuntime{}
+			e := NewEngine(Options{Config: func() *config.Config { return cfg }, Runtime: rt, Store: db})
+			defer e.Close()
+			ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", MessageID: "old", ChatID: "owner", SenderID: "owner", Text: "old"}
+			if op == "disable" || op == "rebind" || op == "stop" {
+				ev.Channel = "weixinoc"
+				ev.AccountID = "one"
+			}
+			e.HandleEvent(t.Context(), ev)
+			var b DebouncedBatch
+			for _, p := range e.debouncer.pending {
+				b = p.batch
+			}
+			if len(b.Items) != 1 || b.Profile != runtime.ProfileAdminPrivate {
+				t.Fatal("no admin batch")
+			}
+			switch op {
+			case "revoke":
+				cfg.Admins.NativeIDs = nil
+			case "reset":
+				ev.Text = "/reset"
+				ev.MessageID = "reset"
+				e.HandleEvent(t.Context(), ev)
+				if rt.resetCalls.Load() != 1 {
+					t.Fatal("reset not executed")
+				}
+				logs, err := db.ListRecentChatLogs(t.Context(), ev.Channel, ev.ChatID, 10)
+				if err != nil || len(logs) > 0 {
+					t.Fatalf("history after reset: %+v %v", logs, err)
+				}
+				pending, err := db.Pending(t.Context(), ev.Channel, ev.AccountID, 0)
+				if err != nil || len(pending) != 0 {
+					t.Fatal("stale pending after reset")
+				}
+			case "disable":
+				cfg.Channels.WeixinOC.Enabled = false
+			case "rebind":
+				cfg.Channels.WeixinOC.BotID = "two"
+			case "stop":
+				e.RevokeChannel(ev.Channel)
+			}
+			e.processBatch(b.binding, b)
+			if _, err := e.TriggerProactive(t.Context(), ProactiveRequest{Channel: ev.Channel, ChatID: "owner", Prompt: "no adapter"}); err == nil {
+				t.Fatal("missing adapter accepted")
+			}
+			if len(rt.Turns()) != 0 {
+				t.Fatal("stale work reached runtime")
+			}
+		})
+	}
+}
+
+func TestQueueDoesNotBlockOtherChats(t *testing.T) {
+	q := newChatQueue(2)
+	defer q.close()
+	release := make(chan struct{})
+	defer close(release)
+	other := make(chan struct{})
+	for range 4 {
+		q.submit(t.Context(), "busy", func() { <-release })
+	}
+	q.submit(t.Context(), "other", func() { close(other) })
+	select {
+	case <-other:
+	case <-time.After(time.Second):
+		t.Fatal("busy chat monopolized workers")
+	}
+}
+func TestQuotedImageInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "quote.png")
+	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, imgs := assembleBatchInput(DebouncedBatch{Items: []DebouncedItem{{Quote: &channel.QuoteInfo{ImagePath: path}}, {Quote: &channel.QuoteInfo{ImagePath: path, Recalled: true}}}})
+	if len(imgs) != 1 || imgs[0].MimeType != "image/png" {
+		t.Fatalf("bad quoted image: %+v", imgs)
 	}
 }

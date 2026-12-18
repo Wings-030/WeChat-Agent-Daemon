@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -20,6 +21,9 @@ type DebouncedItem struct {
 
 // DebouncedBatch represents sequential messages coalesced from one sender in one chat.
 type DebouncedBatch struct {
+	AccountID  string
+	binding    context.Context
+	generation uint64
 	Channel    string
 	ChatID     string
 	SenderID   string
@@ -37,7 +41,7 @@ type pendingBatch struct {
 
 // Debouncer implements lightweight pure time-window coalescing per (channel, chat, sender).
 type Debouncer struct {
-	wg      sync.WaitGroup
+	queue   *chatQueue
 	mu      sync.Mutex
 	pending map[string]*pendingBatch
 	closed  bool
@@ -46,6 +50,7 @@ type Debouncer struct {
 // NewDebouncer constructs a Debouncer.
 func NewDebouncer() *Debouncer {
 	return &Debouncer{
+		queue:   newChatQueue(256),
 		pending: make(map[string]*pendingBatch),
 	}
 }
@@ -56,33 +61,32 @@ func debounceKey(ch, chatID, senderID string) string {
 
 // Dispatch schedules an already assembled batch unless shutdown has begun.
 func (d *Debouncer) Dispatch(batch DebouncedBatch, onDue func(DebouncedBatch)) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.closed {
-		return
+	ctx := batch.binding
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		onDue(batch)
-	}()
+	d.queue.submit(ctx, batch.Channel+"\x00"+batch.ChatID, func() { onDue(batch) })
 }
 
 // Add appends item to the sender's pending batch and resets the debounce timer.
-// When window <= 0, onDue is invoked immediately on a new goroutine.
+// A zero window queues the item immediately in per-chat arrival order.
 func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Duration, onDue func(DebouncedBatch)) {
 	if window <= 0 {
 		meta.Items = []DebouncedItem{item}
 		d.Dispatch(meta, onDue)
 		return
 	}
-	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID)
+	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID) + "\x00" + meta.AccountID + "\x00" + string(meta.Profile)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return
 	}
 
+	if old := d.pending[key]; old != nil && (old.batch.binding != meta.binding || old.batch.generation != meta.generation) {
+		old.timer.Stop()
+		delete(d.pending, key)
+	}
 	if pb, ok := d.pending[key]; ok {
 		if item.ReceiptID != 0 {
 			for _, existing := range pb.batch.Items {
@@ -95,7 +99,10 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		if pb.batch.SenderName == "" && meta.SenderName != "" {
 			pb.batch.SenderName = meta.SenderName
 		}
-		pb.timer.Reset(window)
+		pb.timer.Stop()
+		next := &pendingBatch{batch: pb.batch, onDue: pb.onDue}
+		next.timer = time.AfterFunc(window, func() { d.flushKey(key, next) })
+		d.pending[key] = next
 		return
 	}
 
@@ -120,12 +127,20 @@ func (d *Debouncer) flushKey(key string, expected *pendingBatch) {
 	delete(d.pending, key)
 	batch := cur.batch
 	cb := cur.onDue
-	d.wg.Add(1)
 	d.mu.Unlock()
-	defer d.wg.Done()
-
 	if len(batch.Items) > 0 && cb != nil {
-		cb(batch)
+		d.Dispatch(batch, cb)
+	}
+}
+
+func (d *Debouncer) Reset(ch, chat string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for key, p := range d.pending {
+		if p.batch.Channel == ch && p.batch.ChatID == chat {
+			p.timer.Stop()
+			delete(d.pending, key)
+		}
 	}
 }
 
@@ -168,5 +183,5 @@ func (d *Debouncer) Close() {
 		delete(d.pending, k)
 	}
 	d.mu.Unlock()
-	d.wg.Wait()
+	d.queue.close()
 }

@@ -75,6 +75,9 @@ func TestHelperACPServer(t *testing.T) {
 				},
 			})
 
+			if mode == "blocked_stdin" {
+				time.Sleep(20 * time.Second)
+			}
 		case "session/new":
 			if mode == "auth_required" {
 				send(map[string]any{
@@ -346,11 +349,12 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	}
 
 	// 2. Second turn reuses warm process & session (turn=2).
+	spec.SystemPrompt = "updated persona"
 	res2, err := adapter.RunTurn(ctx, spec, runtime.PromptInput{Text: "again"}, nil)
 	if err != nil {
 		t.Fatalf("RunTurn #2 failed: %v", err)
 	}
-	if !strings.Contains(res2.Text, "turn=2") || res2.SessionID != res1.SessionID {
+	if !strings.Contains(res2.Text, spec.SystemPrompt) || !strings.Contains(res2.Text, "turn=2") || res2.SessionID != res1.SessionID {
 		t.Fatalf("expected warm session reuse, got %+v", res2)
 	}
 
@@ -372,7 +376,7 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	if len(previousKeys) != 3 || previousKeys[0] != "" || previousKeys[1] != "test-key" || previousKeys[2] != "" || releases != 3 {
 		t.Fatalf("incorrect MCP lifecycle: %v, releases=%d", previousKeys, releases)
 	}
-	if !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
+	if !strings.Contains(res3.Text, spec.SystemPrompt) || !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
 		t.Fatalf("expected session/load recovery, got %+v", res3)
 	}
 
@@ -533,5 +537,20 @@ func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
 	}, runtime.PromptInput{Text: "hi"}, nil)
 	if !errors.Is(err, runtime.ErrAuthRequired) {
 		t.Fatalf("expected ErrAuthRequired, got %v", err)
+	}
+}
+
+func TestBlockedACPWriteHonorsDeadline(t *testing.T) {
+	client, err := startACPClient(t.Context(), fakeCommandFactory("blocked_stdin", ""), "agy", nil, t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = client.call(ctx, "session/prompt", strings.Repeat("x", 2<<20), nil)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
+		t.Fatalf("blocked write: %v (%s)", err, time.Since(start))
 	}
 }

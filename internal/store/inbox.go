@@ -9,9 +9,9 @@ import (
 
 // Receipt carries a normalized event, without a dependency on the channel package.
 type Receipt struct {
-	EventKey, ChatID, MessageID string
-	Payload                     []byte
-	Recall                      bool
+	EventKey, ChatID, MessageID, ServerID string
+	Payload                               []byte
+	Recall                                bool
 }
 
 type PendingMessage struct {
@@ -36,6 +36,13 @@ func (s *Store) Receive(ctx context.Context, cur ChannelCursor, records []Receip
 	ids := make([]int64, len(records))
 	for i, r := range records {
 		if r.Recall {
+			if r.MessageID == "" && r.ServerID != "" {
+				err = tx.QueryRowContext(ctx, `SELECT message_id FROM message_aliases WHERE channel=? AND account_id=? AND chat_id=? AND server_id=?`, cur.Channel, cur.AccountID, r.ChatID, r.ServerID).Scan(&r.MessageID)
+				if err != nil && err != sql.ErrNoRows {
+					return nil, err
+				}
+				records[i].MessageID = r.MessageID
+			}
 			if r.MessageID == "" {
 				continue
 			}
@@ -83,6 +90,11 @@ func (s *Store) Receive(ctx context.Context, cur ChannelCursor, records []Receip
 			return nil, err
 		}
 		if n > 0 {
+			if r.ServerID != "" && r.MessageID != "" {
+				if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_aliases VALUES(?,?,?,?,?)`, cur.Channel, cur.AccountID, r.ChatID, r.ServerID, r.MessageID); err != nil {
+					return nil, err
+				}
+			}
 			ids[i], err = res.LastInsertId()
 			if err != nil {
 				return nil, err
@@ -90,7 +102,7 @@ func (s *Store) Receive(ctx context.Context, cur ChannelCursor, records []Receip
 		}
 	}
 	for peer, token := range tokens {
-		if err := saveContextToken(ctx, tx, cur.Channel, peer, token); err != nil {
+		if err := saveContextToken(ctx, tx, cur.Channel, cur.AccountID, peer, token); err != nil {
 			return nil, err
 		}
 	}
@@ -225,8 +237,13 @@ func (s *Store) ResetPollingSession(ctx context.Context, channel, account string
 	if _, err := tx.ExecContext(ctx, "UPDATE channel_cursors SET sync_buf='', updated_at_ms=? WHERE channel=? AND account_id=?", time.Now().UnixMilli(), channel, account); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM channel_context_tokens WHERE channel=?", channel); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM channel_context_tokens WHERE channel=? AND account_id=?", channel, account); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) DiscardPending(ctx context.Context, ch, account string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM inbound_inbox WHERE channel=? AND account_id=? AND state='pending'`, ch, account)
+	return err
 }

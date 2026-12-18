@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wechat-agent-daemon/internal/memory"
@@ -25,6 +27,10 @@ const mcpProtocolVersion = "2025-03-26"
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and capability profile.
 type SessionBinding struct {
+	Lifetime        context.Context
+	StartedAt       time.Time
+	Valid           func() bool
+	OutputDir       func() string
 	Token           string
 	Channel         string
 	ChatID          string
@@ -145,6 +151,25 @@ func (s *Server) BaseURL() string {
 // session token and endpoint URL.
 func (s *Server) RegisterSession(binding SessionBinding) (string, string, error) {
 	return s.activate("", binding)
+}
+
+// AttachTurn shares the session directory only after the runtime has
+// established its session ID. Neither the model nor tool arguments can set it.
+func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps Capabilities) {
+	var output atomic.Pointer[string]
+	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
+	binding := SessionBinding{
+		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
+		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
+		Lifetime: ctx, StartedAt: time.Now(),
+		OutputDir: func() string {
+			if dir := output.Load(); dir != nil {
+				return *dir
+			}
+			return ""
+		},
+	}
+	spec.BindMCP = s.BindTurn(binding)
 }
 
 // BindTurn keeps the endpoint stable across prompts, but grants access only
@@ -487,7 +512,13 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		args = map[string]any{}
 	}
 
-	if !s.isToolPermitted(b, toolName) {
+	if b.Lifetime != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := context.AfterFunc(b.Lifetime, cancel)
+		defer func() { stop(); cancel() }()
+	}
+	if (b.Valid != nil && !b.Valid()) || !s.isToolPermitted(b, toolName) {
 		s.recordToolAudit(ctx, b, toolName, "denied", "tool_not_permitted_for_profile_or_capabilities", time.Since(start))
 		return structuredToolError("permission_denied", fmt.Sprintf("tool %q is not permitted in this session", toolName))
 	}
@@ -524,13 +555,18 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		return structuredToolError("unknown_tool", fmt.Sprintf("unknown tool %q", toolName))
 	}
 
+	if res, ok := payload.(SendResult); ok && err == nil {
+		if err = res.Check(); err != nil {
+			errCode = mapGatewayErrCode(err)
+		}
+	}
 	if err != nil {
 		decision := "error"
 		if errCode == "permission_denied" || errCode == "scope_forbidden" || errCode == "credential_denied" || errCode == "path_outside_allowlist" {
 			decision = "denied"
 		}
-		s.recordToolAudit(ctx, b, toolName, decision, errCode+": "+err.Error(), time.Since(start))
-		return structuredToolError(errCode, err.Error())
+		s.recordToolAudit(ctx, b, toolName, decision, errCode, time.Since(start))
+		return structuredToolError(errCode, "工具调用失败，请根据错误代码检查权限和请求状态。")
 	}
 
 	s.recordToolAudit(ctx, b, toolName, "allowed", "ok", time.Since(start))
@@ -572,10 +608,17 @@ func (s *Server) callSendText(ctx context.Context, b SessionBinding, args map[st
 	if strings.TrimSpace(text) == "" {
 		return nil, "invalid_arguments", errors.New("text must not be empty")
 	}
+	quote := strings.TrimSpace(strArg(args, "quote_message_id"))
+	if quote != "" && b.Profile != runtime.ProfileAdminPrivate {
+		msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, quote)
+		if err != nil || msg.ChatID != chatID || msg.MessageID != quote {
+			return nil, "permission_denied", errors.New("message unavailable")
+		}
+	}
 	res, err := s.gateway.SendText(ctx, b.Channel, SendTextRequest{
 		ChatID:         chatID,
 		Text:           text,
-		QuoteMessageID: strArg(args, "quote_message_id"),
+		QuoteMessageID: quote,
 		MentionUserIDs: strSliceArg(args, "mention_user_ids"),
 	})
 	if err != nil {
@@ -592,11 +635,22 @@ func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[s
 	if err != nil {
 		return nil, code, err
 	}
-	resolved, fromAllowlist, err := s.images.ValidateForSend(b.Profile, b.ChatID, b.MediaSandboxDir, strArg(args, "path"))
+	dir := ""
+	if b.OutputDir != nil {
+		dir = b.OutputDir()
+	}
+	resolved, fromAllowlist, err := s.images.validateImage(b.Profile, b.ChatID, b.MediaSandboxDir, dir, strArg(args, "path"))
 	if err != nil {
 		return nil, mapBridgeErrCode(err), err
 	}
 
+	var original os.FileInfo
+	if fromAllowlist {
+		original, err = os.Lstat(resolved)
+		if err != nil || !original.Mode().IsRegular() || original.ModTime().Before(b.StartedAt) {
+			return nil, "permission_denied", errors.New("image not produced during this turn")
+		}
+	}
 	res, sendErr := s.gateway.SendImage(ctx, b.Channel, SendImageRequest{
 		ChatID:  chatID,
 		Path:    resolved,
@@ -604,6 +658,14 @@ func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[s
 	})
 	if sendErr != nil {
 		return nil, mapGatewayErrCode(sendErr), sendErr
+	}
+	if err := res.Check(); err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	if original != nil {
+		if current, statErr := os.Lstat(resolved); statErr != nil || !os.SameFile(original, current) || !current.ModTime().Equal(original.ModTime()) {
+			return res, "", nil
+		}
 	}
 	if cleanErr := s.images.CleanupIfTemp(resolved, fromAllowlist); cleanErr != nil {
 		s.logger.Warn("failed to clean up temporary generated image", "path", resolved, "error", cleanErr)
@@ -668,6 +730,11 @@ func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args ma
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
+	for _, msg := range msgs {
+		if msg.ChatID != chatID || chatID == "" {
+			return nil, "permission_denied", errors.New("message unavailable")
+		}
+	}
 	return map[string]any{"messages": msgs}, "", nil
 }
 
@@ -683,6 +750,9 @@ func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[
 	msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, msgID)
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
+	}
+	if msg.ChatID != chatID || msg.MessageID != msgID {
+		return nil, "permission_denied", errors.New("message unavailable")
 	}
 	return msg, "", nil
 }
@@ -809,7 +879,10 @@ func structuredToolError(code, msg string) toolCallResult {
 func mapGatewayErrCode(err error) string {
 	var gwErr *GatewayError
 	if errors.As(err, &gwErr) && gwErr.Code != "" {
-		return gwErr.Code
+		switch gwErr.Code {
+		case "daemon_paused", "permission_denied", "send_failed", "send_unconfirmed", "missing_context_token", "unsupported", "auth_required", "rate_limited", "not_found", "paused", "channel_unavailable":
+			return gwErr.Code
+		}
 	}
 	return "gateway_error"
 }

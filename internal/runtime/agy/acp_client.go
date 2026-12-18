@@ -171,6 +171,7 @@ func startACPClient(
 	}
 	stderrBuf := newRingBuffer(16 << 10)
 	cmd.Stderr = stderrBuf
+	cmd.WaitDelay = time.Second
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("agy acp: start %q: %w", binary, err)
@@ -390,12 +391,21 @@ func (c *acpClient) call(ctx context.Context, method string, params any, out any
 		c.pendingMu.Unlock()
 	}()
 
-	if err := c.writeMessage(rpcWireMessage{
-		JSONRPC: "2.0",
-		ID:      rawID,
-		Method:  method,
-		Params:  rawParams,
-	}); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The OS pipe can block before the RPC response select is reached.
+	stop := context.AfterFunc(ctx, func() { _ = c.cmd.Process.Kill(); _ = c.stdin.Close() })
+	err = c.writeMessage(rpcWireMessage{
+		JSONRPC: "2.0", ID: rawID,
+		Method: method,
+		Params: rawParams,
+	})
+	stop()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
 		return err
 	}
 

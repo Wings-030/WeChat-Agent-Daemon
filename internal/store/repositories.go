@@ -132,13 +132,13 @@ WHERE channel = ? AND account_id = ?`,
 }
 
 // GetContextToken retrieves the latest context_token for a channel peer.
-func (s *Store) GetContextToken(ctx context.Context, channel, peerID string) (string, error) {
+func (s *Store) GetContextToken(ctx context.Context, channel, account, peerID string) (string, error) {
 	var token string
 	err := s.db.QueryRowContext(ctx, `
 SELECT context_token
 FROM channel_context_tokens
-WHERE channel = ? AND peer_id = ?`,
-		channel, peerID,
+WHERE channel = ? AND account_id = ? AND peer_id = ?`,
+		channel, account, peerID,
 	).Scan(&token)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
@@ -150,18 +150,18 @@ WHERE channel = ? AND peer_id = ?`,
 }
 
 // SaveContextToken upserts the context_token for a channel peer.
-func (s *Store) SaveContextToken(ctx context.Context, channel, peerID, token string) error {
-	return saveContextToken(ctx, s.db, channel, peerID, token)
+func (s *Store) SaveContextToken(ctx context.Context, channel, account, peerID, token string) error {
+	return saveContextToken(ctx, s.db, channel, account, peerID, token)
 }
 
-func saveContextToken(ctx context.Context, db executor, channel, peerID, token string) error {
+func saveContextToken(ctx context.Context, db executor, channel, account, peerID, token string) error {
 	_, err := db.ExecContext(ctx, `
-INSERT INTO channel_context_tokens (channel, peer_id, context_token, updated_at_ms)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(channel, peer_id) DO UPDATE SET
+INSERT INTO channel_context_tokens (channel, account_id, peer_id, context_token, updated_at_ms)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(channel, account_id, peer_id) DO UPDATE SET
 	context_token = excluded.context_token,
 	updated_at_ms = excluded.updated_at_ms`,
-		channel, peerID, token, time.Now().UTC().UnixMilli(),
+		channel, account, peerID, token, time.Now().UTC().UnixMilli(),
 	)
 	if err != nil {
 		return fmt.Errorf("store: save context token: %w", err)
@@ -169,9 +169,9 @@ ON CONFLICT(channel, peer_id) DO UPDATE SET
 	return nil
 }
 
-// ClearContextTokens removes all context tokens for a channel.
-func (s *Store) ClearContextTokens(ctx context.Context, channel string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM channel_context_tokens WHERE channel = ?`, channel)
+// ClearContextTokens removes reply credentials for a single channel account.
+func (s *Store) ClearContextTokens(ctx context.Context, channel, account string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM channel_context_tokens WHERE channel = ? AND account_id = ?`, channel, account)
 	if err != nil {
 		return fmt.Errorf("store: clear context tokens: %w", err)
 	}
@@ -288,7 +288,7 @@ ON CONFLICT(channel, chat_id) DO UPDATE SET
 	agent_session_id = excluded.agent_session_id,
 	model_id = excluded.model_id,
 	last_active_at_ms = excluded.last_active_at_ms,
-	last_reply_at_ms = excluded.last_reply_at_ms,
+	last_reply_at_ms = MAX(chat_sessions.last_reply_at_ms, excluded.last_reply_at_ms),
 	updated_at_ms = excluded.updated_at_ms`,
 		cs.Channel, cs.ChatID, cs.Engine, cs.Profile, cs.AgentSessionID, cs.ModelID,
 		timeToMillis(cs.LastActiveAt), timeToMillis(cs.LastReplyAt),
@@ -412,6 +412,7 @@ FROM (
 	       msg_type, content, recalled, occurred_at_ms, created_at_ms
 	FROM chat_logs
 	WHERE channel = ? AND chat_id = ? AND recalled = 0
+ AND id > COALESCE((SELECT reset_id FROM chat_progress p WHERE p.channel=chat_logs.channel AND p.chat_id=chat_logs.chat_id),0)
 	ORDER BY occurred_at_ms DESC, id DESC
 	LIMIT ?
 )

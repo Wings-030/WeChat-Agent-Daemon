@@ -50,15 +50,15 @@ func (a *ACL) SetTestHooks(nowFn func() time.Time, randFn func() float64) {
 	a.mu.Unlock()
 }
 
-// CheckAdmission determines whether an inbound message should enter the Agent pipeline.
-func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) TriggerResult {
+// CheckAccess is deterministic and safe to repeat before processing or sending.
+func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) TriggerResult {
 	if ev.IsFromSelf {
 		return TriggerResult{Allowed: false, Reason: "self_message"}
 	}
 
 	a.mu.Lock()
 	now := a.now()
-	randFn := a.randFloat
+
 	a.mu.Unlock()
 
 	if ev.Channel == "native" && !ev.OccurredAt.IsZero() {
@@ -97,6 +97,18 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 		return TriggerResult{Allowed: false, Reason: "group_not_whitelisted"}
 	}
 
+	return TriggerResult{Allowed: true, CleanText: text}
+}
+
+func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) TriggerResult {
+	access := a.CheckAccess(cfg, ev, profile)
+	if !access.Allowed || !ev.IsGroup {
+		return access
+	}
+	text := access.CleanText
+	a.mu.Lock()
+	now, randFn := a.now(), a.randFloat
+	a.mu.Unlock()
 	if ev.MentionsSelf {
 		return TriggerResult{Allowed: true, Reason: "group_mention", CleanText: text}
 	}

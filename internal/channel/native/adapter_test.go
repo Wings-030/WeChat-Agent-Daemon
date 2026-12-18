@@ -258,3 +258,65 @@ func TestNativeDoesNotAckUncommittedEvent(t *testing.T) {
 		t.Fatalf("cursor=%s err=%v acks=%d", cursor, err, len(ack))
 	}
 }
+
+func TestMessageOwnership(t *testing.T) {
+	for _, owner := range []string{"alice", "bob", ""} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": "1", "threadId": owner, "text": "secret"})
+		}))
+		a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, AccountID: "acc"}})
+		msg, err := a.GetMessage(t.Context(), "alice", "1")
+		srv.Close()
+		if owner == "alice" && (err != nil || msg.Text != "secret") {
+			t.Fatal("valid message rejected", err)
+		}
+		if owner != "alice" && (err == nil || msg.Text != "") {
+			t.Fatal("ownership not enforced")
+		}
+	}
+}
+
+func TestNativeUnconfirmedDelivery(t *testing.T) {
+	for _, raw := range []string{"{", "{}", `{"status":"failed","id":"t"}`, `{"status":"needs_review","id":"t"}`, `{"status":"queued","id":"t"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				_, _ = io.WriteString(w, `{"id":"t","status":"failed"}`)
+				return
+			}
+			_, _ = io.WriteString(w, raw)
+		}))
+		a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, AccountID: "acc"}})
+		res, err := a.SendText(t.Context(), mcp.SendTextRequest{ChatID: "a", Text: "msg"})
+		srv.Close()
+		if err == nil || res.Status == "queued" || res.IdempotencyKey == "" {
+			t.Fatalf("response %s: %+v %v", raw, res, err)
+		}
+	}
+}
+
+func TestDeferredQuotedImage(t *testing.T) {
+	sb, err := media.NewSandbox(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(Options{Sandbox: sb, DeferMedia: true})
+	var msg nativeMessage
+	if err = json.Unmarshal([]byte(`{"id":"m","threadId":"a","type":49,"appMessageType":57,"quote":{"state":"embedded","type":3,"embeddedImage":"iVBORw0KGgo="}}`), &msg); err != nil {
+		t.Fatal(err)
+	}
+	ev := a.convertMessage(t.Context(), nativeEvent{}, msg, "incoming")
+	if ev.Quote == nil || ev.Quote.ImagePath != "" {
+		t.Fatal("premature media handling")
+	}
+	a.ResolveMedia(t.Context(), &ev)
+	data, err := os.ReadFile(ev.Quote.ImagePath)
+	if err != nil || http.DetectContentType(data) != "image/png" {
+		t.Fatal(err)
+	}
+	msg.Quote.State = "recalled"
+	ev = a.convertMessage(t.Context(), nativeEvent{}, msg, "incoming")
+	a.ResolveMedia(t.Context(), &ev)
+	if ev.Quote.ImagePath != "" {
+		t.Fatal("recalled image included")
+	}
+}

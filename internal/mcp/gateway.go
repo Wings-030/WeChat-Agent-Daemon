@@ -63,8 +63,22 @@ type SendStickerRequest struct {
 
 // SendResult summarizes an accepted or sent WeChat message.
 type SendResult struct {
-	MessageID string `json:"messageId,omitempty"`
-	Status    string `json:"status"`
+	TaskID         string `json:"taskId,omitempty"`
+	IdempotencyKey string `json:"-"`
+	MessageID      string `json:"messageId,omitempty"`
+	Status         string `json:"status"`
+}
+
+// Check accepts only explicit success states, never HTTP success alone.
+func (r SendResult) Check() error {
+	switch r.Status {
+	case "accepted", "sent", "succeeded":
+		return nil
+	case "failed", "cancelled":
+		return &GatewayError{Code: "send_failed", Message: "渠道发送失败"}
+	default:
+		return &GatewayError{Code: "send_unconfirmed", Message: "渠道未确认发送结果，请先核实，避免重复发送"}
+	}
 }
 
 // MessageSummary is a sanitized view of a WeChat message exposed via MCP.

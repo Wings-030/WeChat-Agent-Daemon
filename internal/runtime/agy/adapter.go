@@ -27,15 +27,16 @@ type Options struct {
 }
 
 type managedProc struct {
-	mcpKey    string
-	active    atomic.Pointer[runtime.SessionSpec]
-	client    *acpClient
-	profile   runtime.Profile
-	sessionID string
-	cwd       string
-	modelID   string
-	lastUsed  time.Time
-	busy      bool
+	systemPrompt string
+	mcpKey       string
+	active       atomic.Pointer[runtime.SessionSpec]
+	client       *acpClient
+	profile      runtime.Profile
+	sessionID    string
+	cwd          string
+	modelID      string
+	lastUsed     time.Time
+	busy         bool
 }
 
 // Adapter implements runtime.AgentRuntime for Antigravity CLI (`agy acp --stdio`).
@@ -106,10 +107,8 @@ func (a *Adapter) RunTurn(
 	turnCtx := ctx
 	var cancel context.CancelFunc
 	if cfg.Runtime.TurnTimeout.Std() > 0 {
-		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-			turnCtx, cancel = context.WithTimeout(ctx, cfg.Runtime.TurnTimeout.Std())
-			defer cancel()
-		}
+		turnCtx, cancel = context.WithTimeout(ctx, cfg.Runtime.TurnTimeout.Std())
+		defer cancel()
 	}
 
 	cwd := a.resolveCWD(cfg, spec.Profile)
@@ -145,6 +144,9 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	if spec.SetOutputDir != nil && spec.Profile == runtime.ProfileChatPublic && isSafeSessionID(mp.sessionID) {
+		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir, "brain", mp.sessionID))
+	}
 	promptText := runtime.BuildTurnPrompt(input)
 	if recovered {
 		coldLogs := spec.ColdStartHistory
@@ -167,6 +169,14 @@ func (a *Adapter) RunTurn(
 		toolCalls []runtime.ToolCallSummary
 	)
 
+	// ACP session/load has no systemPromptAppend parameter. Refresh the
+	// instructions on load and on the first turn after a persona change.
+	if mp.systemPrompt != spec.SystemPrompt {
+		promptText = "[当前人格设定，替代之前的人格设定]\n" + spec.SystemPrompt + "\n[本轮消息]\n" + promptText
+	}
+	if spec.Valid != nil && !spec.Valid() {
+		return runtime.TurnResult{}, context.Canceled
+	}
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, func(u SessionUpdate) {
 		switch u.Type {
 		case "agent_thought_chunk":
@@ -221,6 +231,7 @@ func (a *Adapter) RunTurn(
 	now := time.Now().UTC()
 	a.procMu.Lock()
 	mp.lastUsed = now
+	mp.systemPrompt = spec.SystemPrompt
 	a.procMu.Unlock()
 
 	if a.store != nil {
@@ -232,7 +243,6 @@ func (a *Adapter) RunTurn(
 			AgentSessionID: mp.sessionID,
 			ModelID:        mp.modelID,
 			LastActiveAt:   now,
-			LastReplyAt:    now,
 		})
 	}
 
@@ -369,7 +379,7 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 	mp := &managedProc{profile: spec.Profile, cwd: cwd, lastUsed: time.Now().UTC(), busy: true}
 	permCallback := func(permCtx context.Context, params PermissionParams) bool {
 		spec := mp.active.Load()
-		if spec == nil {
+		if spec == nil || (spec.Valid != nil && !spec.Valid()) {
 			return false
 		}
 		if a.policy == nil {
@@ -450,6 +460,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 		return false, err
 	}
 	mp.sessionID = sid
+	mp.systemPrompt = spec.SystemPrompt
 	if desiredModel != "" {
 		if setErr := mp.client.SessionSetModel(ctx, sid, desiredModel); setErr != nil {
 			return false, fmt.Errorf("agy: set model %q: %w", desiredModel, setErr)

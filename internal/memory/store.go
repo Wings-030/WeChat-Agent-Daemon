@@ -746,7 +746,7 @@ WHERE memories_fts MATCH ?`)
 		m.UpdatedAt = time.UnixMilli(updatedMS).UTC()
 		out = append(out, SearchHit{
 			Memory:   m,
-			FTSScore: 1.0 / (1.0 + math.Abs(rawBM25Score)),
+			FTSScore: math.Abs(rawBM25Score) / (1.0 + math.Abs(rawBM25Score)),
 		})
 	}
 	if err := rows.Err(); err != nil {

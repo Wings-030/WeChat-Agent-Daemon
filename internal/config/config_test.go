@@ -240,3 +240,14 @@ daemon:
 		t.Fatalf("expected previous config preserved on failed reload, got %s", mgr.Get().Daemon.LogLevel)
 	}
 }
+
+func TestRelativeCLIPathsResolvedBeforeChdir(t *testing.T) {
+	cfg := Default()
+	cfg.Runtime.Agy.ImageOutputAllowlist = []string{"data/brain"}
+	cfg.ApplyDefaults()
+	for _, dir := range []string{cfg.Runtime.Agy.PublicSandboxCWD, cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.ImageOutputAllowlist[0]} {
+		if !filepath.IsAbs(dir) {
+			t.Fatalf("relative path: %s", dir)
+		}
+	}
+}
