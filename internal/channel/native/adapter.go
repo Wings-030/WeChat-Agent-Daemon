@@ -329,11 +329,17 @@ func (a *Adapter) SendSticker(ctx context.Context, req mcp.SendStickerRequest) (
 
 // ListMessages queries GET /v1/accounts/{a}/threads/{thread}/messages.
 func (a *Adapter) ListMessages(ctx context.Context, chatID string, limit int) ([]mcp.MessageSummary, error) {
+	return a.searchMessages(ctx, chatID, limit, "")
+}
+func (a *Adapter) searchMessages(ctx context.Context, chatID string, limit int, query string) ([]mcp.MessageSummary, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	path := fmt.Sprintf("/v1/accounts/%s/threads/%s/messages?limit=%d",
 		url.PathEscape(a.cfg.AccountID), url.PathEscape(chatID), limit)
+	if query != "" {
+		path += "&search=" + url.QueryEscape(query)
+	}
 	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
 	if err != nil {
 		return nil, err
@@ -349,7 +355,9 @@ func (a *Adapter) ListMessages(ctx context.Context, chatID string, limit int) ([
 		if chatID == "" || m.ThreadID != chatID {
 			return nil, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 		}
-		out = append(out, m.toSummary())
+		if m.Recall == nil {
+			out = append(out, m.toSummary())
+		}
 	}
 	return out, nil
 }
@@ -360,7 +368,7 @@ func (a *Adapter) GetMessage(ctx context.Context, chatID, messageID string) (mcp
 	if err != nil {
 		return mcp.MessageSummary{}, err
 	}
-	if strings.TrimSpace(chatID) == "" || msg.ThreadID != chatID || msg.ID != messageID {
+	if msg.Recall != nil || strings.TrimSpace(chatID) == "" || msg.ThreadID != chatID || msg.ID != messageID {
 		return mcp.MessageSummary{}, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 	}
 	return msg.toSummary(), nil
@@ -742,6 +750,10 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 			return fmt.Errorf("native: inconsistent message ownership")
 		}
 		inEv := a.convertMessage(ctx, ev, msg, p.Direction)
+		if msg.Recall != nil {
+			inEv.Type = channel.EventRecalled
+			inEv.Text = ""
+		}
 		return commit(inEv)
 
 	case "message.recalled":
@@ -792,19 +804,21 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 }
 
 type nativeMessage struct {
-	ID             string `json:"id"`
-	ServerID       string `json:"serverId"`
-	ThreadID       string `json:"threadId"`
-	Direction      string `json:"direction"`
-	SenderID       string `json:"senderId"`
-	SenderName     string `json:"senderName"`
-	Type           int    `json:"type"`
-	AppMessageType int    `json:"appMessageType"`
-	Text           string `json:"text"`
-	Content        string `json:"content"`
-	DurationSec    int    `json:"durationSeconds"`
-	CreatedAt      string `json:"createdAt"`
-	TimestampMS    int64  `json:"timestampMs"`
+	Body           string    `json:"body"`
+	Recall         *struct{} `json:"recall"`
+	ID             string    `json:"id"`
+	ServerID       string    `json:"serverId"`
+	ThreadID       string    `json:"threadId"`
+	Direction      string    `json:"direction"`
+	SenderID       string    `json:"senderId"`
+	SenderName     string    `json:"senderName"`
+	Type           int       `json:"type"`
+	AppMessageType int       `json:"appMessageType"`
+	Text           string    `json:"text"`
+	Content        string    `json:"content"`
+	DurationSec    int       `json:"durationSeconds"`
+	CreatedAt      string    `json:"createdAt"`
+	TimestampMS    int64     `json:"timestampMs"`
 	Mentions       *struct {
 		State   string   `json:"state"`
 		UserIDs []string `json:"userIds"`
@@ -824,6 +838,12 @@ type nativeMessage struct {
 }
 
 func (m nativeMessage) resolvedText() string {
+	if m.Recall != nil {
+		return ""
+	}
+	if m.Body != "" {
+		return m.Body
+	}
 	if m.Text != "" {
 		return m.Text
 	}

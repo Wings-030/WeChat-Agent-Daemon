@@ -41,3 +41,42 @@ func TestStickerTools(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScopedSearchAndRecall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/accounts/a/") {
+		case "threads/c/messages":
+			if r.URL.Query().Get("search") != "a&b" {
+				t.Error("query")
+			}
+			io.WriteString(w, `{"items":[{"id":"1","threadId":"c","body":"visible"},{"id":"2","threadId":"c","body":"hidden","recall":{}}]}`)
+		case "messages/m":
+			io.WriteString(w, `{"id":"m","serverId":"42","threadId":"c","direction":"outgoing"}`)
+		case "messages/in":
+			io.WriteString(w, `{"id":"in","serverId":"42","threadId":"c","direction":"incoming"}`)
+		case "messages/m/recall":
+			body, _ := io.ReadAll(r.Body)
+			if r.Header.Get("Idempotency-Key") == "" || string(body) != `{"serverId":"42"}` {
+				t.Error("recall")
+			}
+			io.WriteString(w, `{"id":"op","status":"succeeded"}`)
+		default:
+			t.Error(r.URL)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})
+	items, err := a.searchMessages(t.Context(), "c", 10, "a&b")
+	if err != nil || len(items) != 1 || items[0].Text != "visible" {
+		t.Fatal(items, err)
+	}
+	for _, tc := range []struct {
+		chat, id string
+		ok       bool
+	}{{"other", "m", false}, {"c", "in", false}, {"c", "m", true}} {
+		_, err := a.NativeAction(t.Context(), mcp.NativeRequest{Tool: "wechat_recall_message", Chat: tc.chat, ID: tc.id, Valid: func() bool { return true }})
+		if (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+	}
+}
