@@ -737,7 +737,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		mode = override
 	}
 	reply := e.groupReply(*batch, mode, valid)
-	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{Text: reply})
+	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{Text: reply, Admin: e.adminTurn(cfg, *batch, valid)})
 
 	// Agent tools can send messages during RunTurn, before a text reply exists.
 	if !valid() {

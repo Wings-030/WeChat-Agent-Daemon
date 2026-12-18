@@ -76,3 +76,12 @@ go run ./cmd/wxagd -check-config -config configs/config.example.yaml
 # 在目标 Linux 主机上运行单轮隔离 agy 冒烟测试（不连接微信渠道）
 ./wxagd-linux-amd64 -config configs/config.yaml -smoke-prompt "你好" -smoke-profile chat_public -smoke-model gemini-4-hydrogen-low
 ```
+
+## 微信管理与管理员私聊
+
+在「微信管理」查看联系人、申请和操作状态。管理员私聊可让 Agent 查询通讯录、查找精确微信 ID 或列出好友申请。写操作单独发一条文字，使用列表中的稳定 ID，避免重名。只按本轮最后一条消息授权，引用消息不授权。
+
+- `通过好友申请 <申请 ID>`
+- `添加好友 <精确微信 ID> <验证消息>`
+
+从 OC 私聊操作时需先在记忆中心核验双端本人绑定，并在消息开头指定 `Native <账号 ID> `。结果未知时请在微信管理中查询操作记录，避免重复发送。
