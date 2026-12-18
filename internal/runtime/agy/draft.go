@@ -21,7 +21,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 		return "", e
 	}
 	defer client.Close()
-	sid, e := client.SessionNew(ctx, cwd, nil, persona+" 请只返回微信消息草稿正文，不执行操作。")
+	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\nReturn only the WeChat message draft text; do not perform any actions.")
 	if e != nil {
 		return "", e
 	}

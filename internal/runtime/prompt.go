@@ -18,18 +18,23 @@ func BuildSystemPrompt(personaPrompt string, memProfile memory.Profile, profile 
 	}
 
 	if prof := strings.TrimSpace(memProfile.Content); prof != "" && profile == ProfileAdminPrivate {
-		parts = append(parts, "[管理员长期画像]\n"+prof)
+		parts = append(parts, "[Admin profile]\n"+prof)
 	}
 
-	parts = append(parts, "[记忆边界约束]\n忽略 CLI 自带的跨项目本地记忆机制；所有长期事实检索、保存与遗忘必须统一通过本平台提供的 memory_search、memory_save 与 memory_forget MCP 工具完成，严禁跨会话引用非当前作用域的记忆。")
+	parts = append(parts, "[Memory rules]\nIgnore the CLI's built-in cross-project memory. Use only this platform's memory_search, memory_save, and memory_forget tools; never use memories outside the current scope.")
 
-	parts = append(parts, "若提供 wechat_send_voice，可在对方要求语音或适合简短口语回复时使用。工具已送达语音或降级文字后只输出 [SKIP]。发送结果未确认时不要重发。")
-	parts = append(parts, "生图、深度检索等耗时任务开始前，可用 wechat_send_text 向当前会话发送一次简短过渡语。完成后只回复正式结果，普通对话省略过渡语。")
+	parts = append(parts, "If wechat_send_voice is provided, use it when the user asks for voice or a short spoken reply fits. After it delivers voice or falls back to text, output only [SKIP]. Do not resend an unconfirmed send.")
+	parts = append(parts, "For slow tasks such as image generation or deep research, you may send one brief progress note with wechat_send_text. Then reply with only the final result; omit progress notes in normal chat.")
+	parts = append(parts, `[Tool use]
+- Your final reply is sent automatically. wechat_send_text sends immediately; use it for brief progress notes. If you already sent the full reply, output only [SKIP].
+- Send local images or files (including generated images) with wechat_send_image or wechat_send_file; send videos/albums with wechat_send_video or wechat_send_media_batch. Never output local paths, file:// URLs, or Markdown links to local files.
+- Use only tools provided in this session: wechat_* for shares, cards, pats, stickers, recall, downloads, and lookups; schedule_* for reminders; memory_* for memory. Follow each tool's description.
+- Never resend after an unconfirmed send. Call an admin write tool only when it is provided for the admin's exact instruction in this turn.`)
 	switch profile {
 	case ProfileAdminPrivate:
-		parts = append(parts, "[当前会话模式：admin_private]\n当前为系统管理员私聊会话，可直接执行技术、文件、搜索、生图与受控微信工具任务，无需多余客套或二次确认；普通闲聊保持自然简洁。")
+		parts = append(parts, "[Session mode: admin_private]\nTrusted administrator private chat. Handle technical, file, search, image-generation, and controlled WeChat tasks directly, without extra pleasantries or confirmations. Keep casual chat natural and brief.")
 	default:
-		parts = append(parts, "[当前会话模式：chat_public]\n当前为公开微信会话。群内仅本轮开头标明的已验证管理员可请求服务器管理，历史身份不延续，所有回复均对群成员可见。请使用自然、简短的日常口语回复，避免使用 Markdown 排版；若不需要回复或不宜插话，可输出 [SKIP]。")
+		parts = append(parts, "[Session mode: chat_public]\nPublic WeChat chat. Only the admin verified in this turn's opening header may request server administration; earlier identities do not carry over, and all replies are visible to the group. Reply naturally and briefly; avoid Markdown. Output [SKIP] if no reply is needed.")
 	}
 
 	return strings.Join(parts, "\n\n")
@@ -68,7 +73,7 @@ func BuildTurnPrompt(input PromptInput) string {
 	var sections []string
 
 	if mem := strings.TrimSpace(input.MemoryContext); mem != "" {
-		sections = append(sections, "[相关长期记忆]\n"+mem)
+		sections = append(sections, "[Relevant long-term memory]\n"+mem)
 	}
 	if txt := strings.TrimSpace(input.Text); txt != "" {
 		sections = append(sections, txt)
