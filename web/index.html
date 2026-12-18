@@ -410,6 +410,22 @@
                   <label for="cfg-debounce">连续发消息时等多久（如 3s）</label>
                   <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required data-duration="" type="text" placeholder="3s">
                 </div>
+                <fieldset class="group-context">
+                  <legend>群聊上下文</legend>
+                  <p>从最新消息往回看，达到任一上限就停。本轮提问和补充会完整保留。</p>
+                  <div class="row field">
+                    <label for="cfg-context-minutes">回看多久（分钟）</label>
+                    <input id="cfg-context-minutes" data-path="pipeline.group_context_minutes" data-default="30" required type="number" min="1" max="10080">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-context-limit">最多看几条</label>
+                    <input id="cfg-context-limit" data-path="pipeline.group_context_limit" data-default="30" required type="number" min="1" max="200">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-context-chars">总字数上限</label>
+                    <input id="cfg-context-chars" data-path="pipeline.group_context_max_chars" data-default="4000" required type="number" min="1" max="50000">
+                  </div>
+                </fieldset>
                 <div class="row field">
                   <label for="cfg-max-bubbles">单轮最大拆条数</label>
                   <input id="cfg-max-bubbles" data-path="pipeline.max_bubbles" data-default="4" type="number" required min="1">

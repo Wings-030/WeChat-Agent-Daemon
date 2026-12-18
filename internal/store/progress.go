@@ -25,15 +25,15 @@ func (s *Store) ResetHistory(ctx context.Context, ch, chat string, receipt int64
 
 // MissedMessages snapshots the most recent incoming messages. A sequence number
 // distinguishes simultaneous arrivals and is independent of the sender's clock.
-func (s *Store) MissedMessages(ctx context.Context, ch, chat string) ([]ChatLog, error) {
+func (s *Store) MissedMessages(ctx context.Context, ch, account, chat string, since time.Time, limit int) ([]ChatLog, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
  SELECT l.account_id,l.id,l.channel,l.chat_id,l.message_id,l.sender_id,l.sender_name,l.direction,
  l.msg_type,l.content,l.recalled,l.occurred_at_ms,l.created_at_ms
  FROM chat_logs l LEFT JOIN chat_progress p USING(channel,chat_id)
- WHERE l.channel=? AND l.chat_id=? AND l.recalled=0 AND l.direction='incoming'
+ WHERE l.channel=? AND l.account_id=? AND l.chat_id=? AND l.recalled=0 AND l.direction='incoming'
  AND l.id>MAX(COALESCE(p.seen_id,0),COALESCE(p.reset_id,0))
- AND (p.seen_id>0 OR l.occurred_at_ms>?)
- ORDER BY l.id DESC LIMIT 30) ORDER BY id`, ch, chat, time.Now().Add(-30*time.Minute).UnixMilli())
+ AND l.occurred_at_ms>=?
+ ORDER BY l.id DESC LIMIT ?) ORDER BY id`, ch, account, chat, since.UnixMilli(), limit)
 	if err != nil {
 		return nil, err
 	}

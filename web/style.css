@@ -603,3 +603,12 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .sticker-detail .native-row { padding:10px 0; }
 .sticker-detail-image { min-height:120px; }
 #native-body .sticker-detail-image img { width:100%; max-width:none; margin:0; padding:12px; background:var(--paper); border:1px solid var(--line); border-radius:6px; aspect-ratio:1/1; object-fit:contain; }
+
+#sections .group-context { min-width: 0; margin: 0; padding: 0 0 14px; border: 0; }
+#sections .group-context legend { padding: 12px 0 4px; font-weight: 600; }
+#sections .group-context p { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
+#sections .group-context .row { padding: 6px 0; border-top: none; grid-template-columns: minmax(0,1fr) minmax(90px,25%) 32px; }
+#sections .group-context .row input { grid-area: 1/2; min-width: 0; width: 100%; }
+#sections .group-context:not(:has(.row:not([hidden]))) { display: none; }
+#sections .group-context .row { scroll-margin-bottom: 140px; }
+#sections .group-context input { scroll-margin-bottom: 140px; }

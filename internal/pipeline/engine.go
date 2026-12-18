@@ -688,12 +688,14 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	if batch.IsGroup {
 		var logs []store.ChatLog
 		if e.store != nil {
-			logs, _ = e.store.MissedMessages(ctx, batch.Channel, batch.ChatID)
+			since := time.Now().Add(-time.Duration(cfg.Pipeline.GroupContextMinutes) * time.Minute)
+			// Fetch room for the trigger and follow-ups without consuming the history limit.
+			logs, _ = e.store.MissedMessages(ctx, batch.Channel, batch.AccountID, batch.ChatID, since, cfg.Pipeline.GroupContextLimit+len(batch.Items))
 			if len(logs) > 0 {
 				through = logs[len(logs)-1].ID
 			}
 		}
-		promptText = groupTimeline(*batch, lines, logs)
+		promptText = groupTimeline(*batch, lines, logs, cfg.Pipeline)
 	}
 
 	// Retrieve scoped long-term memories (empty string on zero hits).

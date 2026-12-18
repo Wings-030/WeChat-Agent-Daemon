@@ -251,3 +251,15 @@ func TestRelativeCLIPathsResolvedBeforeChdir(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupContextSettings(t *testing.T) {
+	cfg, err := Parse([]byte("pipeline: {debounce_window: 2s}"))
+	if err != nil || cfg.Pipeline.GroupContextMinutes != 30 || cfg.Pipeline.GroupContextLimit != 30 || cfg.Pipeline.GroupContextMaxChars != 4000 {
+		t.Fatal(cfg, err)
+	}
+	for _, bad := range []string{"group_context_minutes: 0", "group_context_limit: 201", "group_context_max_chars: -1"} {
+		if _, err := Parse([]byte("pipeline: {" + bad + "}")); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
