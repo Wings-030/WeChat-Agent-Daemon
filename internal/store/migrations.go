@@ -113,6 +113,9 @@ CREATE INDEX inbox_started ON inbound_inbox(created_ms) WHERE state='started';
 CREATE TABLE learning(id INTEGER PRIMARY KEY AUTOINCREMENT,window TEXT NOT NULL,channel TEXT,account TEXT,chat TEXT,sender TEXT,message TEXT,body TEXT,done INTEGER DEFAULT 0, UNIQUE(window,message)); CREATE INDEX learning_due ON learning(done,window,id);`}, {version: 2, sql: `
 CREATE TABLE voice_cooldown(window TEXT PRIMARY KEY, last_ms INTEGER NOT NULL);
 CREATE TABLE voice_daily(singleton INTEGER PRIMARY KEY CHECK(singleton=1), day TEXT NOT NULL, used INTEGER NOT NULL);
+`}, {version: 3, sql: `
+CREATE TABLE schedules(id TEXT PRIMARY KEY, channel TEXT NOT NULL, account TEXT NOT NULL, chat TEXT NOT NULL, owner TEXT NOT NULL, profile TEXT NOT NULL, prompt TEXT NOT NULL, cron TEXT NOT NULL,next_ms INTEGER NOT NULL,status TEXT NOT NULL);
+CREATE INDEX schedules_due ON schedules(next_ms) WHERE next_ms>0;
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {
