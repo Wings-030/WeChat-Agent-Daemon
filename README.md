@@ -6,7 +6,7 @@
 
 - 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.5）
 - 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
-- [统一身份与长期记忆设计](docs/memory-architecture.md)（阶段 4.5，待开发）
+- [统一身份与长期记忆设计](docs/memory-architecture.md)（阶段 4.5，开发中）
 - 外部协议契约：[docs/contracts.md](docs/contracts.md)
 
 ## 首次部署
@@ -40,6 +40,12 @@
 - 首次启动创建数据库。Weixin OC 重新接收一条管理员消息才能取得按机器人账号隔离的回复凭据。Native 在本地事务提交后确认游标，Weixin OC 将整批消息、回复凭据与新同步位置一起提交。语音转写中断或等待合并时重启，渠道会从本账号的待处理记录继续，已保存的转写和入站流水不会重复写入。
 - 恢复仍受当前准入规则、暂停状态和事件有效期限制。媒体记录保存本地沙箱路径，文件过期后无法还原。开始执行本地指令或调用 Agent 后，发送结果可能无法确定，中断的轮次不会自动重发。升级前已经丢失的消息无法通过新收件箱补回。
 
+## 更正和遗忘记忆
+
+- 发现事实冲突时，Agent 可通过 `memory_save` 的 `conflicts_with` 标记待确认事实。系统暂停常规召回。本人发送「更正为：新内容」后，Agent 可用 `replaces` 指定当前记忆 ID，提交与确认文本一致的内容。更正必须保持原有受众。查询过去的版本使用 `memory_search` 的 `history_only`。
+- 先核对记忆 ID 和删除范围。发送 `/forget <记忆ID>` 直接执行本地遗忘，无需调用模型。此操作会删除该事实的全部版本、争议记录及同一来源消息产生的其他事实。只有原发言者在具有写权限的窗口可以操作。MCP 工具另需收到本人发送的「遗忘：记忆ID」。
+- 相关窗口在下次使用前清理会话缓存并隔离旧历史。此操作不会撤回已发消息，也不会物理删除聊天流水和既有备份。恢复旧备份前必须另行保留和核对遗忘记录。
+
 ## 当前进度
 
 - **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
@@ -47,7 +53,7 @@
 - **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
 - **阶段 3（已完成，待实流验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与紧急暂停网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
 - **阶段 4（代码已完成，待 `sgroot` 实流验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
-- **阶段 4.5（下一步，待开发）**　按人物身份管理跨私聊、跨群记忆与关系。管理员 Native 和 OC 共享获准的长期记忆，各自保留独立 Agent 会话。写入时分级，按轮次或消息数整理，支持更正和遗忘。
+- **阶段 4.5（开发中）**　按人物身份管理跨私聊、跨群记忆与关系。管理员 Native 和 OC 共享获准的长期记忆，各自保留独立 Agent 会话。写入时分级，按轮次或消息数整理，支持更正和遗忘。
 - **阶段 5（待开发）**　实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
 
 ## 目录规划

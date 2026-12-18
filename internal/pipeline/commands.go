@@ -42,7 +42,7 @@ func parseLocalCommand(ev channel.InboundEvent) (parsedCommand, bool) {
 	}
 	cmd := strings.ToLower(fields[0])
 	switch cmd {
-	case "/reset", "/help", "/status", "/pause", "/resume":
+	case "/forget", "/reset", "/help", "/status", "/pause", "/resume":
 		args := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		return parsedCommand{Name: cmd, Args: args}, true
 	default:
@@ -56,10 +56,32 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 	switch cmd.Name {
 	case "/help":
 		if isAdmin {
-			return "可用指令：\n/reset - 重置当前会话并清理旧缓存\n/help - 查看指令说明\n/status - 查看服务健康与双渠道状态（管理员）\n/pause - 暂停自动回复（管理员）\n/resume - 恢复自动回复（管理员）"
+			return "可用指令：\n/forget <记忆ID> - 遗忘本人记忆及同来源记录\n/reset - 重置当前会话并清理旧缓存\n/help - 查看指令说明\n/status - 查看服务健康与双渠道状态（管理员）\n/pause - 暂停自动回复（管理员）\n/resume - 恢复自动回复（管理员）"
 		}
-		return "可用指令：\n/reset - 重置当前会话并重新开始对话\n/help - 查看指令说明"
+		return "可用指令：\n/forget <记忆ID> - 遗忘本人记忆及同来源记录\n/reset - 重置当前会话并重新开始对话\n/help - 查看指令说明"
 
+	case "/forget":
+		if cmd.Args == "" || len(strings.Fields(cmd.Args)) != 1 {
+			return "用法：/forget <记忆ID>，同时清除各版本及同来源记录。"
+		}
+		if e.memory == nil || e.rt == nil {
+			return "记忆服务未启用。"
+		}
+		lock := e.lockForChat(ev.Channel, ev.ChatID)
+		lock.Lock()
+		defer lock.Unlock()
+		cfg := e.cfgFn()
+		if ctx.Err() != nil || e.IsPaused() || !e.access(cfg, ev, profile) {
+			return ""
+		}
+		a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, ev.IsGroup, profile)
+		if err := e.memory.Delete(ctx, a.Access(), cmd.Args, a.Person); err != nil {
+			return "未能遗忘，请核对记忆 ID 和当前会话权限。"
+		}
+		if err := e.applyForget(ctx, ev.Channel, ev.ChatID, a.Window); err != nil {
+			return "已停止召回，当前会话缓存待清理。"
+		}
+		return "已遗忘该记忆的各版本及同来源记录。其他受影响的会话将在下次使用前重置。"
 	case "/reset":
 		if e.rt == nil {
 			return "运行时未初始化，无法重置会话。"

@@ -500,7 +500,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			},
 			toolDefinition{
 				Name:        "memory_forget",
-				Description: "Delete an atomic memory fact by ID within authorized scopes.",
+				Description: "Erase all versions and same-source facts only after exact speaker confirmation 遗忘：<memory_id>. Otherwise show the ID and ask the speaker to send /forget <memory_id>.",
 				InputSchema: objectSchema(map[string]any{
 					"memory_id": stringProp("Memory ID to delete."),
 				}, []string{"memory_id"}),
@@ -857,8 +857,11 @@ func (s *Server) callMemoryForget(ctx context.Context, b SessionBinding, args ma
 	if memID == "" {
 		return nil, "invalid_arguments", errors.New("memory_id is required")
 	}
+	if b.Audience == nil || b.Audience.Source == "" || strings.TrimSpace(b.Audience.Text) != "遗忘："+memID {
+		return nil, "scope_forbidden", memory.ErrScopeForbidden
+	}
 	access := memoryAccessForBinding(b, false)
-	if err := s.memory.Delete(ctx, access, memID, b.SenderID); err != nil {
+	if err := s.memory.Delete(ctx, access, memID, b.Audience.Person); err != nil {
 		if errors.Is(err, memory.ErrScopeForbidden) {
 			return nil, "scope_forbidden", err
 		}
