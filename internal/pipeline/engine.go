@@ -214,7 +214,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if e.channels == nil || !valid() {
 		return ProactiveResult{}, errors.New("渠道不可用或没有发言权限")
 	}
-	ch, ok := e.channels.Get(chName)
+	_, ok := e.channels.Get(chName)
 	if !ok {
 		return ProactiveResult{}, errors.New("渠道未启用")
 	}
@@ -263,7 +263,10 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: sandboxDir,
 	}
-	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{})
+	hooks := mcp.TurnHooks{}
+	delivery := e.newDelivery(&spec, account, valid, &hooks)
+	defer delivery.seal()
+	e.bindTools(ctx, &spec, valid, hooks)
 
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
@@ -280,49 +283,16 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		return ProactiveResult{}, err
 	}
 
-	humanized := Humanize(res.Text, cfg.Pipeline, profile, e.randFloat)
 	latencyMS := time.Since(start).Milliseconds()
-
-	if !humanized.Skipped {
-		for i, bubble := range humanized.Bubbles {
-			if i > 0 && humanized.Delays[i] > 0 {
-				timer := time.NewTimer(humanized.Delays[i])
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return ProactiveResult{}, ctx.Err()
-				case <-timer.C:
-				}
-			}
-			if !valid() {
-				return ProactiveResult{}, errors.New("发言权限已失效")
-			}
-			if sendErr := sendText(ctx, ch, mcp.SendTextRequest{
-				ChatID: chatID,
-				Text:   bubble,
-			}); sendErr != nil {
-				return ProactiveResult{}, fmt.Errorf("send proactive bubble #%d: %w", i+1, sendErr)
-			}
-			if e.store != nil {
-				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{
-					Channel:    chName,
-					ChatID:     chatID,
-					SenderID:   "assistant",
-					SenderName: "Assistant",
-					Direction:  "outgoing",
-					MsgType:    "text",
-					Content:    bubble,
-					OccurredAt: time.Now().UTC(),
-				})
-			}
-		}
-		if e.store != nil && len(humanized.Bubbles) > 0 {
-			if err := e.store.RecordReply(ctx, chName, chatID, 0); err != nil {
-				e.logger.Warn("record proactive reply", "error", err)
-			}
+	humanized, err := delivery.finish(ctx, res, cfg.Pipeline, profile)
+	if delivery.wrote && e.store != nil {
+		if recordErr := e.store.RecordReply(ctx, chName, chatID, 0); recordErr != nil {
+			e.logger.Warn("record proactive reply", "error", recordErr)
 		}
 	}
-
+	if err != nil {
+		return ProactiveResult{}, err
+	}
 	return ProactiveResult{
 		SessionID: res.SessionID,
 		Bubbles:   humanized.Bubbles,
@@ -737,7 +707,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		mode = override
 	}
 	reply := e.groupReply(*batch, mode, valid)
-	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{Text: reply, Admin: e.adminTurn(cfg, *batch, valid)})
+	hooks := mcp.TurnHooks{Text: reply, Admin: e.adminTurn(cfg, *batch, valid)}
+	delivery := e.newDelivery(&spec, batch.AccountID, valid, &hooks)
+	defer delivery.seal()
+	e.bindTools(ctx, &spec, valid, hooks)
 
 	// Agent tools can send messages during RunTurn, before a text reply exists.
 	if !valid() {
@@ -792,62 +765,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	humanized := Humanize(res.Text, cfg.Pipeline, batch.Profile, e.randFloat)
-
-	if humanized.Skipped || len(humanized.Bubbles) == 0 || !valid() {
-		e.finish(ctx, ids)
-		return
+	_, err = delivery.finish(ctx, res, cfg.Pipeline, batch.Profile)
+	if err != nil {
+		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)
 	}
-
-	if e.channels == nil {
-		return
-	}
-	ch, ok := e.channels.Get(batch.Channel)
-	if !ok {
-		return
-	}
-
-	for i, bubble := range humanized.Bubbles {
-		if !valid() {
-			return
-		}
-		if i > 0 && humanized.Delays[i] > 0 {
-			timer := time.NewTimer(humanized.Delays[i])
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-		}
-		if !valid() {
-			return
-		}
-		var sendErr error
-		if reply != nil {
-			_, sendErr = reply(ctx, bubble)
-		} else {
-			sendErr = sendText(ctx, ch, mcp.SendTextRequest{ChatID: batch.ChatID, Text: bubble})
-		}
-		if sendErr != nil {
-			e.logger.Error("outbound bubble send failed; stopping without blind retry",
-				"channel", batch.Channel, "chat_id", batch.ChatID, "bubble_index", i, "error", sendErr)
-			return
-		}
-		if e.store != nil {
-			_, _ = e.store.AppendChatLog(ctx, store.ChatLog{
-				Channel:    batch.Channel,
-				ChatID:     batch.ChatID,
-				SenderID:   "assistant",
-				SenderName: "Assistant",
-				Direction:  "outgoing",
-				MsgType:    "text",
-				Content:    bubble,
-				OccurredAt: time.Now().UTC(),
-			})
-		}
-	}
-	if e.store != nil {
+	if delivery.wrote && e.store != nil {
 		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker {
 			ev.MessageID = aud.Source
 			ev.Text = aud.Text

@@ -14,6 +14,7 @@ import (
 
 // HumanizedOutput contains post-processed chat bubbles and inter-bubble delays.
 type HumanizedOutput struct {
+	Empty   bool
 	Skipped bool
 	Bubbles []string
 	Delays  []time.Duration
@@ -35,7 +36,10 @@ var (
 // punctuation/newline bubble splitting with max bubble cap, and logarithmic delays.
 func Humanize(raw string, cfg config.PipelineConfig, profile runtime.Profile, randFloat func() float64) HumanizedOutput {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || isSkipSignal(trimmed) {
+	if trimmed == "" {
+		return HumanizedOutput{Skipped: true, Empty: true}
+	}
+	if isSkipSignal(trimmed) {
 		return HumanizedOutput{Skipped: true}
 	}
 
