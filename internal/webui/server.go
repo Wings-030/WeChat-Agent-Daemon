@@ -223,6 +223,7 @@ func (s *Server) routes() http.Handler {
 	// Overview & controls
 	mux.HandleFunc("/api/memory/pair", s.requireAuth(s.pair))
 	mux.HandleFunc("/api/memory/change", s.requireAuth(s.handleMemoryChange))
+	mux.HandleFunc("/api/memory/graph", s.requireAuth(s.handleMemoryGraph))
 	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("/api/memory/export", s.requireAuth(s.exportMemory))
 	mux.HandleFunc("/api/backups", s.requireAuth(s.snapshots))
@@ -850,6 +851,37 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"center": center, "pending": pending, "pairs": ownerPairs(cfg), "paired": cfg.Admins.MemoryOwner != [4]string{}})
+}
+
+func (s *Server) handleMemoryGraph(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		writeJSONError(w, 405, "仅支持 POST")
+		return
+	}
+	var req struct{}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSONError(w, 400, "无效的查询")
+		return
+	}
+	if s.memory == nil || s.store == nil {
+		writeJSONError(w, 503, "记忆库不可用")
+		return
+	}
+	cfg := s.cfgMgr.Get()
+	pending, err := s.store.PendingLearning(r.Context())
+	if err != nil {
+		writeJSONError(w, 500, "读取整理进度失败")
+		return
+	}
+	graph, err := s.memory.Graph(r.Context(), pipeline.VerifiedOwner(cfg))
+	if err != nil || cfg != s.cfgMgr.Get() {
+		writeJSONError(w, 503, "记忆星图加载失败，请刷新")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"graph": graph, "pending": pending, "pairs": ownerPairs(cfg), "paired": cfg.Admins.MemoryOwner != [4]string{}})
 }
 
 func (s *Server) handleMemoryChange(w http.ResponseWriter, r *http.Request) {

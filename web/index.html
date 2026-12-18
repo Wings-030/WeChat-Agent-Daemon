@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WeChat-Agent-Daemon 控制台</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/stargraph.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
@@ -122,14 +123,75 @@
         <p id="memory-owner"></p>
         <div class="actions" id="owner-pairs"></div>
         <div class="section-title memory-toolbar">
-          <h2>记忆记录</h2>
-          <form id="memory-form" role="search">
+          <div class="memory-views" role="tablist" aria-label="记忆视图">
+            <button type="button" class="chip active" id="memory-view-graph" role="tab" aria-selected="true">✦ 关联星图</button>
+            <button type="button" class="chip" id="memory-view-list" role="tab" aria-selected="false">☰ 列表视图</button>
+          </div>
+          <form id="memory-form" role="search" hidden>
             <input type="search" id="memory-query" maxlength="256" placeholder="搜索记忆正文" aria-label="搜索记忆正文">
             <button>查询</button>
           </form>
         </div>
-        <p id="memory-status" role="status"></p>
-        <div id="memory-list"></div>
+        <div id="memory-graph-panel" class="starfield-shell">
+          <div class="starfield-stage">
+            <canvas id="star-canvas" aria-label="记忆关联星图"></canvas>
+            <form id="star-search-form" class="star-search-bar" role="search">
+              <input type="search" id="star-search" maxlength="128" placeholder="搜索人物、主题或记忆…" aria-label="搜索人物、主题或记忆">
+              <button type="submit" class="star-search-btn">✦ 检索星图</button>
+            </form>
+            <div class="star-filters" role="group" aria-label="星图范围筛选">
+              <button type="button" class="star-pill active" data-star-filter="all">全部</button>
+              <button type="button" class="star-pill" data-star-filter="4">私密 L4</button>
+              <button type="button" class="star-pill" data-star-filter="1">社交 L1</button>
+              <button type="button" class="star-pill" data-star-filter="0">全局</button>
+              <span id="star-search-meta" class="star-meta" hidden></span>
+            </div>
+            <div class="star-legend" aria-hidden="true">
+              <span><i class="dot dot-person"></i>人物主星</span>
+              <span><i class="dot dot-topic"></i>主题星核</span>
+              <span><i class="dot dot-l4"></i>私密 L4</span>
+              <span><i class="dot dot-l1"></i>社交 L1</span>
+              <span><i class="dot dot-l0"></i>全局</span>
+              <span><i class="dot dot-pin"></i>长期保留</span>
+            </div>
+            <div class="star-controls" role="group" aria-label="画布视角控制">
+              <button type="button" id="star-zoom-in" title="放大" aria-label="放大">＋</button>
+              <button type="button" id="star-zoom-out" title="缩小" aria-label="缩小">－</button>
+              <button type="button" id="star-fit" title="重置视角" aria-label="重置视角">⌖</button>
+              <button type="button" id="star-relayout" title="重排星图" aria-label="重排星图">↻</button>
+            </div>
+            <p id="star-empty" class="star-empty" hidden></p>
+            <div id="star-inspector" class="star-inspector" role="region" aria-label="星图节点详情" hidden aria-live="polite">
+              <div class="star-inspector-head">
+                <div>
+                  <span id="star-detail-kind" class="star-tag"></span>
+                  <h3 id="star-detail-title"></h3>
+                </div>
+                <button type="button" id="star-inspector-close" aria-label="关闭详情">×</button>
+              </div>
+              <div id="star-detail-meta" class="star-detail-meta"></div>
+              <p id="star-detail-body" class="star-detail-body"></p>
+              <div id="star-detail-links-wrap" class="star-detail-section" hidden>
+                <small>星图关联</small>
+                <div id="star-detail-links" class="star-link-list"></div>
+              </div>
+              <details id="star-detail-prov-wrap" class="star-detail-prov" hidden>
+                <summary>来源与版本</summary>
+                <dl id="star-detail-prov"></dl>
+              </details>
+              <div id="star-detail-actions" class="actions star-detail-actions"></div>
+            </div>
+          </div>
+        </div>
+        <div id="memory-list-panel" hidden>
+          <p id="memory-status" role="status"></p>
+          <div id="memory-list"></div>
+          <div class="footer" id="memory-pager" hidden>
+            <div><small id="memory-page"></small></div>
+            <button id="memory-prev" disabled>上一页</button>
+            <button id="memory-next" disabled>下一页</button>
+          </div>
+        </div>
         <template id="memory-row">
           <article class="memory-entry">
             <div class="memory-meta">
@@ -144,11 +206,6 @@
             <div class="actions"></div>
           </article>
         </template>
-        <div class="footer" id="memory-pager" hidden>
-          <div><small id="memory-page"></small></div>
-          <button id="memory-prev" disabled>上一页</button>
-          <button id="memory-next" disabled>下一页</button>
-        </div>
         <dialog id="memory-dialog" aria-labelledby="memory-title" aria-describedby="memory-hint">
           <form id="memory-editor">
             <div class="section-title"><h2 id="memory-title"></h2><button type="button" id="memory-cancel">取消</button></div>

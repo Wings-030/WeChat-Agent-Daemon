@@ -581,6 +581,7 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	for _, content := range []string{
 		"助手对外统一使用简洁自然的中文日常口语，不堆砌客套词。",
 		"产品研发日常群每周三下午 15:00 同步本周迭代进度与阻塞项。",
+		"群聊回复优先简短自然，遇到长技术说明超过 250 字时整段发送。",
 	} {
 		if _, err := env.Memory.Save(ctx, globalAccess, memory.SaveRequest{
 			Scope:    memory.ScopeGlobal,
@@ -593,45 +594,31 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	}
 
 	// Owner private memories via real Center APIs (so version chains, pins, expiry, and share/restrict all work!).
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "我习惯在晚上 10 点之后处理深度开发任务，重要日程提醒优先通过 WeChat Native 发送。",
-		Pinned:  true,
-	}); err != nil {
-		return err
+	seedPrivate := []memory.CenterChange{
+		// 工作与技术星团
+		{Action: "create", Content: "我习惯在晚上 10 点之后处理深度开发任务，重要日程提醒优先通过 WeChat Native 发送。", Pinned: true},
+		{Action: "create", Content: "新加坡 VPS 内存只有 3.8 GiB，所有 Go 服务保持零 CGO 静态编译并严控常驻内存。"},
+		{Action: "create", Content: "项目记忆检索继续采用 SQLite FTS5 加 DashScope text-embedding-v3 混合召回方案。"},
+		{Action: "create", Content: "平时写代码偏爱静音红轴机械键盘和暗色极简界面。"},
+		// 饮食与健康星团
+		{Action: "create", Content: "我对芒果轻微过敏，以后推荐甜品或点外卖时请自动避开芒果类饮品和蛋糕。", Pinned: true},
+		{Action: "create", Content: "平时喝拿铁偏爱标准糖和全脂奶。"},
+		{Action: "create", Content: "我爱喝无糖冰美式"},
+		{Action: "create", Content: "晚上八点之后尽量不再喝咖啡，改喝温水或无咖啡因花茶。"},
+		// 日程与提醒星团
+		{Action: "create", Content: "下周二下午 14:30 需要去牙科复诊，提醒我提前半小时出门。", Expires: now.Add(7 * 24 * time.Hour).UnixMilli()},
+		{Action: "create", Content: "下个月计划去京都看红叶，需要提前两周核对航班与酒店预订。", Expires: now.Add(25 * 24 * time.Hour).UnixMilli()},
+		{Action: "create", Content: "每周五晚上留出两小时给周末桌游小分队，不排加班会议。"},
+		// 兴趣与社交星团
+		{Action: "create", Content: "我喜欢打羽毛球和桌游"},
+		{Action: "create", Content: "我喜欢德式策略桌游"},
+		{Action: "create", Content: "周末打羽毛球常去南山球馆，一般和陈小雨、阿泽一起约双打。"},
+		{Action: "create", Content: "桌游小分队最常开的是《勃艮第城堡》和《方舟动物园》四人局。"},
 	}
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "我对芒果轻微过敏，以后推荐甜品或点外卖时请自动避开芒果类饮品和蛋糕。",
-	}); err != nil {
-		return err
-	}
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "下周二下午 14:30 需要去牙科复诊，提醒我提前半小时出门。",
-		Expires: now.Add(7 * 24 * time.Hour).UnixMilli(),
-	}); err != nil {
-		return err
-	}
-	// Create a preference and then correct it so version history ("来源与版本") is populated!
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "平时喝拿铁偏爱标准糖和全脂奶。",
-	}); err != nil {
-		return err
-	}
-	// Create two standalone short preferences eligible for social sharing (L4 -> L1 toggle!).
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "我喜欢打羽毛球和桌游",
-	}); err != nil {
-		return err
-	}
-	if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
-		Action:  "create",
-		Content: "我爱喝无糖冰美式",
-	}); err != nil {
-		return err
+	for _, ch := range seedPrivate {
+		if err := env.Memory.ChangePrivate(ctx, owner, ch); err != nil {
+			return err
+		}
 	}
 
 	// Inspect to get IDs for correction and sharing.
@@ -645,11 +632,11 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 			if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
 				Action:  "correct",
 				ID:      entry.ID,
-				Content: "现在控糖了，点咖啡只喝无糖美式或无糖燕麦拿铁。",
+				Content: "现在控糖了，点咖啡只喝无糖冰美式或无糖燕麦拿铁。",
 			}); err != nil {
 				return err
 			}
-		case "我喜欢打羽毛球和桌游":
+		case "我喜欢打羽毛球和桌游", "我喜欢德式策略桌游":
 			if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
 				Action:  "share",
 				ID:      entry.ID,

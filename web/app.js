@@ -428,9 +428,198 @@
   }
 
   let memoryRequest = 0, memoryOffset = 0, memoryQuery = "";
+  let memoryViewMode = "graph";
+  let memoryBound = false;
+  let starGraph = null;
   const memoryDate = new Intl.DateTimeFormat("zh-CN", {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
   });
+
+  function ensureStarGraph() {
+    if (!starGraph && window.WxagdStarGraph && $("star-canvas")) {
+      starGraph = new window.WxagdStarGraph($("star-canvas"), {
+        onSelect: renderStarInspector,
+      });
+    }
+    return starGraph;
+  }
+
+  function refreshMemoryView() {
+    if (memoryViewMode === "graph") loadMemoryGraph();
+    else loadMemory(memoryOffset, memoryQuery);
+  }
+
+  function renderStarInspector(n, neighbors = []) {
+    const panel = $("star-inspector");
+    if (!n) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const tag = $("star-detail-kind");
+    tag.className = "star-tag";
+    if (n.kind === "person") {
+      tag.textContent = "人物主星";
+      tag.classList.add("is-person");
+    } else if (n.kind === "topic") {
+      tag.textContent = "主题星核";
+      tag.classList.add("is-topic");
+    } else if (n.level === 0) {
+      tag.textContent = "L0 · 全局规则";
+      tag.classList.add("is-l0");
+    } else if (n.level === 1) {
+      tag.textContent = "L1 · 可社交使用";
+      tag.classList.add("is-l1");
+    } else {
+      tag.textContent = "L4 · 管理员私密";
+    }
+
+    $("star-detail-title").textContent = n.kind === "memory" ? n.cluster : n.label;
+
+    const metaParts = [];
+    if (n.kind === "person" && n.aliases?.length) metaParts.push("别名：" + n.aliases.join(" / "));
+    if (n.kind === "topic") metaParts.push(`共 ${neighbors.filter(x => x.node.kind === "memory").length} 条关联记忆`);
+    if (n.kind === "memory") {
+      const expired = n.expires > 0 && n.expires <= Date.now();
+      if (n.created) metaParts.push(memoryDate.format(n.created));
+      if (n.reads > 0) metaParts.push(`已召回 ${n.reads} 次`);
+      if (n.pinned) metaParts.push("✦ 长期保留");
+      if (n.superseded || expired) metaParts.push("历史版本");
+      else if (n.expires > 0) metaParts.push("有效期至 " + memoryDate.format(n.expires));
+      if (n.disputed) metaParts.push("⚠ 待确认");
+    }
+    $("star-detail-meta").textContent = metaParts.join(" · ");
+
+    const body = $("star-detail-body");
+    if (n.kind === "memory") {
+      body.hidden = false;
+      body.textContent = n.content;
+    } else if (n.kind === "person") {
+      body.hidden = false;
+      body.textContent = "已核验的跨渠道管理员主体。点击下方星团或记忆节点可快速穿梭查看。";
+    } else {
+      body.hidden = true;
+      body.textContent = "";
+    }
+
+    const linksWrap = $("star-detail-links-wrap");
+    const linksBox = $("star-detail-links");
+    linksBox.replaceChildren();
+    if (neighbors.length) {
+      linksWrap.hidden = false;
+      for (const { node: nb, edge } of neighbors.slice(0, 18)) {
+        const prefix = edge.kind === "evolved" ? "↺ " : edge.kind === "derived" ? "◈ " : edge.kind === "related" ? "≈ " : "· ";
+        const chip = node("button", prefix + nb.label, "star-link-chip");
+        chip.type = "button";
+        chip.title = (edge.label || "") + (nb.content ? " · " + nb.content : "");
+        chip.onclick = () => ensureStarGraph()?.selectNode(nb.id, true);
+        linksBox.append(chip);
+      }
+    } else {
+      linksWrap.hidden = true;
+    }
+
+    const provWrap = $("star-detail-prov-wrap");
+    const provList = $("star-detail-prov");
+    provList.replaceChildren();
+    if (n.kind === "memory") {
+      const rows = [
+        ["编号", n.id], ["上一版", n.previous], ["关系方", n.other],
+        ["窗口", n.window], ["来源", n.source],
+      ].filter(([, v]) => Boolean(v));
+      provWrap.hidden = !rows.length;
+      for (const [k, v] of rows) {
+        const dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = k;
+        dd.textContent = v;
+        provList.append(dt, dd);
+      }
+    } else {
+      provWrap.hidden = true;
+    }
+
+    const actions = $("star-detail-actions");
+    actions.replaceChildren();
+    if (n.kind === "memory" && memoryBound) {
+      const entry = {
+        ID: n.id, Content: n.content, Kind: n.category || "person",
+        Previous: n.previous || "", Window: n.window || "", Source: n.source || "",
+        Other: n.other || "", Level: n.level, Created: n.created || 0,
+        Expires: n.expires || 0, Pinned: Boolean(n.pinned), Disputed: Boolean(n.disputed),
+      };
+      const expired = entry.Expires > 0 && entry.Expires <= Date.now();
+      const shareable = entry.Level === 4 && entry.Window.startsWith("webui:") &&
+        /^(我)?(喜欢|爱喝|不喜欢|偏好)[一-龥a-zA-Z ]{1,16}$/.test(entry.Content);
+      if (!entry.Previous && !expired && !entry.Disputed && !n.superseded && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
+        const btn = node("button", shareable ? "授权社交使用" : "收回至私聊");
+        btn.type = "button";
+        btn.onclick = async () => {
+          if (!confirm(shareable ? "允许在你参与的群聊中使用这条偏好？" : "将这条偏好收回至管理员私聊，并清理相关窗口的旧上下文？")) return;
+          const request = memoryRequest;
+          try {
+            await api("/api/memory/change", {
+              method: "POST", headers: { "X-Wxagd-Action": "memory", "Content-Type": "application/json" },
+              body: JSON.stringify({ action: shareable ? "share" : "restrict", id: entry.ID, confirm: entry.ID }),
+            });
+            if (request === memoryRequest) refreshMemoryView();
+          } catch (err) { showToast(err.message, true); }
+        };
+        actions.append(btn);
+      }
+      if (entry.Level === 4) {
+        for (const [action, label] of [["correct", "更正"], ["forget", "遗忘"]]) {
+          if (action === "correct" && (expired || n.superseded)) continue;
+          const btn = node("button", label, action === "forget" ? "memory-forget" : "");
+          btn.type = "button";
+          btn.onclick = () => editMemory(action, entry);
+          actions.append(btn);
+        }
+      }
+    }
+    actions.hidden = !actions.childElementCount;
+  }
+
+  function renderMemorySummary({ bound, aliases, pendingResets }, pending, pairs, paired, request) {
+    memoryBound = Boolean(bound);
+    $("owner-pairs").replaceChildren();
+    for (const pair of pairs || []) {
+      const label = paired ? "拆分身份" : "合并本人身份";
+      const btn = node("button", label + " · " + pair[1] + " / " + pair[3]);
+      btn.onclick = async () => {
+        if (!currentOverview?.paused) return showToast("请先在顶部暂停自动回复", true);
+        if (!confirm(label + "？请核实这两个私聊账号均属于本人。\nNative " + pair[0] + " / " + pair[1] + "\nOC " + pair[2] + " / " + pair[3] + "\n清理相关会话上下文和待整理样本，历史事实保留原归属。拆分后共享事实暂停使用，重新合并同一对身份可恢复访问。")) return;
+        btn.disabled = true;
+        try {
+          await adminPost("memory/pair", { action: paired ? "split" : "link", pair });
+          if (request === memoryRequest) refreshMemoryView();
+        } catch (err) { btn.disabled = false; showToast(err.message, true); }
+      };
+      $("owner-pairs").append(btn);
+    }
+    $("memory-scope").className = "badge" + (bound ? " badge-ok" : "");
+    $("memory-scope").textContent = bound ? "公开与本人记录" : "仅公开记录";
+    $("memory-pending").textContent = pending + " 条";
+    $("memory-resets").textContent = pendingResets + " 个";
+    $("memory-owner").textContent = bound
+      ? ["Native 与 OC 管理员身份已核验", ...(aliases || [])].join(" · ")
+      : "核验 Native 与 OC 管理员绑定后，可管理本人私密记忆。";
+    $("memory-add").hidden = !bound;
+  }
+
+  function setMemoryView(mode, load = true) {
+    memoryViewMode = mode === "list" ? "list" : "graph";
+    const isGraph = memoryViewMode === "graph";
+    $("memory-view-graph").classList.toggle("active", isGraph);
+    $("memory-view-list").classList.toggle("active", !isGraph);
+    $("memory-view-graph").setAttribute("aria-selected", String(isGraph));
+    $("memory-view-list").setAttribute("aria-selected", String(!isGraph));
+    $("memory-graph-panel").hidden = !isGraph;
+    $("memory-list-panel").hidden = isGraph;
+    $("memory-form").hidden = isGraph;
+    const g = ensureStarGraph();
+    if (g) g.setVisible(isGraph && !$("tab-memory").classList.contains("hidden"));
+    if (load) refreshMemoryView();
+  }
 
   function editMemory(action, entry = {}) {
     const removing = action === "forget";
@@ -474,12 +663,13 @@
         if (request !== memoryRequest) return;
         showToast(removing ? "记忆已遗忘" : "记忆已保存");
         $("memory-query").value = "";
-        loadMemory(0);
+        $("memory-dialog").close();
+        refreshMemoryView();
       } catch (err) {
         if (request !== memoryRequest || editor.onsubmit !== handler) return;
         $("memory-error").textContent = err.message;
         submit.disabled = false;
-        if (err.status === 409) { loadMemory(0); showToast(err.message, true); }
+        if (err.status === 409) { refreshMemoryView(); showToast(err.message, true); }
       }
     };
     $("memory-dialog").showModal();
@@ -507,6 +697,10 @@
     $("memory-editor").onsubmit = null;
     $("memory-content").value = "";
     $("memory-add").hidden = $("memory-pager").hidden = true;
+    $("star-inspector").hidden = true;
+    $("star-empty").hidden = true;
+    $("star-search-meta").hidden = true;
+    if (starGraph) starGraph.setVisible(false);
     for (const id of ["memory-list", "owner-pairs", "memory-owner", "memory-status", "memory-preview", "memory-error"]) $(id).replaceChildren();
     for (const id of ["memory-scope", "memory-pending", "memory-resets"]) $(id).textContent = "—";
     $("memory-scope").className = "badge";
@@ -567,37 +761,41 @@
     return row;
   }
 
+  async function loadMemoryGraph() {
+    const request = ++memoryRequest;
+    $("star-empty").hidden = false;
+    $("star-empty").textContent = "正在点亮记忆星图…";
+    const g = ensureStarGraph();
+    if (g) g.setVisible(true);
+    try {
+      const { graph, pending, pairs, paired } = await api("/api/memory/graph", { method: "POST", body: "{}" });
+      if (request !== memoryRequest) return;
+      renderMemorySummary(graph, pending, pairs, paired, request);
+      const count = (graph.nodes || []).length;
+      $("star-empty").hidden = count > 0;
+      if (!count) $("star-empty").textContent = "当前范围内暂无记忆星点，新增一条私密记忆试试吧。";
+      if (g) {
+        g.setData(graph, true);
+        if (g.selectedId) g.selectNode(g.selectedId, false);
+        else $("star-inspector").hidden = true;
+      }
+    } catch (err) {
+      if (request !== memoryRequest) return;
+      $("star-empty").hidden = false;
+      $("star-empty").textContent = err.message;
+    }
+  }
+
   async function loadMemory(offset, query = $("memory-query").value.trim()) {
-    clearMemory();
-    const request = memoryRequest;
+    const request = ++memoryRequest;
+    $("memory-status").className = "";
     $("memory-status").textContent = "正在读取记忆…";
     try {
       const {center, pending, pairs, paired} = await api("/api/memory", {method: "POST", body: JSON.stringify({query, offset})});
       if (request !== memoryRequest) return;
-      for (const pair of pairs || []) {
-        const label = paired ? "拆分身份" : "合并本人身份";
-        const btn = node("button", label + " · " + pair[1] + " / " + pair[3]);
-        btn.onclick = async () => {
-          if (!currentOverview?.paused) return showToast("请先在顶部暂停自动回复",true);
-          if (!confirm(label + "？请核实这两个私聊账号均属于本人。\nNative " + pair[0] + " / " + pair[1] + "\nOC " + pair[2] + " / " + pair[3] + "\n清理相关会话上下文和待整理样本，历史事实保留原归属。拆分后共享事实暂停使用，重新合并同一对身份可恢复访问。")) return;
-          btn.disabled = true;
-          try {
-            await adminPost("memory/pair",{action:paired ? "split" : "link",pair});
-            if (request === memoryRequest) loadMemory(0);
-          } catch (err) { btn.disabled = false; showToast(err.message,true); }
-        };
-        $("owner-pairs").append(btn);
-      }
+      renderMemorySummary({ bound: center.Bound, aliases: center.Aliases, pendingResets: center.PendingResets }, pending, pairs, paired, request);
       memoryOffset = offset;
       memoryQuery = query;
-      $("memory-scope").textContent = center.Bound ? "公开与本人记录" : "仅公开记录";
-      if (center.Bound) $("memory-scope").classList.add("badge-ok");
-      $("memory-pending").textContent = pending + " 条";
-      $("memory-resets").textContent = center.PendingResets + " 个";
-      $("memory-owner").textContent = center.Bound
-        ? ["Native 与 OC 管理员身份已核验", ...(center.Aliases || [])].join(" · ")
-        : "核验 Native 与 OC 管理员绑定后，可管理本人私密记忆。";
-      $("memory-add").hidden = !center.Bound;
       const entries = center.Entries || [];
       $("memory-status").textContent = entries.length ? "" : query ? "没有匹配的记录，请尝试其他关键词。" : "当前范围内暂无记忆。";
       $("memory-list").replaceChildren(...entries.map(entry => memoryRow(entry, center.Bound)));
@@ -610,6 +808,38 @@
       $("memory-status").className = "error";
       $("memory-status").textContent = err.message;
     }
+  }
+  $("memory-view-graph").onclick = () => setMemoryView("graph", true);
+  $("memory-view-list").onclick = () => setMemoryView("list", true);
+  $("star-inspector-close").onclick = () => ensureStarGraph()?.selectNode(null, false);
+  $("star-zoom-in").onclick = () => ensureStarGraph()?.zoomBy(1.25);
+  $("star-zoom-out").onclick = () => ensureStarGraph()?.zoomBy(0.8);
+  $("star-fit").onclick = () => ensureStarGraph()?.fitToView(true);
+  $("star-relayout").onclick = () => ensureStarGraph()?.relayout();
+  const runStarSearch = (focus) => {
+    const g = ensureStarGraph();
+    if (!g) return;
+    const q = $("star-search").value.trim();
+    const hits = g.setSearch(q, focus);
+    const meta = $("star-search-meta");
+    if (!q) {
+      meta.hidden = true;
+    } else {
+      meta.hidden = false;
+      meta.textContent = hits ? `命中 ${hits} 颗星点` : "未找到匹配星点";
+    }
+  };
+  $("star-search-form").onsubmit = (e) => { e.preventDefault(); runStarSearch(true); };
+  $("star-search").oninput = () => runStarSearch(false);
+  for (const pill of all("[data-star-filter]")) {
+    pill.onclick = () => {
+      for (const p of all("[data-star-filter]")) p.classList.toggle("active", p === pill);
+      const g = ensureStarGraph();
+      if (!g) return;
+      g.setFilter(pill.dataset.starFilter);
+      runStarSearch(false);
+      g.fitToView(true);
+    };
   }
   $("memory-form").onsubmit = event => { event.preventDefault(); loadMemory(0); };
   function pageMemory(step) {
@@ -846,8 +1076,9 @@
     if (name === "tasks") loadTasks();
     clearActivity();
     if (name === "activity") loadActivity();
-    if (name === "memory") loadMemory(0);
-    else clearMemory();
+    if (name === "memory") {
+      setMemoryView(memoryViewMode, false);
+    } else clearMemory();
     for (const btn of all(".tab")) {
       const active = btn.dataset.tab === name;
       btn.classList.toggle("active", active);
@@ -862,6 +1093,11 @@
       $("tab-" + btn.dataset.tab).classList.toggle("hidden", !active);
     }
     window.scrollTo(0, 0);
+    if (name === "memory") {
+      const g = ensureStarGraph();
+      if (g) g.setVisible(memoryViewMode === "graph");
+      refreshMemoryView();
+    }
     if (name === "overview") loadOverview();
     if (name === "proactive") loadChats();
     if (name === "config") {
