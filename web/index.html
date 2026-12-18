@@ -27,7 +27,7 @@
       <nav aria-label="主导航">
         <button class="tab active" data-tab="overview" aria-current="page"><b>01</b>系统总览</button>
         <button class="tab" data-tab="proactive"><b>02</b>主动发言</button>
-        <button class="tab" data-tab="config"><b>03</b>系统配置</button>
+        <button class="tab" data-tab="config"><b>03</b>Agent 设置</button>
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
         <button class="tab" data-tab="activity"><b>05</b>流水与审计</button>
         <button class="tab" data-tab="tasks"><b>06</b>定时任务</button>
@@ -111,6 +111,13 @@
           </div>
           <div id="proactive-result" class="hidden" role="status"></div>
         </form>
+        <div id="preset-editor" hidden>
+                <div class="row field row-stacked">
+                  <label for="cfg-presets">发消息预设</label>
+                  <textarea id="cfg-presets" hidden rows="4" data-pairs data-kv-key="预设名称（如 早安问候）" data-kv-val="给 Agent 的提示词" data-kv-add="添加预设" data-path="pipeline.presets" data-default=""></textarea>
+                </div>
+          <button id="save-presets" type="button">保存预设</button>
+        </div>
       </section>
       <section id="tab-memory" class="tab-panel hidden">
         <header class="heading">
@@ -301,12 +308,12 @@
         <p id="cleanup-report" role="status"></p>
       </section>
       <section id="tab-config" class="tab-panel hidden">
-        <header class="heading"><div><small>03 / Settings</small><h1>系统配置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>
+        <header class="heading"><div><small>03 / Settings</small><h1>Agent 设置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>
         <form id="config-form">
           <div class="settings">
             <nav class="categories" aria-label="配置分区">
-              <button type="button" data-group="0">Agent 人格</button>
-              <button type="button" data-group="1">管理员身份</button>
+              <button type="button" data-group="0">Agent 人格设定</button>
+              <button type="button" data-group="1">管理员</button>
               <button type="button" data-group="2">回复范围</button>
               <button type="button" data-group="3">聊天方式</button>
               <button type="button" data-group="4">运行与限流</button>
@@ -315,24 +322,21 @@
             <div id="sections">
               <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
               <section id="group-0">
-                <h2>Agent 人格</h2>
+                <h2>Agent 人格设定</h2>
                 <div class="row field">
-                  <label for="cfg-persona-prompt">全局人格系统提示词</label>
+                  <label for="cfg-persona-prompt">希望 Agent 怎么说话、做事？</label>
                   <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
                 </div>
-                <div class="row field row-stacked">
-                  <label for="cfg-presets">主动发言预设</label>
-                  <textarea id="cfg-presets" hidden rows="4" data-pairs data-kv-key="预设名称（如 早安问候）" data-kv-val="给 Agent 的提示词" data-kv-add="添加预设" data-path="pipeline.presets" data-default=""></textarea>
-                </div>
+
                 <div class="row field row-stacked">
                   <label for="cfg-commands">自定义快捷指令</label>
                   <textarea id="cfg-commands" hidden rows="4" data-pairs data-kv-key="指令（如 /hours）" data-kv-val="固定回复内容" data-kv-add="添加指令" data-path="pipeline.commands" data-default=""></textarea>
                 </div>
               </section>
               <section id="group-1">
-                <h2>管理员身份</h2>
+                <h2>管理员</h2><p>管理员私聊可使用高权限功能。只想允许好友聊天，请到「回复范围」添加。</p>
                 <div class="row field">
-                  <label for="cfg-admin-native">native 管理员 ID（每行或逗号分隔）</label>
+                  <label for="cfg-admin-native">微信管理员</label>
                   <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_admin">
                 </div>
                 <div class="binding"><strong>Weixin OC</strong><p id="oc-binding">扫码登录后自动绑定管理员，仅支持本人私聊。</p></div>

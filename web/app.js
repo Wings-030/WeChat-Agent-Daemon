@@ -1407,8 +1407,8 @@
   };
   const builtins = Object.fromEntries(all("#preset-list button").map(b => [b.textContent,b.dataset.preset]));
   $("manage-presets").onclick = () => {
-    openTab("config");
-    selectGroup(0);
+    $("preset-editor").hidden = !$("preset-editor").hidden;
+    if ($("preset-editor").hidden) return;
     const target = $("cfg-presets").closest(".row")?.querySelector(".kv-editor input, .kv-add");
     if (target) target.focus();
   };
@@ -1473,7 +1473,21 @@
   });
 
   const form = $("config-form");
-  const fields = all("[data-path]");
+  const fields = all("#config-form [data-path]");
+  $("save-presets").onclick = async () => {
+    const field = $("cfg-presets");
+    $("save-presets").disabled = true;
+    try {
+      const presets = readPairs(field);
+      const {config} = await api("/api/config");
+      config.pipeline.presets = presets;
+      await api("/api/config",{method:"PUT",body:JSON.stringify({config})});
+      renderPresets(presets);
+      $("preset-editor").hidden = true;
+      showToast("预设已保存");
+    } catch(e) { showToast(e.message,true); }
+    finally { $("save-presets").disabled = false; }
+  };
   const baseline = new Map();
   const groups = all("#sections section");
   const categories = all("[data-group]");
@@ -1707,7 +1721,7 @@
     hint.hidden = !hint.textContent;
   }
 
-  for (const field of fields) {
+  for (const field of [...fields,$("cfg-presets")]) {
     const row = field.closest(".row");
     const reset = document.createElement("button");
     reset.type = "button";
@@ -1790,7 +1804,7 @@
 
   function setOwner(id) {
     owner = id || "";
-    $("oc-binding").textContent = owner ? "已绑定管理员 " + owner + "，仅支持本人私聊。"
+    $("oc-binding").textContent = owner ? "已绑定管理员，仅支持本人私聊。"
       : "请在系统总览扫码登录，自动绑定扫码者为管理员。";
     if (channel.value === "weixinoc") updateRecipient();
   }
@@ -1802,6 +1816,7 @@
     if (access.group_mode === "probability") access.probability_reply.enabled = true;
     access.probability_reply.probability = Number((access.probability_reply.probability * 100).toPrecision(12));
     renderPresets(config.pipeline.presets);
+    if ($("preset-editor").hidden) assign($("cfg-presets"),config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;
     setOwner(ids?.length === 1 ? ids[0] : "");
     $("model").textContent = config.runtime.agy.default_model || "—";
@@ -1850,6 +1865,7 @@
       }
       return;
     }
+    if (changes.includes($("cfg-admin-native")) && !confirm("管理员可通过私聊使用高权限功能。移除后将失去该权限。确认保存管理员名单？")) return;
     if (changes.some(f=>f.dataset.path.startsWith("access.")) && !confirm($("scope-summary").textContent + "。确认修改回复规则？")) return;
     saving = true;
     updateForm();
