@@ -93,3 +93,29 @@ func TestManageTask(t *testing.T) {
 		t.Fatal("deleted task exists")
 	}
 }
+
+func TestRunOnceEarly(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Date(2026, 1, 4, 23, 30, 0, 0, time.UTC)
+	task, err := s.CreateTask(ctx, scheduler.Target{}, "check", "2026-01-05T09:15:00+08:00", "", now)
+	if err != nil || task.Next != now.Add(105*time.Minute).UnixMilli() {
+		t.Fatal(task, err)
+	}
+	if err = s.ManageTask(ctx, task.ID, "run"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ManageTask(ctx, task.ID, "run"); err == nil {
+		t.Fatal("duplicate trigger")
+	}
+	if x, err := s.ClaimTask(ctx, now); err != nil || x == nil {
+		t.Fatal(x, err)
+	}
+	if x, err := s.ClaimTask(ctx, time.UnixMilli(task.Next)); err != nil || x != nil {
+		t.Fatal(x, err)
+	}
+}
