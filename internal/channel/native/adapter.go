@@ -1460,12 +1460,23 @@ func decodeSendIntent(raw []byte) mcp.SendResult {
 		MessageID string `json:"messageId"`
 		Status    string `json:"status"`
 		State     string `json:"state"`
+		Result    struct {
+			MessageID string `json:"messageId"`
+		} `json:"result"`
 	}
 	if json.Unmarshal(raw, &intent) != nil || (intent.ID == "" && intent.MessageID == "") {
 		return mcp.SendResult{Status: "unknown"}
 	}
 	if intent.Status == "" {
 		intent.Status = intent.State
+	}
+	// Media jobs report "available" once delivered; nested result.messageId
+	// carries the WeChat message id for sticker and batch sends.
+	if intent.Status == "available" {
+		intent.Status = "succeeded"
+	}
+	if intent.MessageID == "" {
+		intent.MessageID = intent.Result.MessageID
 	}
 	return mcp.SendResult{MessageID: intent.MessageID, TaskID: intent.ID, Status: intent.Status}
 }

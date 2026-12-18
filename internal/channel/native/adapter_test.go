@@ -718,3 +718,30 @@ func TestDownloadMessageMediaUsesUpstreamAssetContract(t *testing.T) {
 		}
 	})
 }
+
+func TestStickerSendAvailableJobIsConfirmed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/a/sends":
+			if r.Header.Get("Idempotency-Key") == "" {
+				t.Error("missing idempotency key")
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"job-s","state":"queued"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/a/sends/job-s":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":{"code":"not_found"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/a/media-jobs/job-s":
+			io.WriteString(w, `{"id":"job-s","accountId":"a","kind":"sticker_send","state":"available","result":{"messageId":"m-1","serverAcceptance":"accepted"}}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{Enabled: true, AccountID: "a", BaseURL: srv.URL}})
+	res, err := a.SendSticker(t.Context(), mcp.SendStickerRequest{ChatID: "wxid_x", SourceKind: "saved", StickerID: "s1"})
+	if err != nil || res.Status != "succeeded" || res.MessageID != "m-1" {
+		t.Fatalf("sticker send: %+v %v", res, err)
+	}
+}
