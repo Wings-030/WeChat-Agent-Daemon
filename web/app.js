@@ -332,6 +332,7 @@
 
   const nativePanel = window.nativePanel({
     post: adminPost, node, stateLabel, actionLabel, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
+    replySettings() { openTab("config"); selectGroup(2); },
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
