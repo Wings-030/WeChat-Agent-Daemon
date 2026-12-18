@@ -278,3 +278,12 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .quota-row .low b { color: var(--danger); }
 .quota-row .low progress { accent-color: var(--danger); }
 @media (max-width: 960px) { .quota-row { grid-template-columns: 1fr 1fr; } .quota-row h3 { grid-column: 1/-1; } }
+
+.ops-toolbar { display: flex; gap: 12px; flex-wrap: wrap; border-top: 2px solid; padding: 22px 0; }
+.ops-toolbar select { width: auto; max-width: 100%; }
+.ops-row { display: grid; grid-template-columns: minmax(134px, 20%) minmax(0, 1fr) minmax(0, 23%); align-items: baseline; gap: 16px; border-bottom: 1px solid var(--line); padding: 20px 0; overflow-wrap: anywhere; }
+.ops-row time { font: 12px var(--mono); color: var(--dim); }
+.ops-row code { text-align: right; }
+.ops-row p { white-space: pre-wrap; margin-top: 4px; }
+@media (max-width: 800px) { aside nav { flex-wrap: wrap; } aside nav .tab { width: 33.333%; padding: 6px 2px; font-size: 13px; } }
+@media (max-width: 620px) { .ops-row { grid-template-columns: 1fr auto; gap: 6px; } .ops-row > div { grid-area: 2/1/3/-1; } .ops-row code { max-width: 140px; } }

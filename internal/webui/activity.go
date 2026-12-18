@@ -1,0 +1,85 @@
+package webui
+
+import (
+	"net/http"
+	"time"
+	"wechat-agent-daemon/internal/logging"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
+)
+
+type activityRow struct {
+	When                time.Time
+	Name, Detail, State string
+}
+
+func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != "GET" || s.store == nil {
+		writeJSONError(w, 405, "不可用")
+		return
+	}
+	q := r.URL.Query()
+	ctx := r.Context()
+	cfg := s.cfgMgr.Get()
+	filter := logging.NewSecretRegistry(cfg.Secrets()...)
+	var rows []activityRow
+	fail := func() { writeJSONError(w, 503, "记录暂不可用") }
+	switch q.Get("view") {
+	case "messages":
+		ch, chat := q.Get("channel"), q.Get("chat")
+		cs, err := s.store.GetChatSession(ctx, ch, chat)
+		if err != nil {
+			writeJSONError(w, 404, "未找到会话")
+			return
+		}
+		logs, err := s.store.ListRecentChatLogs(ctx, ch, chat, 50)
+		if err != nil {
+			fail()
+			return
+		}
+		private := cs.Profile == string(runtime.ProfileAdminPrivate) && runtime.DetermineProfile(cfg.Admins, ch, chat, false) == runtime.ProfileAdminPrivate
+		for i := len(logs) - 1; i >= 0; i-- {
+			l := logs[i]
+			body := "正文受限"
+			if private && memory.SafeInput(l.Content) {
+				body = filter.Redact(l.Content)
+			}
+			rows = append(rows, activityRow{l.OccurredAt, l.MsgType, body, l.Direction})
+		}
+	case "memory":
+		if s.memory == nil {
+			fail()
+			return
+		}
+		entries, err := s.memory.ListAudit(ctx, memory.AdminPrivateAccess("webui"), 100)
+		if err != nil {
+			fail()
+			return
+		}
+		for _, e := range entries {
+			rows = append(rows, activityRow{e.CreatedAt, e.Action, "记忆操作", e.MemoryID})
+		}
+	case "tools", "denied":
+		decision := ""
+		if q.Get("view") == "denied" {
+			decision = "denied"
+		}
+		entries, err := s.store.ListAuditLogs(ctx, 100, decision)
+		if err != nil {
+			fail()
+			return
+		}
+		for _, e := range entries {
+			rows = append(rows, activityRow{e.CreatedAt, filter.Redact(e.ToolName), filter.Redact(e.Channel + " · " + e.ChatID + " · " + e.Reason + " · " + (time.Duration(e.DurationMS) * time.Millisecond).String()), e.Decision})
+		}
+	default:
+		writeJSONError(w, 400, "无效视图")
+		return
+	}
+	if s.cfgMgr.Get() != cfg {
+		fail()
+		return
+	}
+	writeJSON(w, 200, map[string]any{"rows": rows})
+}
