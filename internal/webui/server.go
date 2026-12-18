@@ -27,6 +27,7 @@ import (
 	"wechat-agent-daemon/internal/channel/weixinoc"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/ops"
 	"wechat-agent-daemon/internal/pipeline"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
@@ -417,6 +418,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"weixinocEnabled": ocEnabled,
 		"activeSessions":  activeSessions,
 		"monitor":         monitor,
+		"alerts":          ops.Alerts(chStatuses, monitor, cfg.Channels.Native.Enabled, cfg.Channels.WeixinOC.Enabled),
 		"memoryCount":     memoryCount,
 		"uptimeSeconds":   int64(time.Since(s.startedAt).Seconds()),
 		"channels":        chStatuses,

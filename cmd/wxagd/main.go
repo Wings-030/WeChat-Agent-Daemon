@@ -21,6 +21,7 @@ import (
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/media"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/ops"
 	"wechat-agent-daemon/internal/pipeline"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/runtime/agy"
@@ -43,6 +44,7 @@ func main() {
 
 func run() error {
 	configPath := flag.String("config", "configs/config.yaml", "path to YAML configuration file")
+	exitAlert := flag.Bool("notify-exit", false, "systemd ExecStopPost failure notification")
 	restore := flag.String("restore-backup", "", "offline restore from a local snapshot ID")
 	checkConfig := flag.Bool("check-config", false, "validate configuration and exit")
 	showVersion := flag.Bool("version", false, "print build version and exit")
@@ -51,6 +53,15 @@ func run() error {
 	smokeChat := flag.String("smoke-chat", "smoke-test-chat", "chat ID for -smoke-prompt")
 	smokeModel := flag.String("smoke-model", "", "override model ID for -smoke-prompt (defaults to runtime.agy.default_model)")
 	flag.Parse()
+	endpoint := os.Getenv("WXAGD_ALERT_URL")
+	os.Unsetenv("WXAGD_ALERT_URL")
+	if *exitAlert {
+		result := os.Getenv("SERVICE_RESULT")
+		if result == "" || result == "success" {
+			return nil
+		}
+		return ops.Notify(context.Background(), endpoint, "守护进程异常退出")
+	}
 
 	if *showVersion {
 		fmt.Printf("wxagd %s (commit %s, built %s)\n", version, commit, buildTime)
@@ -296,6 +307,10 @@ func run() error {
 		}
 	}()
 	defer func() { stopBackups(); <-backupDone }()
+	go ops.Watch(ctx, logger, endpoint, func() []string {
+		c := cfgMgr.Get().Channels
+		return ops.Alerts(chRegistry.Statuses(), pipeEngine.Monitor(), c.Native.Enabled, c.WeixinOC.Enabled)
+	})
 	var webSrv *webui.Server
 	if cfg.WebUI.Enabled {
 		webSrv = webui.NewServer(webui.Options{
