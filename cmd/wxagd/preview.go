@@ -779,3 +779,7 @@ func runPreview(ctx context.Context, listenAddr, adminToken string) error {
 	env.Logger.Info("wxagd test preview stopped")
 	return nil
 }
+
+func (*previewRuntime) Draft(context.Context, string, string, string) (string, error) {
+	return "这是本地预览草稿，不会发送到微信。", nil
+}
