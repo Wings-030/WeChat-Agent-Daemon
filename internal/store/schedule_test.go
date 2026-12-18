@@ -55,3 +55,41 @@ func TestScheduleRestart(t *testing.T) {
 		t.Fatal(list, err)
 	}
 }
+
+func TestManageTask(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	task, err := s.CreateTask(ctx, scheduler.Target{}, "check", "", "0 * * * *", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := func(name string) {
+		if err := s.ManageTask(ctx, task.ID, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	action("pause")
+	if x, err := s.ClaimTask(ctx, now.Add(2*time.Hour)); err != nil || x != nil {
+		t.Fatal(x, err)
+	}
+	action("resume")
+	action("run")
+	if x, err := s.ClaimTask(ctx, now); err != nil || x == nil {
+		t.Fatal(err)
+	}
+	if err = s.FinishTask(ctx, task.ID, "completed"); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := s.TaskRuns(ctx, task.ID); err != nil || len(runs) != 1 || runs[0].Status != "completed" {
+		t.Fatal(runs, err)
+	}
+	action("delete")
+	if s.TaskExists(ctx, task.ID) {
+		t.Fatal("deleted task exists")
+	}
+}
