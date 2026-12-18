@@ -204,6 +204,11 @@ func (s *Store) getEmbedder() Embedder {
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS derivations(
+ parent TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ child TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ PRIMARY KEY(parent,child));
+CREATE INDEX IF NOT EXISTS derivations_child ON derivations(child);
 CREATE TABLE IF NOT EXISTS disputes(
  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  window TEXT NOT NULL, source_id TEXT NOT NULL, claim TEXT NOT NULL, created_ms INTEGER NOT NULL,
@@ -526,6 +531,20 @@ INSERT INTO memories (
 		return Memory{}, fmt.Errorf("memory: insert memory: %w", err)
 	}
 
+	if e := req.Evidence; e != nil {
+		for _, parent := range e.Parents {
+			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO derivations(parent,child)
+ SELECT m.id,? FROM memories m JOIN evidence e ON e.memory_id=m.id
+ WHERE m.id=? AND m.scope=? AND e.person=? AND e.source_id<>'' AND e.person=?
+ AND NOT(e.window=? AND e.source_id=?)`+versionFilter(false), id, parent, req.Scope, e.Person, access.person, e.Window, e.Source, nowMS)
+			if err != nil {
+				return Memory{}, err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return Memory{}, ErrScopeForbidden
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO memories_fts (memory_id, scope, search_tokens)
 VALUES (?, ?, ?)`,
@@ -590,6 +609,7 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE affected(id) AS (
  SELECT id FROM memories WHERE id=?
+ UNION SELECT d.child FROM affected a JOIN derivations d ON d.parent=a.id
  UNION SELECT e.previous FROM affected a JOIN evidence e ON e.memory_id=a.id WHERE e.previous<>''
  UNION SELECT e.memory_id FROM affected a JOIN evidence e ON e.previous=a.id
  UNION SELECT d.memory_id FROM affected a JOIN evidence e ON e.memory_id=a.id
@@ -801,7 +821,13 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 // Apply validity before ranking and limiting, including vector-only candidates.
 func versionFilter(history bool) string {
 	predicate := " NOT EXISTS"
-	prefix := " AND NOT EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)"
+	prefix := ` AND NOT EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
+ AND NOT EXISTS(WITH RECURSIVE ancestors(id) AS (
+ SELECT parent FROM derivations WHERE child=m.id
+ UNION SELECT d.parent FROM derivations d JOIN ancestors a ON d.child=a.id)
+ SELECT 1 FROM ancestors a JOIN evidence p ON p.memory_id=a.id
+ WHERE (p.expires>0 AND p.expires<=unixepoch('subsec')*1000)
+ OR EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=a.id))`
 	if history {
 		predicate = " EXISTS"
 		prefix = ""

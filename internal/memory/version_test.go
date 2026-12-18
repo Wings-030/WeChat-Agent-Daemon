@@ -130,3 +130,56 @@ func TestOppositePreference(t *testing.T) {
 		t.Fatal(blocked, err)
 	}
 }
+
+func TestDerivedForget(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a := Audience{Person: "a", Window: "dm", Source: "1"}
+	first, err := s.Remember(ctx, a, "旅行上海")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Source = "2"
+	keep, err := s.Remember(ctx, a, "旅行杭州")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Source = "3"
+	other := a
+	other.Person = "b"
+	if _, err = s.Derive(ctx, other, "旅行摘要", []string{first.ID}); !errors.Is(err, ErrScopeForbidden) {
+		t.Fatal(err)
+	}
+	summary, err := s.Derive(ctx, a, "旅行摘要", []string{first.ID, keep.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Source = "4"
+	if _, err = s.Derive(ctx, a, "旅行计划", []string{summary.ID}); err != nil {
+		t.Fatal(err)
+	}
+	a.Source = "5"
+	if _, err = s.Correct(ctx, a, first.ID, "旅行北京"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Search(ctx, a.Access(), SearchRequest{Query: "旅行"})
+	if err != nil || len(r.Hits) != 2 {
+		t.Fatal(r, err)
+	}
+	if err = s.Delete(ctx, a.Access(), first.ID, a.Person); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"1", "3", "4", "5"} {
+		if ok, err := s.Forgotten(ctx, a.Window, source); !ok || err != nil {
+			t.Fatal(source, err)
+		}
+	}
+	r, err = s.Search(ctx, a.Access(), SearchRequest{Query: "旅行"})
+	if err != nil || len(r.Hits) != 1 || r.Hits[0].Memory.ID != keep.ID {
+		t.Fatal(r, err)
+	}
+}
