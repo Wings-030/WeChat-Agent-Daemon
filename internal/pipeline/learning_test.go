@@ -9,17 +9,65 @@ import (
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
 type flakyClassifier struct{ calls []string }
 
-func (f *flakyClassifier) SelectFacts(_ context.Context, texts []string) (map[int]string, error) {
+func (f *flakyClassifier) SelectFacts(_ context.Context, texts []string) ([]runtime.MemoryFact, error) {
 	f.calls = append(f.calls, texts[0])
 	if len(f.calls) == 1 {
 		return nil, errors.New("temporary error")
 	}
 	return nil, nil
+}
+
+type factClassifier struct{ texts []string }
+
+func (f *factClassifier) SelectFacts(_ context.Context, texts []string) ([]runtime.MemoryFact, error) {
+	f.texts = texts
+	return []runtime.MemoryFact{
+		{Index: 0, Kind: "person", Content: "Master 喜欢喝乌龙茶", Importance: 0.6, Confidence: 0.8, Sources: []int{0}},
+		{Index: 99, Kind: "person", Content: "越界引用不应入库", Sources: []int{99}},
+	}, nil
+}
+
+func TestLearningStoresStructuredFactWithBothSides(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m, err := memory.Open(ctx, ":memory:", memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "bot"
+	cfg.Access.DMMode = "open"
+	cfg.Pipeline.MemoryDMRounds = 1
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Memory: m})
+	defer e.Close()
+	if err = db.EnqueueSample(ctx, store.Sample{Channel: "native", Account: "bot", Window: memory.Window("native", "bot", "alice"), Chat: "alice", Sender: "alice", Message: "m1", Body: "我最喜欢喝乌龙茶了", Reply: "记住啦"}); err != nil {
+		t.Fatal(err)
+	}
+	f := &factClassifier{}
+	if err = e.learn(ctx, f, false, map[string]time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.texts) != 1 || !strings.Contains(f.texts[0], "乌龙茶") || !strings.Contains(f.texts[0], "记住啦") {
+		t.Fatalf("classifier should see both sides of the exchange: %v", f.texts)
+	}
+	if n, err := m.Count(ctx); err != nil || n != 1 {
+		t.Fatalf("expected one stored fact (the out-of-range proposal must be dropped), got %d %v", n, err)
+	}
+	if n, err := db.PendingLearning(ctx); err != nil || n != 0 {
+		t.Fatalf("sample should be completed: %d %v", n, err)
+	}
 }
 
 func TestLearningSkipsFailedWindowUntilCooldownExpires(t *testing.T) {

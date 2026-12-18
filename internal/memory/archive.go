@@ -11,7 +11,7 @@ func (s *Store) ArchiveDuplicates(ctx context.Context) error {
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `WITH candidates AS (
  SELECT m.id,e.previous,lag(m.id) OVER (PARTITION BY m.scope,e.person,e.window,e.kind,e.level,m.content ORDER BY m.created_at_ms,m.id) AS older
- FROM memories m JOIN evidence e ON m.id=e.memory_id
+ FROM memories m JOIN evidence_primary e ON m.id=e.memory_id
  WHERE e.confidence<1 AND e.kind='person' AND e.pinned=0 AND e.expires=0
  AND NOT EXISTS(SELECT 1 FROM disputes WHERE memory_id=m.id)
  AND NOT EXISTS(SELECT 1 FROM derivations WHERE parent=m.id OR child=m.id))

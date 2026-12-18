@@ -153,3 +153,14 @@ type AgentRuntime interface {
 	CancelTurn(ctx context.Context, channel, chatID string) error
 	Close() error
 }
+
+// MemoryFact is a long-term memory proposed by the background classifier. The
+// Go host decides privacy level, audience and whether each source is valid;
+// these fields are suggestions only.
+type MemoryFact struct {
+	Index                int
+	Kind, Content, Other string
+	Importance           float64
+	Confidence           float64
+	Sources              []int
+}

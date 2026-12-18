@@ -13,7 +13,7 @@ import (
 )
 
 type classifier interface {
-	SelectFacts(context.Context, []string) (map[int]string, error)
+	SelectFacts(context.Context, []string) ([]runtime.MemoryFact, error)
 }
 
 func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent, reply string) {
@@ -118,12 +118,12 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 			texts[i] = learningText(r)
 		}
 	}
-	var choices map[int]string
+	var facts []runtime.MemoryFact
 	if eligible {
 		if !e.slots.acquire(ctx) {
 			return ctx.Err()
 		}
-		choices, err = c.SelectFacts(ctx, texts)
+		facts, err = c.SelectFacts(ctx, texts)
 		e.slots.release()
 		if err != nil {
 			return err
@@ -132,18 +132,60 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 	if e.IsPaused() || e.cfgFn() != cfg {
 		return context.Canceled
 	}
-	for i, r := range batch {
-		kind := choices[i]
-		if a, ok := valid(r); ok && texts[i] != "" && (kind == "person" || kind == "event") {
-			if _, err := e.memory.Record(ctx, a, r.Body, kind, "", 0.7); err != nil && !errors.Is(err, memory.ErrScopeForbidden) && !errors.Is(err, memory.ErrPendingConfirmation) {
-				return err
-			}
-		}
+	for _, fact := range facts {
+		e.recordFact(ctx, batch, valid, fact)
+	}
+	for _, r := range batch {
 		if err := e.store.CompleteSample(ctx, r.ID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// recordFact stores one classifier proposal. Only indices inside this batch
+// are accepted as sources; privacy level, audience and scope are recomputed by
+// the memory store from the real speakers and original messages.
+func (e *Engine) recordFact(ctx context.Context, batch []store.Sample, valid func(store.Sample) (memory.Audience, bool), fact runtime.MemoryFact) {
+	indexes := fact.Sources
+	if len(indexes) == 0 {
+		indexes = []int{fact.Index}
+	}
+	if len(indexes) == 0 || len(indexes) > 16 {
+		return
+	}
+	var primary memory.Audience
+	refs := make([]memory.FactSource, 0, len(indexes))
+	for i, idx := range indexes {
+		if idx < 0 || idx >= len(batch) {
+			return
+		}
+		r := batch[idx]
+		a, ok := valid(r)
+		if !ok {
+			return
+		}
+		if i == 0 {
+			primary = a
+		}
+		refs = append(refs, memory.FactSource{MessageID: r.Message, Text: r.Body, Person: a.Person})
+	}
+	content := strings.TrimSpace(fact.Content)
+	if content == "" || strings.TrimSpace(fact.Kind) == "" {
+		return
+	}
+	proposal := memory.Fact{
+		Kind:       strings.TrimSpace(fact.Kind),
+		Content:    content,
+		Other:      strings.TrimSpace(fact.Other),
+		Importance: fact.Importance,
+		Confidence: fact.Confidence,
+	}
+	if _, err := e.memory.RecordFact(ctx, primary, proposal, refs); err != nil && !errors.Is(err, memory.ErrScopeForbidden) && !errors.Is(err, memory.ErrPendingConfirmation) {
+		if e.logger != nil {
+			e.logger.Warn("record memory fact", "error", err)
+		}
+	}
 }
 
 // learningText presents each sample to the classifier with both sides of the

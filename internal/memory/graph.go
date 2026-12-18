@@ -123,7 +123,7 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
  EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id),
  coalesce(rc.reads,0)
  FROM memories m
- LEFT JOIN evidence e ON e.memory_id=m.id
+ LEFT JOIN evidence_primary e ON e.memory_id=m.id
  LEFT JOIN recall_counts rc ON rc.memory_id=m.id
  ORDER BY m.created_at_ms DESC,m.id LIMIT 220`)
 	if err != nil {
