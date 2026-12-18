@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 	"wechat-agent-daemon/internal/channel/native"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/store"
 )
@@ -52,64 +53,7 @@ func (e *Engine) analysisLoop() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
-				defer cancel()
-				current := func(ctx context.Context) bool {
-					p, err := e.store.StickerSettings(ctx, account)
-					return err == nil && !p.Paused && p.Model == settings.Model && e.cfgFn() == cfg && !e.IsPaused() && ctx.Err() == nil
-				}
-				valid := func() bool { return current(ctx) }
-				if !valid() || e.slots.busy() {
-					return
-				}
-				success := false
-				defer func() {
-					e.finishAnalysis(ctx, account, job, success, current)
-				}()
-				items, err := e.store.Saved(ctx, account)
-				if err != nil {
-					return
-				}
-				for _, item := range items {
-					if item.ID != job.ID || item.Removed {
-						continue
-					}
-					if job.Kind == "embed" {
-						c := cfg.Peripherals.Embedding
-						if !c.Enabled || item.Description == "" {
-							return
-						}
-						emb := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
-						v, err := emb.Embed(ctx, []string{item.Description})
-						if err == nil && len(v) == 1 && valid() {
-							success = e.store.SaveVector(ctx, account, c.BaseURL+"#"+c.Model, item, v[0]) == nil
-						}
-						return
-					}
-					if item.Description != "" {
-						success = true
-						return
-					}
-					runtime, ok := e.rt.(describer)
-					if !ok {
-						return
-					}
-					auth := native.Authority{Entry: "analysis", Actor: "daemon", Account: account, Allowed: native.Media, Valid: valid}
-					original, err := adapter.Manage(ctx, auth, native.ManagementRequest{Account: account, Action: "sticker_preview", ID: item.ID})
-					if err != nil || !valid() {
-						return
-					}
-					found, err := runtime.DescribeSticker(ctx, settings.Model, original.Image)
-					if err == nil && valid() {
-						success = e.store.MergeDescription(ctx, account, item.ID, found) == nil
-						// AutoAnalyze only gates automatic enqueue on sync. A manually
-						// queued description still proceeds to embedding when available.
-						if success && cfg.Peripherals.Embedding.Enabled {
-							_ = e.store.QueueAnalysis(ctx, account, "embed", item.ID)
-						}
-					}
-					return
-				}
+				e.startAnalysisJob(account, job, settings, cfg, adapter)
 			}()
 			started++
 			if started >= settings.Concurrency {
@@ -120,15 +64,108 @@ func (e *Engine) analysisLoop() {
 	}
 }
 
+// startAnalysisJob runs one waiting job. A busy chat turn or a settings change
+// is not a failure: the job stays waiting and the next tick picks it up again.
+func (e *Engine) startAnalysisJob(account string, job store.AnalysisJob, settings store.StickerSettings, cfg *config.Config, adapter *native.Adapter) {
+	ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
+	defer cancel()
+	current := func(ctx context.Context) bool {
+		p, err := e.store.StickerSettings(ctx, account)
+		return err == nil && !p.Paused && p.Model == settings.Model && e.cfgFn() == cfg && !e.IsPaused() && ctx.Err() == nil
+	}
+	valid := func() bool { return current(ctx) }
+	if !valid() || e.slots.busy() {
+		return
+	}
+	ran, success, reason := e.runAnalysis(ctx, account, job, settings, cfg, adapter, current)
+	if ran {
+		e.finishAnalysis(ctx, account, job, success, current, reason)
+	}
+}
+
+// runAnalysis executes one job to a conclusion. ran=false means the job was
+// skipped without touching its state, so it stays queued for a later tick.
+func (e *Engine) runAnalysis(ctx context.Context, account string, job store.AnalysisJob, settings store.StickerSettings, cfg *config.Config, adapter *native.Adapter, current func(context.Context) bool) (ran, ok bool, reason string) {
+	items, err := e.store.Saved(ctx, account)
+	if err != nil {
+		return false, false, ""
+	}
+	for _, item := range items {
+		if item.ID != job.ID || item.Removed {
+			continue
+		}
+		if job.Kind == "embed" {
+			c := cfg.Peripherals.Embedding
+			if !c.Enabled || item.Description == "" {
+				return true, false, "embedding disabled or description missing"
+			}
+			emb := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
+			v, err := emb.Embed(ctx, []string{item.Description})
+			if err != nil {
+				return true, false, "embed: " + err.Error()
+			}
+			if len(v) != 1 || !current(ctx) {
+				return true, false, "embedding superseded"
+			}
+			if e.store.SaveVector(ctx, account, c.BaseURL+"#"+c.Model, item, v[0]) != nil {
+				return true, false, "save vector failed"
+			}
+			return true, true, ""
+		}
+		if item.Description != "" {
+			return true, true, ""
+		}
+		describerRuntime, isDescriber := e.rt.(describer)
+		if !isDescriber {
+			return true, false, "engine does not support sticker description"
+		}
+		auth := native.Authority{Entry: "analysis", Actor: "daemon", Account: account, Allowed: native.Media, Valid: func() bool { return current(ctx) }}
+		original, err := adapter.Manage(ctx, auth, native.ManagementRequest{Account: account, Action: "sticker_preview", ID: item.ID})
+		if err != nil {
+			return true, false, "sticker preview: " + err.Error()
+		}
+		if !current(ctx) {
+			return true, false, "analysis superseded"
+		}
+		found, err := describerRuntime.DescribeSticker(ctx, settings.Model, original.Image)
+		if err != nil {
+			return true, false, "describe: " + err.Error()
+		}
+		if !current(ctx) {
+			return true, false, "analysis superseded"
+		}
+		if e.store.MergeDescription(ctx, account, item.ID, found) != nil {
+			return true, false, "save description failed"
+		}
+		// AutoAnalyze only gates automatic enqueue on sync. A manually queued
+		// description still proceeds to embedding when available.
+		if cfg.Peripherals.Embedding.Enabled {
+			_ = e.store.QueueAnalysis(ctx, account, "embed", item.ID)
+		}
+		return true, true, ""
+	}
+	return true, false, "sticker not found"
+}
+
 // A timed-out job cannot use its own context to record failure. Shutdown,
 // pauses and configuration changes still leave unfinished work queued.
-func (e *Engine) finishAnalysis(jobCtx context.Context, account string, job store.AnalysisJob, success bool, current func(context.Context) bool) {
+func (e *Engine) finishAnalysis(jobCtx context.Context, account string, job store.AnalysisJob, success bool, current func(context.Context) bool, reason string) {
 	ctx, cancel := context.WithTimeout(e.ctx, 3*time.Second)
 	defer cancel()
 	if ctx.Err() != nil || !current(ctx) {
 		return
 	}
-	if err := e.store.FinishAnalysis(ctx, account, job, success && jobCtx.Err() == nil); err != nil && e.ctx.Err() == nil {
-		e.logger.Warn("could not save sticker analysis status")
+	ok := success && jobCtx.Err() == nil
+	if !ok && reason == "" {
+		reason = "analysis deadline exceeded"
+	}
+	if err := e.store.FinishAnalysis(ctx, account, job, ok, reason); err != nil && e.ctx.Err() == nil {
+		if e.logger != nil {
+			e.logger.Warn("could not save sticker analysis status")
+		}
+		return
+	}
+	if !ok && e.ctx.Err() == nil && e.logger != nil {
+		e.logger.Warn("sticker analysis failed", "kind", job.Kind, "sticker", job.ID, "reason", reason)
 	}
 }

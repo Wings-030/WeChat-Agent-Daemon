@@ -79,11 +79,14 @@ func TestAutoAnalyzeOnlyNewSaved(t *testing.T) {
 	if len(jobs) != 2 {
 		t.Fatal(jobs)
 	}
-	check(s.FinishAnalysis(ctx, "a", jobs[0], false))
+	check(s.FinishAnalysis(ctx, "a", jobs[0], false, "embedding disabled"))
 	check(s.QueueAnalysis(ctx, "a", "describe", ""))
 	jobs, err = s.AnalysisJobs(ctx, "a")
 	check(err)
 	if len(jobs) != 2 || jobs[0].State != "failed" {
+		t.Fatal(jobs)
+	}
+	if jobs[0].Reason != "embedding disabled" {
 		t.Fatal(jobs)
 	}
 	check(s.QueueAnalysis(ctx, "a", "retry", ""))

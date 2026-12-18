@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"unicode/utf8"
 )
 
 type AnalysisJob struct {
-	ID, Kind, State string
-	Seq             int64
+	ID, Kind, State, Reason string
+	Seq                     int64
 }
 
 func (s *Store) QueueAnalysis(ctx context.Context, a, kind, id string) error {
@@ -29,7 +30,7 @@ func (s *Store) QueueAnalysis(ctx context.Context, a, kind, id string) error {
 }
 
 func (s *Store) AnalysisJobs(ctx context.Context, a string) ([]AnalysisJob, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT j.seq,j.id,j.kind,j.state FROM sticker_jobs j JOIN saved_stickers s USING(account,id) WHERE j.account=? AND s.removed=0 AND j.state!='done' ORDER BY j.seq`, a)
+	rows, e := s.db.QueryContext(ctx, `SELECT j.seq,j.id,j.kind,j.state,j.reason FROM sticker_jobs j JOIN saved_stickers s USING(account,id) WHERE j.account=? AND s.removed=0 AND j.state!='done' ORDER BY j.seq`, a)
 	if e != nil {
 		return nil, e
 	}
@@ -37,7 +38,7 @@ func (s *Store) AnalysisJobs(ctx context.Context, a string) ([]AnalysisJob, erro
 	var list []AnalysisJob
 	for rows.Next() {
 		var job AnalysisJob
-		if e = rows.Scan(&job.Seq, &job.ID, &job.Kind, &job.State); e != nil {
+		if e = rows.Scan(&job.Seq, &job.ID, &job.Kind, &job.State, &job.Reason); e != nil {
 			return nil, e
 		}
 		list = append(list, job)
@@ -45,12 +46,21 @@ func (s *Store) AnalysisJobs(ctx context.Context, a string) ([]AnalysisJob, erro
 	return list, rows.Err()
 }
 
-func (s *Store) FinishAnalysis(ctx context.Context, a string, j AnalysisJob, ok bool) error {
+// FinishAnalysis stores the outcome; failed jobs keep a short human-readable
+// reason so the WebUI and logs can explain what happened.
+func (s *Store) FinishAnalysis(ctx context.Context, a string, j AnalysisJob, ok bool, reason string) error {
 	state := "failed"
 	if ok {
-		state = "done"
+		state, reason = "done", ""
 	}
-	_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state=? WHERE account=? AND seq=?", state, a, j.Seq)
+	if len(reason) > 240 {
+		cut := 240
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut]
+	}
+	_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state=?,reason=? WHERE account=? AND seq=?", state, reason, a, j.Seq)
 	return e
 }
 

@@ -86,7 +86,7 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 	}
 	for _, job := range jobs {
 		if job.ID == stickerID(23) || job.ID == stickerID(27) {
-			if err := db.FinishAnalysis(ctx, a, job, false); err != nil {
+			if err := db.FinishAnalysis(ctx, a, job, false, "preview: simulated failure"); err != nil {
 				return err
 			}
 		}
