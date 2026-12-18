@@ -117,13 +117,14 @@ func TestStoreSessionsChatLogsAndAudit(t *testing.T) {
 		Profile:        "chat_public",
 		AgentSessionID: "sess-1",
 		ModelID:        "gemini-4-neon-high",
+		PromptHash:     "hash-1",
 		LastActiveAt:   now,
 		LastReplyAt:    now,
 	}); err != nil {
 		t.Fatalf("UpsertChatSession failed: %v", err)
 	}
 	cs, err := s.GetChatSession(ctx, "native", "group@chatroom")
-	if err != nil || cs.AgentSessionID != "sess-1" {
+	if err != nil || cs.AgentSessionID != "sess-1" || cs.PromptHash != "hash-1" {
 		t.Fatalf("GetChatSession failed: %+v err=%v", cs, err)
 	}
 

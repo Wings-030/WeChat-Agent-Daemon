@@ -29,6 +29,7 @@ type ChatSession struct {
 	Profile        string
 	AgentSessionID string
 	ModelID        string
+	PromptHash     string
 	LastActiveAt   time.Time
 	LastReplyAt    time.Time
 	CreatedAt      time.Time
@@ -244,13 +245,13 @@ func (s *Store) GetChatSession(ctx context.Context, channel, chatID string) (Cha
 	var cs ChatSession
 	var lastActiveMS, lastReplyMS, createdMS, updatedMS int64
 	err := s.db.QueryRowContext(ctx, `
-SELECT channel, chat_id, engine, profile, agent_session_id, model_id,
+SELECT channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
        last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
 FROM chat_sessions
 WHERE channel = ? AND chat_id = ?`,
 		channel, chatID,
 	).Scan(
-		&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID,
+		&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
 		&lastActiveMS, &lastReplyMS, &createdMS, &updatedMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -280,18 +281,19 @@ func (s *Store) UpsertChatSession(ctx context.Context, cs ChatSession) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO chat_sessions (
-	channel, chat_id, engine, profile, agent_session_id, model_id,
+	channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
 	last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(channel, chat_id) DO UPDATE SET
 	engine = excluded.engine,
 	profile = excluded.profile,
 	agent_session_id = excluded.agent_session_id,
 	model_id = excluded.model_id,
+	prompt_hash = excluded.prompt_hash,
 	last_active_at_ms = excluded.last_active_at_ms,
 	last_reply_at_ms = MAX(chat_sessions.last_reply_at_ms, excluded.last_reply_at_ms),
 	updated_at_ms = excluded.updated_at_ms`,
-		cs.Channel, cs.ChatID, cs.Engine, cs.Profile, cs.AgentSessionID, cs.ModelID,
+		cs.Channel, cs.ChatID, cs.Engine, cs.Profile, cs.AgentSessionID, cs.ModelID, cs.PromptHash,
 		timeToMillis(cs.LastActiveAt), timeToMillis(cs.LastReplyAt),
 		timeToMillis(cs.CreatedAt), timeToMillis(cs.UpdatedAt),
 	)
@@ -313,7 +315,7 @@ func (s *Store) DeleteChatSession(ctx context.Context, channel, chatID string) e
 // ListChatSessions returns all mapped chat sessions ordered by last activity descending.
 func (s *Store) ListChatSessions(ctx context.Context) ([]ChatSession, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT channel, chat_id, engine, profile, agent_session_id, model_id,
+SELECT channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
        last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
 FROM chat_sessions
 ORDER BY last_active_at_ms DESC`)
@@ -327,7 +329,7 @@ ORDER BY last_active_at_ms DESC`)
 		var cs ChatSession
 		var lastActiveMS, lastReplyMS, createdMS, updatedMS int64
 		if err := rows.Scan(
-			&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID,
+			&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
 			&lastActiveMS, &lastReplyMS, &createdMS, &updatedMS,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan chat session: %w", err)

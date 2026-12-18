@@ -146,7 +146,7 @@ CREATE TABLE sticker_collections(account TEXT,hash TEXT,content TEXT,reason TEXT
 `}, {version: 10, sql: `
 CREATE TABLE sticker_jobs(seq INTEGER PRIMARY KEY,account TEXT,id TEXT,kind TEXT,state TEXT,UNIQUE(account,id,kind));
 CREATE TABLE sticker_vectors(account TEXT,id TEXT,model TEXT,digest TEXT,dimensions INTEGER,vector BLOB,PRIMARY KEY(account,id));
-`}, {version: 11, sql: "ALTER TABLE schedules ADD COLUMN source TEXT NOT NULL DEFAULT '';"}}
+`}, {version: 11, sql: "ALTER TABLE schedules ADD COLUMN source TEXT NOT NULL DEFAULT '';"}, {version: 12, sql: "ALTER TABLE chat_sessions ADD COLUMN prompt_hash TEXT NOT NULL DEFAULT '';"}}
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
