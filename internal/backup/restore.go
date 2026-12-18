@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"wechat-agent-daemon/internal/config"
 )
 
 // Restore runs offline only. Rollback journals allow SQLite to commit changes
@@ -14,6 +16,18 @@ import (
 func (m *Manager) Restore(ctx context.Context, id string) error {
 	if err := m.Verify(ctx, id); err != nil {
 		return err
+	}
+	current, err := config.Load(m.Paths[2])
+	if err != nil {
+		return err
+	}
+	saved, err := config.Load(filepath.Join(m.Root, id, names[2]))
+	if err != nil {
+		return err
+	}
+	if current.Channels.Native.AccountID != saved.Channels.Native.AccountID || current.Channels.WeixinOC.BotID != saved.Channels.WeixinOC.BotID ||
+		current.Admins.MemoryOwner != saved.Admins.MemoryOwner || !slices.Equal(current.Admins.NativeIDs, saved.Admins.NativeIDs) || !slices.Equal(current.Admins.WeixinOCIDs, saved.Admins.WeixinOCIDs) {
+		return errors.New("snapshot belongs to a different channel or administrator binding")
 	}
 	for _, p := range m.Paths[:2] {
 		if _, err := os.Stat(p); err != nil {
@@ -52,6 +66,7 @@ func (m *Manager) Restore(ctx context.Context, id string) error {
 	defer tx.Rollback()
 	// Fail closed even for legacy deletes without a source tombstone.
 	for _, q := range []string{
+		"SELECT channel,chat_id,reset_id FROM main.chat_progress WHERE reset_id>0 EXCEPT SELECT channel,chat_id,reset_id FROM oldcore.chat_progress",
 		"SELECT * FROM mem.forgotten EXCEPT SELECT * FROM oldmem.forgotten",
 		"SELECT memory_id,created_at_ms FROM mem.memory_audit WHERE action='restrict' EXCEPT SELECT memory_id,created_at_ms FROM oldmem.memory_audit WHERE action='restrict'",
 		"SELECT memory_id FROM mem.memory_audit WHERE action='delete' EXCEPT SELECT memory_id FROM oldmem.memory_audit WHERE action='delete'",

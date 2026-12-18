@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/scheduler"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -63,6 +65,10 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	if _, err = a.CreateTask(ctx, scheduler.Target{Channel: "native", Chat: "dm"}, "hello", now.Add(time.Hour).Format(time.RFC3339), "", now); err != nil {
+		t.Fatal(err)
+	}
 	who := memory.Audience{Person: "owner", Window: "dm", Admin: true, Source: "msg"}
 	fact, err := b.Remember(ctx, who, "测试记忆")
 	if err != nil {
@@ -78,9 +84,27 @@ func TestRestore(t *testing.T) {
 	}
 	a.Close()
 	b.Close()
+	if err = os.WriteFile(m.Paths[2], []byte("admins:\n  native_ids: [other]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m.Restore(ctx, id) == nil {
+		t.Fatal("changed binding accepted")
+	}
+	if err = os.WriteFile(m.Paths[2], []byte("daemon: {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err = m.Restore(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	a, err = store.Open(ctx, m.Paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := a.TaskPage(ctx, 0)
+	if err != nil || len(tasks) != 1 || !tasks[0].Paused {
+		t.Fatal(tasks, err)
+	}
+	a.Close()
 	b, err = memory.Open(ctx, m.Paths[1], memory.Options{})
 	if err != nil {
 		t.Fatal(err)

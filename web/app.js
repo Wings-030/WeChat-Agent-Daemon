@@ -552,16 +552,18 @@
     $("task-mode").onchange();
     $("task-error").textContent = "";
     $("task-dialog").showModal();
+    const request = taskRequest;
     try {
       const {chats} = await api("/api/chats");
+      if (request !== taskRequest) return;
       $("task-options").replaceChildren(...(chats || []).map(c => new Option(c.channel + " " + c.name, c.chatId)));
     } catch { /* Manual entry remains available. */ }
   };
   $("task-form").onsubmit = async event => {
     event.preventDefault();
     $("task-save").disabled = true;
-    const when = $("task-mode").value === "cron" ? {cron:$("task-cron").value.trim()} : {at:new Date($("task-at").value).toISOString()};
     try {
+      const when = $("task-mode").value === "cron" ? {cron:$("task-cron").value.trim()} : {at:new Date($("task-at").value).toISOString()};
       await adminPost("tasks",{action:"create", channel:$("task-channel").value, chat:$("task-chat").value.trim(), prompt:$("task-prompt").value, ...when});
       $("task-dialog").close();
       loadTasks();

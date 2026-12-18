@@ -2,9 +2,11 @@ package webui
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"time"
+	"wechat-agent-daemon/internal/logging"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
@@ -20,7 +22,7 @@ func (s *Server) opsRequest(w http.ResponseWriter, r *http.Request, body any) bo
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
 	d.DisallowUnknownFields()
-	if d.Decode(body) != nil {
+	if d.Decode(body) != nil || d.Decode(&struct{}{}) != io.EOF {
 		writeJSONError(w, 400, "请求格式错误")
 		return false
 	}
@@ -60,7 +62,9 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 		if more {
 			tasks = tasks[:30]
 		}
+		filter := logging.NewSecretRegistry(cfg.Secrets()...)
 		for i, t := range tasks {
+			tasks[i].Prompt = filter.Redact(t.Prompt)
 			if !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdminPrivate) || !memory.SafeInput(t.Prompt) {
 				tasks[i].Prompt = "正文受限"
 			}
