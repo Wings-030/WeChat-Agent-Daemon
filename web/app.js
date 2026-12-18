@@ -58,6 +58,7 @@
   }
 
   function showLogin() {
+    $("health-alert").hidden = true;
     clearOps();
     session++;
     clearTasks();
@@ -144,6 +145,8 @@
       const data = await api("/api/overview");
       if (request !== overviewRequest) return;
       currentOverview = data;
+      $("health-alert").textContent = (data.alerts || []).join(" · ");
+      $("health-alert").hidden = !data.alerts?.length;
       renderQuota(data.monitor || {});
       lastRefresh = Date.now();
       uptimeStart = performance.now() - data.uptimeSeconds * 1000;
@@ -170,12 +173,14 @@
       $("badge-status").className = "badge badge-warn";
       $("badge-status").textContent = "状态未知";
       $("updated").textContent = "状态刷新失败";
+      $("health-alert").textContent = "无法连接守护进程，请检查网络和服务状态";
+      $("health-alert").hidden = false;
       showToast(err.message, true);
     }
   }
 
   setInterval(() => {
-    if (!document.hidden && currentOverview && Date.now() - lastRefresh >= 15000) {
+    if (!document.hidden && !$("app-view").classList.contains("hidden") && Date.now() - lastRefresh >= 15000) {
       lastRefresh = Date.now();
       loadOverview();
     }
