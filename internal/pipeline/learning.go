@@ -73,14 +73,29 @@ func (e *Engine) learn(ctx context.Context, c classifier) error {
 		return a, err == nil && !recalled && a.Person != "" && e.access(cfg, ev, p) && !e.IsPaused() && e.cfgFn() == cfg
 	}
 	texts := make([]string, len(batch))
+	eligible := false
 	for i, r := range batch {
+		blocked, err := e.memory.Forgotten(ctx, r.Window, r.Message)
+		if err != nil {
+			return err
+		}
+		if blocked || strings.HasPrefix(strings.TrimSpace(r.Body), "更正为：") {
+			if err := e.store.CompleteSample(ctx, r.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, ok := valid(r); ok {
+			eligible = true
 			texts[i] = r.Body
 		}
 	}
-	choices, err := c.SelectFacts(ctx, texts)
-	if err != nil {
-		return err
+	var choices map[int]string
+	if eligible {
+		choices, err = c.SelectFacts(ctx, texts)
+		if err != nil {
+			return err
+		}
 	}
 	if e.IsPaused() || e.cfgFn() != cfg {
 		return context.Canceled
