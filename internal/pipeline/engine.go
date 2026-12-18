@@ -448,7 +448,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			payload, err := json.Marshal(ev)
 			if err == nil {
 				err = e.store.LogReceipt(ctx, ev.ReceiptID, payload, store.ChatLog{
-					Channel: ev.Channel, ChatID: ev.ChatID, MessageID: ev.MessageID, SenderID: ev.SenderID,
+					AccountID: ev.AccountID, Channel: ev.Channel, ChatID: ev.ChatID, MessageID: ev.MessageID, SenderID: ev.SenderID,
 					SenderName: ev.SenderName, Direction: "incoming", MsgType: string(ev.Kind), Content: content, OccurredAt: ev.OccurredAt,
 				})
 			}

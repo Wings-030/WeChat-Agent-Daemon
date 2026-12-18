@@ -71,6 +71,26 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 		reject(409, "Native 账号不可用或已切换")
 		return
 	}
+	if q.Action == "forward" {
+		var f native.Forward
+		if json.Unmarshal(q.Data, &f) != nil || len(f.IDs) < 1 || len(f.IDs) > 100 {
+			reject(400, "无效的转发请求")
+			return
+		}
+		logs, e := s.store.ListRecentChatLogs(r.Context(), "native", f.Source, 100)
+		allowed := map[string]bool{}
+		for _, l := range logs {
+			if l.AccountID == account && l.MessageID != "" && !l.Recalled {
+				allowed[l.MessageID] = true
+			}
+		}
+		for _, id := range f.IDs {
+			if e != nil || !allowed[id] {
+				reject(409, "流水已变化或原消息不可用")
+				return
+			}
+		}
+	}
 	auth := native.Authority{Actor: "admin", Entry: "webui", Account: account, Allowed: native.Read | native.Media | native.Send | native.Admin, Valid: func() bool {
 		return s.cfgMgr.Get() == cfg && s.getNativeAdapter() == adapter && s.isAuthenticated(r)
 	}}

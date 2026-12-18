@@ -38,6 +38,7 @@ type ChatSession struct {
 // ChatLog records an inbound or outbound message for cold-start recovery and
 // incremental group context injection.
 type ChatLog struct {
+	AccountID  string
 	ID         int64
 	Channel    string
 	ChatID     string
@@ -363,11 +364,11 @@ func appendChatLog(ctx context.Context, db executor, entry ChatLog) (int64, erro
 	res, err := db.ExecContext(ctx, `
 INSERT INTO chat_logs (
 	channel, chat_id, message_id, sender_id, sender_name, direction,
-	msg_type, content, recalled, occurred_at_ms, created_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	msg_type, content, recalled, occurred_at_ms, created_at_ms,account_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.Channel, entry.ChatID, entry.MessageID, entry.SenderID, entry.SenderName,
 		entry.Direction, entry.MsgType, entry.Content, boolToInt(entry.Recalled),
-		entry.OccurredAt.UTC().UnixMilli(), entry.CreatedAt.UTC().UnixMilli(),
+		entry.OccurredAt.UTC().UnixMilli(), entry.CreatedAt.UTC().UnixMilli(), entry.AccountID,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("store: append chat log: %w", err)
@@ -405,10 +406,10 @@ func (s *Store) ListRecentChatLogs(ctx context.Context, channel, chatID string, 
 		limit = 20
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, message_id, sender_id, sender_name, direction,
+SELECT account_id,id, channel, chat_id, message_id, sender_id, sender_name, direction,
        msg_type, content, recalled, occurred_at_ms, created_at_ms
 FROM (
-	SELECT id, channel, chat_id, message_id, sender_id, sender_name, direction,
+	SELECT account_id,id, channel, chat_id, message_id, sender_id, sender_name, direction,
 	       msg_type, content, recalled, occurred_at_ms, created_at_ms
 	FROM chat_logs
 	WHERE channel = ? AND chat_id = ? AND recalled = 0
@@ -433,7 +434,7 @@ func (s *Store) ListChatLogsSince(ctx context.Context, channel, chatID string, s
 		limit = 50
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, message_id, sender_id, sender_name, direction,
+SELECT account_id,id, channel, chat_id, message_id, sender_id, sender_name, direction,
        msg_type, content, recalled, occurred_at_ms, created_at_ms
 FROM chat_logs
 WHERE channel = ? AND chat_id = ? AND recalled = 0 AND occurred_at_ms > ?
@@ -455,7 +456,7 @@ func scanChatLogs(rows *sql.Rows) ([]ChatLog, error) {
 		var recalledInt int
 		var occurredMS, createdMS int64
 		if err := rows.Scan(
-			&item.ID, &item.Channel, &item.ChatID, &item.MessageID,
+			&item.AccountID, &item.ID, &item.Channel, &item.ChatID, &item.MessageID,
 			&item.SenderID, &item.SenderName, &item.Direction,
 			&item.MsgType, &item.Content, &recalledInt, &occurredMS, &createdMS,
 		); err != nil {
