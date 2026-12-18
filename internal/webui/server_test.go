@@ -113,6 +113,8 @@ peripherals:
   stt:
     enabled: false
     api_key: super-secret-stt-key
+  tts:
+    api_key: super-secret-tts-key
 webui:
   enabled: true
   listen_addr: 127.0.0.1:0
@@ -227,7 +229,7 @@ webui:
 	}
 	cfgBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if strings.Contains(string(cfgBody), "super-secret-stt-key") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
+	if strings.Contains(string(cfgBody), "super-secret-tts-key") || strings.Contains(string(cfgBody), "super-secret-stt-key") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
 		t.Fatalf("GET /api/config leaked secrets: %s", string(cfgBody))
 	}
 
@@ -238,6 +240,9 @@ webui:
 	_ = json.Unmarshal(cfgBody, &cfgResp)
 	cfgResp.Config["persona"] = map[string]any{"system_prompt": "更新后的 Agent 人格"}
 	peripherals := cfgResp.Config["peripherals"].(map[string]any)
+	tts := peripherals["tts"].(map[string]any)
+	tts["enabled"] = true
+	tts["reference_id"] = "voice-id"
 	peripherals["stt"].(map[string]any)["base_url"] = "https://voice.example/v1"
 	peripherals["embedding"].(map[string]any)["base_url"] = "https://memory.example/v1"
 	putBytes, _ := json.Marshal(map[string]any{"config": cfgResp.Config})
@@ -249,6 +254,9 @@ webui:
 		t.Fatalf("PUT /api/config failed: status=%d body=%s err=%v", putResp.StatusCode, string(b), err)
 	}
 	putResp.Body.Close()
+	if c := cfgMgr.Get().Peripherals.TTS; !c.Enabled || c.ReferenceID != "voice-id" || c.APIKey != "super-secret-tts-key" {
+		t.Fatal("TTS reload failed")
+	}
 
 	if p := cfgMgr.Get().Peripherals; p.STT.BaseURL != "https://voice.example/v1" || p.Embedding.BaseURL != "https://memory.example/v1" {
 		t.Fatal("peripheral base URLs were not saved")

@@ -587,6 +587,7 @@
       "cfg-prob-groups": probability,
       "cfg-stt-key": $("cfg-stt-enabled").checked,
       "cfg-emb-key": $("cfg-emb-enabled").checked,
+      "cfg-tts-api-key": $("cfg-tts-enabled").checked,
       "cfg-dm-whitelist": $("cfg-dm-mode").value === "whitelist",
     };
     groups.forEach((group, i) => {
@@ -629,6 +630,11 @@
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
     "cfg-debounce": "将时间窗内的连续消息合并处理。设为 0 可关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
+    "cfg-tts-enabled": "仅 Native 支持出站语音。启用后，待合成的文字会发送到配置的 TTS 服务。",
+    "cfg-tts-base-url": "填写 Fish Audio 服务根地址，自动追加 /v1/tts。",
+    "cfg-tts-reference-id": "启用时必填，所有会话共用一个音色。",
+    "cfg-tts-daily-limit": "按服务器本地日期统计，所有会话共享，合成失败也计次。",
+    "cfg-tts-max-chars": "清洗后超过上限时改发文字。",
     "cfg-stt-url": "填写服务根地址（含版本前缀），自动追加 /audio/transcriptions。",
     "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
     "cfg-concurrency": "修改并发上限后需要重启服务。",
@@ -667,7 +673,7 @@
         const url = new URL(field.value);
         if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
           field.setCustomValidity("请使用不含凭据、查询参数或片段的 HTTP(S) 地址");
-        } else if (/\/(audio\/transcriptions|embeddings)\/?$/.test(url.pathname)) {
+        } else if (/\/(audio\/transcriptions|embeddings|v1\/tts)\/?$/.test(url.pathname)) {
           field.setCustomValidity("请去掉末尾的具体接口路径");
         }
       } catch {

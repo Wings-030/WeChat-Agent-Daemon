@@ -310,6 +310,42 @@
                   <input id="cfg-stt-key" data-path="peripherals.stt.api_key" data-default="" type="password" placeholder="已配置时可留空">
                 </div>
                 <div class="row checkbox-inline">
+                  <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
+                  <label for="cfg-tts-enabled">启用出站语音 TTS</label>
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-base-url">TTS Base URL</label>
+                  <input id="cfg-tts-base-url" type="url" data-path="peripherals.tts.base_url" data-default="https://api.fish.audio">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-api-key">TTS API Key（留空保持原值）</label>
+                  <input id="cfg-tts-api-key" type="password" data-path="peripherals.tts.api_key" data-default="" autocomplete="new-password">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-reference-id">TTS 默认音色 ID</label>
+                  <input id="cfg-tts-reference-id" type="text" data-path="peripherals.tts.reference_id" data-default="">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-model">TTS 模型 ID</label>
+                  <input id="cfg-tts-model" type="text" data-path="peripherals.tts.model" data-default="s3-pro">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-max-chars">单次合成字数上限</label>
+                  <input id="cfg-tts-max-chars" type="number" data-path="peripherals.tts.max_chars" data-default="100" required min="1">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-cooldown">同一会话冷却时间</label>
+                  <input id="cfg-tts-cooldown" type="text" data-path="peripherals.tts.cooldown" data-default="60s" data-duration required>
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-daily-limit">每日合成总上限</label>
+                  <input id="cfg-tts-daily-limit" type="number" data-path="peripherals.tts.daily_limit" data-default="30" required min="1">
+                </div>
+                <div class="row field">
+                  <label for="cfg-tts-timeout">合成超时</label>
+                  <input id="cfg-tts-timeout" type="text" data-path="peripherals.tts.timeout" data-default="20s" data-duration required>
+                </div>
+                <div class="row checkbox-inline">
                   <input id="cfg-emb-enabled" data-path="peripherals.embedding.enabled" data-default="false" type="checkbox">
                   <label for="cfg-emb-enabled">启用记忆向量化 Embedding</label>
                 </div>
