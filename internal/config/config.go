@@ -460,8 +460,7 @@ func (c *Config) Validate() error {
 		if len(name) < 2 || !strings.HasPrefix(name, "/") || strings.ContainsAny(name, " =\t\r\n") || strings.ToLower(name) != name || strings.TrimSpace(reply) == "" || strings.ContainsAny(reply, "\r\n") {
 			errs = append(errs, errors.New("pipeline.commands requires lowercase /commands and single-line replies"))
 		}
-		switch name {
-		case "/reset", "/forget", "/pause", "/resume", "/status", "/help":
+		if IsBuiltinCommand(name) {
 			errs = append(errs, errors.New("cannot replace built-in commands"))
 		}
 	}

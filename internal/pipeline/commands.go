@@ -3,9 +3,12 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/runtime"
 )
 
@@ -41,16 +44,14 @@ func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (pa
 		return parsedCommand{}, false
 	}
 	cmd := strings.ToLower(fields[0])
-	switch cmd {
-	case "/forget", "/reset", "/help", "/status", "/pause", "/resume":
+	if config.IsBuiltinCommand(cmd) {
 		args := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		return parsedCommand{Name: cmd, Args: args}, true
-	default:
-		if len(custom) > 0 && len(fields) == 1 && custom[0][cmd] != "" {
-			return parsedCommand{Name: cmd}, true
-		}
-		return parsedCommand{}, false
 	}
+	if len(custom) > 0 && len(fields) == 1 && custom[0][cmd] != "" {
+		return parsedCommand{Name: cmd}, true
+	}
+	return parsedCommand{}, false
 }
 
 func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEvent, profile runtime.Profile, cmd parsedCommand) string {
@@ -58,10 +59,25 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 
 	switch cmd.Name {
 	case "/help":
-		if isAdmin {
-			return "可用指令：\n/forget <记忆ID> - 遗忘本人记忆及同来源记录\n/reset - 重置当前会话并清理旧缓存\n/help - 查看指令说明\n/status - 查看服务健康与双渠道状态（管理员）\n/pause - 暂停自动回复（管理员）\n/resume - 恢复自动回复（管理员）"
+		var help strings.Builder
+		help.WriteString("可用指令：")
+		for _, c := range config.BuiltinCommands() {
+			if c.AdminOnly && !isAdmin {
+				continue
+			}
+			help.WriteString("\n" + c.Name)
+			if c.Argument != "" {
+				help.WriteString(" " + c.Argument)
+			}
+			help.WriteString(" - " + c.Description)
+			if c.AdminOnly {
+				help.WriteString("（管理员）")
+			}
 		}
-		return "可用指令：\n/forget <记忆ID> - 遗忘本人记忆及同来源记录\n/reset - 重置当前会话并重新开始对话\n/help - 查看指令说明"
+		for _, name := range slices.Sorted(maps.Keys(e.cfgFn().Pipeline.Commands)) {
+			help.WriteString("\n" + name + " - 自定义快捷回复")
+		}
+		return help.String()
 
 	case "/forget":
 		if cmd.Args == "" || len(strings.Fields(cmd.Args)) != 1 {

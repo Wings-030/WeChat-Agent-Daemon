@@ -62,6 +62,13 @@ def exercise(browser, url, width, height):
     page.click('[data-group="4"]')
     page.fill("#cfg-delay-min", "0.37")
     page.click('[data-group="0"]')
+    expect(loc("#builtin-commands code")).to_have_text(["/help", "/reset", "/forget <记忆ID>", "/status", "/pause", "/resume"])
+    expect(loc("#builtin-commands small")).to_have_text(["已准入用户"] * 3 + ["仅管理员"] * 3)
+    expect(loc("#group-0 .kv-key")).to_have_count(2)
+    page.fill("#search", "/status")
+    expect(loc("#builtin-panel")).to_be_visible()
+    expect(loc("#group-0 .kv-editor")).to_be_hidden()
+    page.fill("#search", "")
     page.fill("#cfg-persona-prompt", f"隔离测试人格{width}")
     with page.expect_response(lambda r: r.url.endswith("/api/config") and r.request.method=="PUT") as saved:
         page.click("#save")

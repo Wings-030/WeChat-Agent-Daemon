@@ -1506,6 +1506,7 @@
       if (!line.trim()) continue;
       const at = line.indexOf("="), key = line.slice(0,at).trim(), text = line.slice(at+1).trim();
       if (at < 1 || !key || !text || Object.hasOwn(result,key)) throw new Error("每行填写一组，名称不可重复，使用等号分隔。");
+      if (field.id === "cfg-commands" && builtinNames.has(key.toLowerCase())) throw new Error(key+" 是默认指令，请换一个名称。");
       result[key] = text;
     }
     return result;
@@ -1571,6 +1572,7 @@
   const groups = all("#sections section");
   const categories = all("[data-group]");
   const search = $("search");
+  const builtinNames = new Set();
   let selected = 0;
   let saving = false;
   let reading = false;
@@ -1685,6 +1687,11 @@
     groups.forEach((group, i) => {
       const name = categories[i].textContent;
       let count = 0;
+      if (group.id==="group-0") {
+        const panel = $("builtin-panel");
+        panel.hidden = !!query && !(name+" "+panel.textContent).toLowerCase().includes(query);
+        if (!panel.hidden) count++;
+      }
       if (group.id==="group-1") {
         $("account-settings").hidden=!!query && !("管理员 控制台登录账号 修改密码".includes(query));
         if (!$("account-settings").hidden) count++;
@@ -1899,7 +1906,16 @@
     if (channel.value === "weixinoc") updateRecipient();
   }
 
-  function populate({config, secrets}) {
+  function populate({config, secrets, builtinCommands = []}) {
+    builtinNames.clear();
+    $("builtin-commands").replaceChildren(...builtinCommands.map(command => {
+      builtinNames.add(command.name);
+      const item = node("li");
+      const usage = [command.name, command.argument].filter(Boolean).join(" ");
+      item.append(node("code", usage), node("span", command.description),
+        node("small", command.adminOnly ? "仅管理员" : "已准入用户"));
+      return item;
+    }));
     $("account-user").textContent=config.webui.admin_username;
     $("password-notice").hidden=!!secrets?.webui_password;
     config.access.group_scope ||= config.access.group_whitelist?.length ? "selected" : "all";

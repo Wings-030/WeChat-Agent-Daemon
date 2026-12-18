@@ -420,8 +420,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"config":  generic,
-			"secrets": flags,
+			"config":          generic,
+			"secrets":         flags,
+			"builtinCommands": config.BuiltinCommands(),
 		})
 
 	case http.MethodPut:
