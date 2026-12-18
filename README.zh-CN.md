@@ -24,16 +24,16 @@ cd WeChat-Agent-Daemon
 
 1. **登录 agy。** 管理员私聊与普通会话使用独立的登录目录。哪个目录还没登录，就执行对应的命令。两边可以用同一个账号。
 
-```bash
-agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
-agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
-```
+   ```bash
+   agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
+   agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
+   ```
 
 2. **打开控制台** [http://127.0.0.1:8765](http://127.0.0.1:8765)。如果在 Windows 上访问，先将下方的 `user@VM_IP` 换成 Linux 用户名和虚拟机 IP，在 PowerShell 中运行命令并保持窗口开启。
 
-```powershell
-ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
-```
+   ```powershell
+   ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
+   ```
 
 3. **修改初始密码。** 使用 `admin` / `wx123456` 登录，在 **Agent 设置 → 管理员** 中修改账号和密码。请勿将控制台直接暴露在公网。在 **模型与服务** 中选择当前 CLI 账号可用的模型和推理档位。
 4. **接入微信。** 先在 **回复范围** 中限制到测试会话，再连接渠道。如果其他机器人正在轮询同一账号，请先停止轮询。

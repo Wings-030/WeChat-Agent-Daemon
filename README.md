@@ -24,21 +24,21 @@ The installer builds the app, creates a [configuration](configs/config.example.y
 
 1. **Sign in to agy.** Administrator DMs and public chats use separate login directories. Run the following for each directory that needs a login. You can use the same account for both.
 
-```bash
-agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
-agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
-```
+   ```bash
+   agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
+   agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
+   ```
 
 2. **Open the console** at [http://127.0.0.1:8765](http://127.0.0.1:8765). From Windows, replace `user@VM_IP` with your Linux username and VM address, then leave this PowerShell window open.
 
-```powershell
-ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
-```
+   ```powershell
+   ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
+   ```
 
 3. **Change the initial password.** Sign in with `admin` / `wx123456`. Go to **Agent 设置 → 管理员** to change your credentials. Keep the console off the public internet. In **模型与服务**, choose a model and reasoning level available to your CLI account.
 4. **Choose a connection.** Set the reply scope in **回复范围** before you connect. Start with one test chat. Stop any other bot polling the same account.
 
-   - **Native** supports friends and groups. Set your own WeChat ID under **管理员**. In `~/.local/share/wxagd/current/config.yaml`, set `channels.native.base_url`, `token` and `account_id` from your Native service, then set `enabled: true`. Restart the service.
+   - **Native** supports friends and groups. Set your own WeChat ID under **管理员**. Open `~/.local/share/wxagd/current/config.yaml`. Under `channels.native`, enter the `base_url`, `token` and `account_id` from your Native service, then set `enabled: true`. Restart the service.
    - **Weixin OC** supports administrator DMs only. Scan the Weixin OC QR code on **总览** to link your account.
 
 5. **Send `/help`** in an allowed chat. In groups, mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
