@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,49 @@ import (
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
+
+func TestQRBindsWeixinOCPrivateOwner(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status": "confirmed", "bot_token": "test-private-token", "ilink_bot_id": "bot",
+			"ilink_user_id": r.URL.Query().Get("qrcode"),
+		})
+	}))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("channels:\n  weixinoc:\n    base_url: "+upstream.URL+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := config.NewManager(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(Options{ConfigManager: mgr})
+	for _, owner := range []string{"first", "second", "group@chatroom"} {
+		rec := httptest.NewRecorder()
+		srv.handleWeixinOCQRPoll(rec, httptest.NewRequest(http.MethodGet, "/api/channels/weixinoc/qr/"+owner, nil))
+		if strings.Contains(rec.Body.String(), "test-private-token") {
+			t.Fatal("response contains bot credential")
+		}
+		if owner == "group@chatroom" {
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("unexpected group status %d", rec.Code)
+			}
+			break
+		}
+		ids := mgr.Get().Admins.WeixinOCIDs
+		if rec.Code != http.StatusOK || len(ids) != 1 || ids[0] != owner {
+			t.Fatalf("owner not bound: %v (%d)", ids, rec.Code)
+		}
+	}
+	saved, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.DetermineProfile(saved.Admins, "weixinoc", "second", false) != runtime.ProfileAdminPrivate {
+		t.Fatal("owner was not persisted")
+	}
+}
 
 type stubProactiveRuntime struct{}
 
@@ -168,7 +212,10 @@ webui:
 		Config map[string]any `json:"config"`
 	}
 	_ = json.Unmarshal(cfgBody, &cfgResp)
-	cfgResp.Config["persona"] = map[string]any{"system_prompt": "更新后的单一 Gemini 人格"}
+	cfgResp.Config["persona"] = map[string]any{"system_prompt": "更新后的 Agent 人格"}
+	peripherals := cfgResp.Config["peripherals"].(map[string]any)
+	peripherals["stt"].(map[string]any)["base_url"] = "https://voice.example/v1"
+	peripherals["embedding"].(map[string]any)["base_url"] = "https://memory.example/v1"
 	putBytes, _ := json.Marshal(map[string]any{"config": cfgResp.Config})
 	putReq, _ := http.NewRequest(http.MethodPut, srv.BaseURL()+"/api/config", bytes.NewReader(putBytes))
 	putReq.Header.Set("Content-Type", "application/json")
@@ -179,7 +226,10 @@ webui:
 	}
 	putResp.Body.Close()
 
-	if cfgMgr.Get().Persona.SystemPrompt != "更新后的单一 Gemini 人格" {
+	if p := cfgMgr.Get().Peripherals; p.STT.BaseURL != "https://voice.example/v1" || p.Embedding.BaseURL != "https://memory.example/v1" {
+		t.Fatal("peripheral base URLs were not saved")
+	}
+	if cfgMgr.Get().Persona.SystemPrompt != "更新后的 Agent 人格" {
 		t.Fatalf("expected hot-reloaded persona, got %q", cfgMgr.Get().Persona.SystemPrompt)
 	}
 	if cfgMgr.Get().Peripherals.STT.APIKey != "super-secret-stt-key" {

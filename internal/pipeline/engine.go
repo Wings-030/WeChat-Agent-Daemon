@@ -171,6 +171,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	cfg := e.cfgFn()
 	isGroup := strings.HasSuffix(chatID, "@chatroom")
 	profile := runtime.DetermineProfile(cfg.Admins, chName, chatID, isGroup)
+	if chName == "weixinoc" && profile != runtime.ProfileAdminPrivate {
+		return ProactiveResult{}, fmt.Errorf("weixin_oc 仅支持向扫码绑定的管理员私聊发言")
+	}
 
 	var (
 		memProfile memory.Profile
@@ -325,6 +328,11 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	cfg := e.cfgFn()
 
+	profile := runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
+	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdminPrivate || ev.ChatID != ev.SenderID || ev.AccountID != cfg.Channels.WeixinOC.BotID) {
+		return
+	}
+
 	// 1. Persistent idempotent deduplication.
 	if e.store != nil && ev.EventID != "" {
 		ttl := cfg.Channels.Native.EventWindow.Std()
@@ -364,8 +372,6 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			})
 		}
 	}
-
-	profile := runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
 
 	// 4. Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
 	if cmd, ok := parseLocalCommand(ev); ok {
@@ -506,6 +512,10 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 
 	cfg := e.cfgFn()
 
+	// The owner may have changed while the message waited in the debounce queue.
+	if batch.Channel == "weixinoc" && runtime.DetermineProfile(cfg.Admins, batch.Channel, batch.SenderID, batch.IsGroup) != runtime.ProfileAdminPrivate {
+		return
+	}
 	userText, images := assembleBatchInput(batch)
 	if strings.TrimSpace(userText) == "" && len(images) == 0 {
 		return

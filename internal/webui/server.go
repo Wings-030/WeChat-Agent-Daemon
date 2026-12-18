@@ -50,7 +50,6 @@ type Options struct {
 	Channels       *channel.Registry
 	NativeAdapter  func() *native.Adapter
 	WeixinOCGetter func() *weixinoc.Adapter
-	ToggleWeixinOC func(ctx context.Context, enabled bool) error
 	Logger         *slog.Logger
 }
 
@@ -70,9 +69,9 @@ type Server struct {
 	channels   *channel.Registry
 	nativeFn   func() *native.Adapter
 	weixinocFn func() *weixinoc.Adapter
-	toggleOC   func(ctx context.Context, enabled bool) error
 	logger     *slog.Logger
 
+	configMu       sync.Mutex // Serialize WebUI configuration writes and QR account changes.
 	tokenMu        sync.RWMutex
 	adminToken     string
 	generatedToken bool
@@ -119,7 +118,6 @@ func NewServer(opts Options) *Server {
 		channels:       opts.Channels,
 		nativeFn:       opts.NativeAdapter,
 		weixinocFn:     opts.WeixinOCGetter,
-		toggleOC:       opts.ToggleWeixinOC,
 		logger:         logger,
 		adminToken:     tok,
 		generatedToken: generated,
@@ -453,7 +451,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		restoreBlankSecrets(next, s.cfgMgr.Get())
+		s.configMu.Lock()
+		defer s.configMu.Unlock()
+		current := s.cfgMgr.Get()
+		// The account and its owner are updated together only by QR login.
+		next.Admins.WeixinOCIDs = current.Admins.WeixinOCIDs
+		next.Channels.WeixinOC = current.Channels.WeixinOC
+		restoreBlankSecrets(next, current)
 
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
@@ -629,26 +633,36 @@ func (s *Server) handleWeixinOCQRPoll(w http.ResponseWriter, r *http.Request) {
 	if oc == nil {
 		oc = weixinoc.New(weixinoc.Options{Config: s.cfgMgr.Get().Channels.WeixinOC, Logger: s.logger})
 	}
-	st, botTok, botID, _, baseURL, err := oc.PollQRCodeStatus(r.Context(), qrCode)
+	st, botTok, botID, userID, baseURL, err := oc.PollQRCodeStatus(r.Context(), qrCode)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	// If confirmed, persist new credentials safely via SaveAndReload without exposing token back to browser.
-	if st == "confirmed" && botTok != "" && s.cfgMgr != nil {
-		next := cloneConfig(s.cfgMgr.Get())
-		next.Channels.WeixinOC.BotToken = botTok
-		if botID != "" {
-			next.Channels.WeixinOC.BotID = botID
+	if st == "confirmed" {
+		userID = strings.TrimSpace(userID)
+		if strings.TrimSpace(botTok) == "" || strings.TrimSpace(botID) == "" || userID == "" || strings.HasSuffix(userID, "@chatroom") {
+			writeJSONError(w, http.StatusBadGateway, "扫码结果缺少有效的机器人或管理员身份，请重新扫码")
+			return
 		}
+		s.configMu.Lock()
+		defer s.configMu.Unlock()
+		next := cloneConfig(s.cfgMgr.Get())
+		next.Admins.WeixinOCIDs = []string{userID}
+		next.Channels.WeixinOC.BotToken = botTok
+		next.Channels.WeixinOC.BotID = botID
 		if baseURL != "" {
 			next.Channels.WeixinOC.BaseURL = baseURL
 		}
-		_, _ = s.cfgMgr.SaveAndReload(next)
+		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "无法保存扫码凭据与管理员绑定")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": st,
 		"botId":  botID,
+		"userId": userID,
 	})
 }
 
@@ -664,12 +678,9 @@ func (s *Server) handleWeixinOCToggle(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if s.toggleOC != nil {
-		if err := s.toggleOC(r.Context(), req.Enabled); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	} else if s.cfgMgr != nil {
+	if s.cfgMgr != nil {
+		s.configMu.Lock()
+		defer s.configMu.Unlock()
 		next := cloneConfig(s.cfgMgr.Get())
 		next.Channels.WeixinOC.Enabled = req.Enabled
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {

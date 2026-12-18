@@ -228,40 +228,34 @@ func run() error {
 		}
 	}()
 
-	toggleWeixinOC := func(_ context.Context, enabled bool) error {
-		next := *cfgMgr.Get()
-		next.Channels.WeixinOC.Enabled = enabled
-		saved, saveErr := cfgMgr.SaveAndReload(&next)
-		if saveErr != nil {
-			return saveErr
+	cfgMgr.OnChange(func(prev, next *config.Config) {
+		if prev.Channels.WeixinOC == next.Channels.WeixinOC {
+			return
 		}
-
 		chMu.Lock()
 		defer chMu.Unlock()
-		if !enabled {
-			if weixinocCh != nil {
-				_ = weixinocCh.Close()
-				weixinocCh = nil
-			}
-			chRegistry.Unregister("weixinoc")
-			return nil
-		}
+		cfgOC := cfgMgr.Get().Channels.WeixinOC
 		if weixinocCh != nil {
+			chRegistry.Unregister("weixinoc")
 			_ = weixinocCh.Close()
+			weixinocCh = nil
+		}
+		if !cfgOC.Enabled || ctx.Err() != nil {
+			return
 		}
 		oc := weixinoc.New(weixinoc.Options{
-			Config:  saved.Channels.WeixinOC,
+			Config:  cfgOC,
 			Store:   coreStore,
 			Sandbox: sandbox,
 			Logger:  logger.With("component", "channel.weixinoc"),
 		})
 		if startErr := oc.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
-			return startErr
+			logger.Error("restart weixinoc failed", "error", startErr)
+			return
 		}
 		weixinocCh = oc
 		chRegistry.Register(oc)
-		return nil
-	}
+	})
 
 	var webSrv *webui.Server
 	if cfg.WebUI.Enabled {
@@ -285,8 +279,7 @@ func run() error {
 				defer chMu.Unlock()
 				return weixinocCh
 			},
-			ToggleWeixinOC: toggleWeixinOC,
-			Logger:         logger.With("component", "webui"),
+			Logger: logger.With("component", "webui"),
 		})
 		if err := webSrv.Start(ctx); err != nil {
 			return fmt.Errorf("start webui server: %w", err)

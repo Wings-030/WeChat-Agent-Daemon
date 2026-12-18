@@ -1,11 +1,27 @@
 (() => {
   const $ = (id) => document.getElementById(id);
+  const all = (selector) => [...document.querySelectorAll(selector)];
+  const theme = $("theme");
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme() {
+    document.documentElement.dataset.theme = theme.value === "system"
+      ? (system.matches ? "dark" : "light") : theme.value;
+  }
+  try { theme.value = localStorage.getItem("wxagd.theme") || "system"; } catch {}
+  theme.onchange = () => {
+    applyTheme();
+    try { localStorage.setItem("wxagd.theme", theme.value); } catch {}
+  };
+  system.addEventListener("change", applyTheme);
+  applyTheme();
 
-  let currentOverview = null;
-  let currentConfig = null;
-  let nativeQRTimer = null;
-  let weixinocQRTimer = null;
-
+  let currentOverview;
+  let overviewRequest = 0;
+  let session = 0;
+  let polling;
+  let qrRequest = 0;
+  let uptimeStart;
+  let lastRefresh;
   function showToast(msg, isError = false) {
     const el = $("toast");
     el.textContent = msg;
@@ -20,12 +36,15 @@
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
     };
+    const caller = session;
     const resp = await fetch(path, opts);
+    if (caller !== session) throw new Error("会话已切换");
     if (resp.status === 401) {
       showLogin();
-      throw new Error("未登录或会话已过期");
+      throw new Error(path.endsWith("/login") ? "管理员令牌无效" : "会话已过期");
     }
     const text = await resp.text();
+    if (caller !== session) throw new Error("会话已切换");
     let data = {};
     try {
       data = text ? JSON.parse(text) : {};
@@ -39,72 +58,86 @@
   }
 
   function showLogin() {
-    stopTimers();
+    session++;
+    overviewRequest++;
+    currentOverview = null;
+    uptimeStart = null;
+    $("qr").close();
+    for (const tags of all(".tags")) tags.replaceChildren();
     $("app-view").classList.add("hidden");
     $("login-view").classList.remove("hidden");
+    $("badge-status").textContent = "连接中";
+    $("badge-status").className = "badge";
+    owner = "";
+    $("config-form").reset();
+    $("proactive-chat-select").replaceChildren(new Option("手动输入", ""));
+    $("proactive-result").textContent = "";
+    $("btn-weixinoc-toggle").disabled = $("btn-toggle-pause").disabled = true;
+    $("proactive-form").reset();
+    $("proactive-result").classList.add("hidden");
+    baseline.clear();
+    $("login-token").focus();
   }
 
-  function showApp() {
+  async function showApp() {
     $("login-view").classList.add("hidden");
     $("app-view").classList.remove("hidden");
+    $("search").value = "";
+    selectGroup(0);
+    openTab("overview");
+    updateRecipient();
+    await readConfig();
   }
 
-  function stopTimers() {
-    if (nativeQRTimer) clearInterval(nativeQRTimer);
-    if (weixinocQRTimer) clearInterval(weixinocQRTimer);
-    nativeQRTimer = weixinocQRTimer = null;
+  function tick() {
+    if (uptimeStart == null) return;
+    const seconds = Math.floor((performance.now() - uptimeStart) / 1000);
+    $("stat-uptime").textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(n => String(n).padStart(2, "0")).join(":");
   }
-
-  function splitList(str) {
-    return (str || "")
-      .split(/[\n,，]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
-
-  function joinList(arr) {
-    return Array.isArray(arr) ? arr.join(", ") : "";
-  }
-
-  function formatDuration(sec) {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    if (h > 0) return `${h}h ${m}m`;
-    if (m > 0) return `${m}m ${s}s`;
-    return `${s}s`;
-  }
+  setInterval(tick, 1000);
 
   async function loadOverview() {
-    const data = await api("/api/overview");
-    currentOverview = data;
-
-    $("stat-engine").textContent = data.engine || "agy";
-    $("stat-sessions").textContent = String(data.activeSessions ?? 0);
-    $("stat-memories").textContent = String(data.memoryCount ?? 0);
-    $("stat-uptime").textContent = formatDuration(data.uptimeSeconds ?? 0);
-
-    const statusBadge = $("badge-status");
-    const pauseBtn = $("btn-toggle-pause");
-    if (data.paused) {
-      statusBadge.textContent = "已紧急暂停";
-      statusBadge.className = "badge badge-danger";
-      pauseBtn.textContent = "恢复自动发送";
-    } else {
-      statusBadge.textContent = "运行中";
-      statusBadge.className = "badge badge-ok";
-      pauseBtn.textContent = "紧急暂停";
+    const request = ++overviewRequest;
+    try {
+      const data = await api("/api/overview");
+      if (request !== overviewRequest) return;
+      currentOverview = data;
+      lastRefresh = Date.now();
+      uptimeStart = performance.now() - data.uptimeSeconds * 1000;
+      tick();
+      $("version").textContent = data.version || "dev";
+      $("stat-engine").textContent = data.engine === "agy" ? "Antigravity" : data.engine;
+      $("stat-sessions").textContent = data.activeSessions.toLocaleString();
+      $("stat-memories").textContent = data.memoryCount.toLocaleString();
+      $("badge-status").textContent = data.paused ? "自动回复已暂停" : "运行中";
+      $("badge-status").className = data.paused ? "badge badge-danger" : "badge badge-ok";
+      $("btn-toggle-pause").textContent = data.paused ? "恢复自动回复" : "紧急暂停";
+      $("btn-toggle-pause").disabled = false;
+      const states = data.channels || [];
+      renderChannelCard("native", states.find(c => c.channel === "native"), data.nativeEnabled);
+      renderChannelCard("weixinoc", states.find(c => c.channel === "weixinoc"), data.weixinocEnabled);
+      $("connected").textContent = states.filter(c => c.connected).length + " / 2 在线";
+      $("updated").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN");
+      $("btn-native-connect").disabled = $("btn-native-qr").disabled = !data.nativeEnabled;
+      $("btn-weixinoc-toggle").disabled = false;
+      $("btn-weixinoc-toggle").textContent = data.weixinocEnabled ? "停用渠道" : "启用渠道";
+    } catch (err) {
+      if (request !== overviewRequest) return;
+      uptimeStart = null;
+      $("badge-status").className = "badge badge-warn";
+      $("badge-status").textContent = "状态未知";
+      $("updated").textContent = "状态刷新失败";
+      showToast(err.message, true);
     }
-
-
-    const byName = {};
-    (data.channels || []).forEach((c) => { byName[c.channel] = c; });
-
-    renderChannelCard("native", byName.native, data.nativeEnabled);
-    renderChannelCard("weixinoc", byName.weixinoc, data.weixinocEnabled);
-
-    $("btn-weixinoc-toggle").textContent = data.weixinocEnabled ? "停用 weixin_oc" : "启用 weixin_oc";
   }
+
+  setInterval(() => {
+    if (!document.hidden && currentOverview && Date.now() - lastRefresh >= 15000) {
+      lastRefresh = Date.now();
+      loadOverview();
+    }
+  }, 5000);
 
   function renderChannelCard(name, st, enabled) {
     const badge = $(`${name}-status-badge`);
@@ -112,7 +145,7 @@
     if (!enabled) {
       badge.textContent = "未启用";
       badge.className = "badge";
-      detail.textContent = "当前处于停用状态。";
+      detail.textContent = "渠道已关闭";
       return;
     }
     if (!st) {
@@ -138,201 +171,173 @@
     try {
       const data = await api("/api/chats");
       const sel = $("proactive-chat-select");
-      sel.innerHTML = `<option value="">-- 手动输入或从列表选择 --</option>`;
+      const previous = sel.value;
+      sel.innerHTML = `<option value="">手动输入</option>`;
       for (const c of data.chats || []) {
+        if (c.channel === "weixinoc" && c.chatId !== owner) continue;
         const opt = document.createElement("option");
         opt.value = `${c.channel}|${c.chatId}`;
         opt.textContent = `[${c.channel}] ${c.name || c.chatId} (${c.chatId})`;
         sel.appendChild(opt);
       }
-    } catch {}
+      sel.value = previous;
+    } catch (err) { showToast(err.message, true); }
   }
 
-  async function loadConfig() {
-    const data = await api("/api/config");
-    currentConfig = data;
-    const c = data.config;
-
-    $("cfg-persona-prompt").value = c.persona?.system_prompt || "";
-    $("cfg-admin-native").value = joinList(c.admins?.native_ids);
-    $("cfg-admin-weixinoc").value = joinList(c.admins?.weixinoc_ids);
-
-    $("cfg-dm-mode").value = c.access?.dm_mode || "whitelist";
-    $("cfg-dm-whitelist").value = joinList(c.access?.dm_whitelist);
-    $("cfg-group-mode").value = c.access?.group_mode || "mention_or_prefix";
-    $("cfg-group-whitelist").value = joinList(c.access?.group_whitelist);
-    $("cfg-wake-prefixes").value = joinList(c.access?.wake_prefixes);
-    $("cfg-prob-enabled").checked = Boolean(c.access?.probability_reply?.enabled);
-    $("cfg-prob-value").value = c.access?.probability_reply?.probability ?? 0.15;
-    $("cfg-prob-cooldown").value = c.access?.probability_reply?.cooldown || "3m";
-    $("cfg-prob-groups").value = joinList(c.access?.probability_reply?.allowed_groups);
-
-    $("cfg-debounce").value = c.pipeline?.debounce_window || "3s";
-    $("cfg-max-bubbles").value = c.pipeline?.max_bubbles ?? 4;
-    $("cfg-long-threshold").value = c.pipeline?.long_text_threshold ?? 250;
-    $("cfg-delay-base").value = c.pipeline?.delay_log_base ?? 2.0;
-    $("cfg-delay-min").value = c.pipeline?.delay_min || "400ms";
-    $("cfg-delay-max").value = c.pipeline?.delay_max || "3500ms";
-    $("cfg-strip-md").checked = Boolean(c.pipeline?.strip_markdown);
-    $("cfg-strip-period").checked = Boolean(c.pipeline?.strip_trailing_period);
-
-    $("cfg-agy-model").value = c.runtime?.agy?.default_model || "";
-    $("cfg-concurrency").value = c.runtime?.global_concurrency ?? 5;
-    $("cfg-public-rpm").value = c.security?.public_rate_limit_per_min ?? 12;
-    $("cfg-image-rph").value = c.security?.image_gen_rate_limit_per_hour ?? 6;
-
-    $("cfg-stt-enabled").checked = Boolean(c.peripherals?.stt?.enabled);
-    $("cfg-stt-key").value = "";
-    $("cfg-stt-key").placeholder = data.secrets?.stt_api_key ? "已配置（留空保持不变）" : "未配置";
-
-    $("cfg-emb-enabled").checked = Boolean(c.peripherals?.embedding?.enabled);
-    $("cfg-emb-key").value = "";
-    $("cfg-emb-key").placeholder = data.secrets?.embedding_api_key ? "已配置（留空保持不变）" : "未配置";
+  function openTab(name) {
+    for (const btn of all(".tab")) {
+      const active = btn.dataset.tab === name;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+      $("tab-" + btn.dataset.tab).classList.toggle("hidden", !active);
+    }
+    window.scrollTo(0, 0);
+    if (name === "overview") loadOverview();
+    if (name === "proactive") loadChats();
+    if (name === "config") readConfig();
   }
+  for (const btn of all(".tab")) btn.onclick = () => openTab(btn.dataset.tab);
+  $("refresh").onclick = () => {
+    loadOverview();
+    readConfig();
+  };
 
-  function escapeHtml(s) {
-    return String(s || "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
-  }
-
-  // Event bindings
-  $("login-form").addEventListener("submit", async (e) => {
+  $("login-form").onsubmit = async (e) => {
     e.preventDefault();
     $("login-error").classList.add("hidden");
     try {
-      await api("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ token: $("login-token").value }),
-      });
+      await api("/api/auth/login", { method: "POST", body: JSON.stringify({ token: $("login-token").value }) });
       $("login-token").value = "";
-      showApp();
-      await initDashboard();
-      showToast("登录成功");
+      await showApp();
     } catch (err) {
       $("login-error").textContent = err.message;
       $("login-error").classList.remove("hidden");
     }
-  });
-
-  $("btn-logout").addEventListener("click", async () => {
-    try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    showLogin();
-  });
-
-  $("btn-toggle-pause").addEventListener("click", async () => {
+  };
+  $("btn-logout").onclick = async () => {
+    if (dirty().length && !confirm("退出后未保存的配置将丢失，继续退出？")) return;
     try {
-      const nextPause = !(currentOverview && currentOverview.paused);
-      await api(nextPause ? "/api/control/pause" : "/api/control/resume", { method: "POST" });
-      await loadOverview();
-      showToast(nextPause ? "已进入紧急暂停状态" : "已恢复自动外发");
-    } catch (err) {
-      showToast(err.message, true);
-    }
+      await api("/api/auth/logout", { method: "POST" });
+      showLogin();
+    } catch (err) { showToast(err.message, true); }
+  };
+
+  function action(id, run) {
+    const btn = $(id);
+    btn.onclick = async () => {
+      if (btn.dataset.busy) return;
+      btn.dataset.busy = "true";
+      btn.disabled = true;
+      try {
+        await run();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        delete btn.dataset.busy;
+        btn.disabled = false;
+      }
+    };
+  }
+  action("btn-toggle-pause", async () => {
+    await api(currentOverview?.paused ? "/api/control/resume" : "/api/control/pause", { method: "POST" });
+    await loadOverview();
+  });
+  action("btn-native-connect", async () => {
+    await api("/api/channels/native/connect", { method: "POST" });
+    showToast("已发送重连请求");
+    await loadOverview();
+  });
+  action("btn-weixinoc-toggle", async () => {
+    const enabled = !currentOverview.weixinocEnabled;
+    if (enabled && !confirm("请确认其他客户端已停止轮询同一账号。启用 Weixin OC？")) return;
+    await api("/api/channels/weixinoc/toggle", { method: "POST", body: JSON.stringify({ enabled }) });
+    await loadOverview();
   });
 
-  document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-      btn.classList.add("active");
-      const name = btn.dataset.tab;
-      $(`tab-${name}`).classList.remove("hidden");
-      if (name === "overview") await loadOverview();
-      if (name === "proactive") await loadChats();
-      if (name === "config") await loadConfig();
-    });
-  });
-
-  $("btn-native-connect").addEventListener("click", async () => {
+  const qr = $("qr");
+  $("close-qr").onclick = () => qr.close();
+  qr.onclose = () => {
+    qrRequest++;
+    clearTimeout(polling);
+    $("qr-img").removeAttribute("src");
+    $("qr-url").removeAttribute("href");
+    $("qr-url").textContent = "";
+  };
+  async function openQR(name) {
+    const id = ++qrRequest;
+    const path = "/api/channels/" + name + "/qr";
+    $("qr-title").textContent = (name === "native" ? "WeChat Native" : "Weixin OC") + " 扫码登录";
+    const state = $("qr-state");
+    const link = $("qr-url");
+    link.hidden = $("qr-img").hidden = true;
+    state.textContent = "正在获取登录信息…";
+    qr.showModal();
     try {
-      await api("/api/channels/native/connect", { method: "POST" });
-      showToast("已发送重连请求");
-      await loadOverview();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  $("btn-native-qr").addEventListener("click", async () => {
-    try {
-      const res = await api("/api/channels/native/qr", { method: "POST" });
-      const opId = res.operationId;
-      $("native-qr-box").classList.remove("hidden");
-      $("native-qr-state").textContent = `登录操作已创建 (${opId})，正在拉取二维码…`;
-      if (nativeQRTimer) clearInterval(nativeQRTimer);
+      const result = await api(path, { method: "POST" });
+      if (id !== qrRequest || !qr.open) return;
+      if (result.qrCodeUrl) {
+        link.hidden = false;
+        link.textContent = result.qrCodeUrl;
+        if (/^https?:\/\//i.test(result.qrCodeUrl)) link.href = result.qrCodeUrl;
+      }
+      if (!result.operationId) throw new Error("渠道没有返回登录操作 ID");
       const poll = async () => {
         try {
-          const st = await api(`/api/channels/native/qr/${encodeURIComponent(opId)}`);
-          $("native-qr-state").textContent = `当前状态：${st.status}`;
-          if (st.qrPngBase64) {
-            $("native-qr-img").src = `data:image/png;base64,${st.qrPngBase64}`;
+          const data = await api(path + "/" + encodeURIComponent(result.operationId));
+          if (id !== qrRequest || !qr.open) return;
+          if (data.qrPngBase64) {
+            $("qr-img").src = "data:image/png;base64," + data.qrPngBase64;
+            $("qr-img").hidden = false;
           }
-          if (st.status === "succeeded" || st.status === "failed") {
-            clearInterval(nativeQRTimer);
-            nativeQRTimer = null;
+          const done = { succeeded: "登录成功", confirmed: "登录成功", expired: "二维码已过期", failed: "登录失败", cancel: "已取消" };
+          if (Object.hasOwn(done, data.status)) {
+            state.textContent = done[data.status];
+            link.hidden = $("qr-img").hidden = true;
             await loadOverview();
+            if (name === "weixinoc" && data.status === "confirmed") setOwner(data.userId);
+            return;
           }
-        } catch (e) {
-          $("native-qr-state").textContent = e.message;
+          state.textContent = "请使用微信扫码并确认登录";
+          polling = setTimeout(poll, 3000);
+        } catch (err) {
+          if (id === qrRequest) state.textContent = err.message;
         }
       };
       await poll();
-      nativeQRTimer = setInterval(poll, 3000);
     } catch (err) {
-      showToast(err.message, true);
+      if (id === qrRequest) state.textContent = err.message;
     }
-  });
+  }
+  for (const name of ["native", "weixinoc"]) $("btn-" + name + "-qr").onclick = () => openQR(name);
 
-  $("btn-weixinoc-toggle").addEventListener("click", async () => {
-    try {
-      const target = !(currentOverview && currentOverview.weixinocEnabled);
-      await api("/api/channels/weixinoc/toggle", {
-        method: "POST",
-        body: JSON.stringify({ enabled: target }),
-      });
-      await loadOverview();
-      showToast(target ? "weixin_oc 已启用" : "weixin_oc 已停用");
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  $("btn-weixinoc-qr").addEventListener("click", async () => {
-    try {
-      const res = await api("/api/channels/weixinoc/qr", { method: "POST" });
-      $("weixinoc-qr-box").classList.remove("hidden");
-      $("weixinoc-qr-url").textContent = res.qrCodeUrl || res.operationId || "-";
-      $("weixinoc-qr-state").textContent = "等待扫码确认…";
-      if (weixinocQRTimer) clearInterval(weixinocQRTimer);
-      const qrCode = res.operationId;
-      if (qrCode) {
-        weixinocQRTimer = setInterval(async () => {
-          try {
-            const st = await api(`/api/channels/weixinoc/qr/${encodeURIComponent(qrCode)}`);
-            $("weixinoc-qr-state").textContent = `扫码状态：${st.status}`;
-            if (st.status === "confirmed" || st.status === "expired" || st.status === "cancel") {
-              clearInterval(weixinocQRTimer);
-              weixinocQRTimer = null;
-              await loadOverview();
-            }
-          } catch {}
-        }, 3000);
-      }
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  $("proactive-chat-select").addEventListener("change", (e) => {
-    if (!e.target.value) return;
-    const [ch, cid] = e.target.value.split("|");
-    $("proactive-channel").value = ch;
-    $("proactive-chat-id").value = cid;
-  });
-
+  const channel = $("proactive-channel");
+  const chat = $("proactive-chat-id");
+  const chats = $("proactive-chat-select");
+  let owner = "";
+  function updateRecipient() {
+    const privateChannel = channel.value === "weixinoc";
+    chat.readOnly = privateChannel;
+    if (privateChannel) chat.value = owner;
+    $("btn-proactive-send").disabled = privateChannel && !owner;
+    chat.placeholder = privateChannel ? "请先扫码绑定管理员" : "wxid 或群 ID";
+    $("recipient").textContent = chat.value.trim() ? channel.selectedOptions[0].text + " / " + chat.value.trim() : "未选择会话";
+    $("proactive-result").classList.add("hidden");
+  }
+  chats.onchange = () => {
+    const [target, ...parts] = chats.value.split("|");
+    if (target) channel.value = target;
+    chat.value = parts.join("|");
+    updateRecipient();
+  };
+  channel.onchange = () => {
+    chats.value = chat.value = "";
+    updateRecipient();
+  };
+  chat.oninput = () => {
+    chats.value = "";
+    updateRecipient();
+  };
   document.querySelectorAll(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       $("proactive-prompt").value = chip.dataset.preset;
@@ -342,7 +347,14 @@
   $("proactive-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = $("btn-proactive-send");
-    btn.disabled = true;
+    if (btn.disabled) return;
+    if (!$("proactive-prompt").value.trim()) {
+      showToast("请输入发言提示词", true);
+      return;
+    }
+    const target = $("recipient").textContent;
+    $("proactive-result").classList.add("hidden");
+    for (const control of e.target.elements) control.disabled = true;
     btn.textContent = "生成中…";
     try {
       const res = await api("/api/proactive/send", {
@@ -356,6 +368,7 @@
       const box = $("proactive-result");
       box.classList.remove("hidden");
       box.textContent = [
+        target,
         `状态：${res.skipped ? "[SKIP] 模型决定不发送" : "已发送"}`,
         `耗时：${res.latencyMs}ms · 会话：${res.sessionId}`,
         `拆条结果：\n${(res.bubbles || []).map((b, i) => `${i + 1}. ${b}`).join("\n") || "(无)"}`,
@@ -364,71 +377,267 @@
     } catch (err) {
       showToast(err.message, true);
     } finally {
-      btn.disabled = false;
-      btn.textContent = "立即触发";
+      for (const control of e.target.elements) control.disabled = false;
+      if (channel.value === "weixinoc" && !owner) btn.disabled = true;
+      btn.textContent = "生成并发送";
     }
   });
 
-  $("config-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!currentConfig) return;
-    const next = structuredClone(currentConfig.config);
+  const form = $("config-form");
+  const fields = all("[data-path]");
+  const baseline = new Map();
+  const groups = all("#sections section");
+  const categories = all("[data-group]");
+  const search = $("search");
+  let selected = 0;
+  let saving = false;
+  let reading = false;
 
-    next.persona.system_prompt = $("cfg-persona-prompt").value;
-    next.admins.native_ids = splitList($("cfg-admin-native").value);
-    next.admins.weixinoc_ids = splitList($("cfg-admin-weixinoc").value);
+  function value(field) {
+    return field.type === "checkbox" ? field.checked : field.value;
+  }
+  function assign(field, v) {
+    if (field.type === "checkbox") field.checked = String(v) === "true";
+    else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
+  }
+  function dirty() {
+    return fields.filter(f => baseline.has(f) && value(f) !== baseline.get(f));
+  }
+  function displayGroups() {
+    const query = search.value.trim().toLowerCase();
+    const mode = $("cfg-group-mode").value;
+    const probability = mode !== "disabled" && (mode === "probability" || $("cfg-prob-enabled").checked);
+    $("cfg-prob-enabled-hint").textContent = mode === "disabled"
+      ? "群聊响应已关闭，概率插话不会触发。"
+      : mode === "probability" ? "群聊模式已包含概率插话。若要停用，请先将群聊模式切换为「@ 或前缀唤醒」，再关闭此开关。"
+      : "开启后，未被直接唤醒时也可能回复群消息。";
+    $("cfg-prob-enabled-hint").hidden = false;
+    const visible = {
+      "cfg-prob-value": probability,
+      "cfg-prob-cooldown": probability,
+      "cfg-prob-groups": probability,
+      "cfg-stt-key": $("cfg-stt-enabled").checked,
+      "cfg-emb-key": $("cfg-emb-enabled").checked,
+      "cfg-dm-whitelist": $("cfg-dm-mode").value === "whitelist",
+    };
+    groups.forEach((group, i) => {
+      const name = categories[i].textContent;
+      let count = 0;
+      for (const row of group.querySelectorAll(".row")) {
+        const field = row.querySelector("[data-path]");
+        const matches = [name, row.querySelector("label").textContent, field.dataset.path].join(" ").toLowerCase().includes(query);
+        row.hidden = query ? !matches : visible[field.id] === false && field.validity.valid;
+        if (!row.hidden) count++;
+      }
+      group.hidden = query ? !count : i !== selected;
+      if (!group.hidden && !query) categories[i].setAttribute("aria-current", "true");
+      else categories[i].removeAttribute("aria-current");
+    });
+    $("empty").hidden = groups.some(group => !group.hidden);
+  }
+  function selectGroup(i) {
+    selected = i;
+    search.value = "";
+    displayGroups();
+  }
+  for (const btn of categories) btn.onclick = () => selectGroup(Number(btn.dataset.group));
+  search.oninput = displayGroups;
 
-    next.access.dm_mode = $("cfg-dm-mode").value;
-    next.access.dm_whitelist = splitList($("cfg-dm-whitelist").value);
-    next.access.group_mode = $("cfg-group-mode").value;
-    next.access.group_whitelist = splitList($("cfg-group-whitelist").value);
-    next.access.wake_prefixes = splitList($("cfg-wake-prefixes").value);
-    next.access.probability_reply.enabled = $("cfg-prob-enabled").checked;
-    next.access.probability_reply.probability = parseFloat($("cfg-prob-value").value || "0");
-    next.access.probability_reply.cooldown = $("cfg-prob-cooldown").value.trim();
-    next.access.probability_reply.allowed_groups = splitList($("cfg-prob-groups").value);
-
-    next.pipeline.debounce_window = $("cfg-debounce").value.trim();
-    next.pipeline.max_bubbles = parseInt($("cfg-max-bubbles").value || "4", 10);
-    next.pipeline.long_text_threshold = parseInt($("cfg-long-threshold").value || "250", 10);
-    next.pipeline.delay_log_base = parseFloat($("cfg-delay-base").value || "2");
-    next.pipeline.delay_min = $("cfg-delay-min").value.trim();
-    next.pipeline.delay_max = $("cfg-delay-max").value.trim();
-    next.pipeline.strip_markdown = $("cfg-strip-md").checked;
-    next.pipeline.strip_trailing_period = $("cfg-strip-period").checked;
-
-    next.runtime.agy.default_model = $("cfg-agy-model").value.trim();
-    next.runtime.global_concurrency = parseInt($("cfg-concurrency").value || "5", 10);
-    next.security.public_rate_limit_per_min = parseInt($("cfg-public-rpm").value || "12", 10);
-    next.security.image_gen_rate_limit_per_hour = parseInt($("cfg-image-rph").value || "6", 10);
-
-    next.peripherals.stt.enabled = $("cfg-stt-enabled").checked;
-    next.peripherals.stt.api_key = $("cfg-stt-key").value;
-    next.peripherals.embedding.enabled = $("cfg-emb-enabled").checked;
-    next.peripherals.embedding.api_key = $("cfg-emb-key").value;
-
-    try {
-      await api("/api/config", {
-        method: "PUT",
-        body: JSON.stringify({ config: next }),
-      });
-      await loadConfig();
-      await loadOverview();
-      showToast("配置校验通过并已热生效");
-    } catch (err) {
-      showToast(err.message, true);
+  function updateForm() {
+    const changed = dirty();
+    for (const f of fields) {
+      f.closest(".row").classList.toggle("changed", changed.includes(f));
+      f.disabled = saving || reading || !baseline.size;
     }
-  });
-
-  async function initDashboard() {
-    await Promise.all([loadOverview(), loadConfig(), loadChats()]);
+    for (const button of all(".reset")) button.disabled = saving || reading || !baseline.size;
+    $("changes").textContent = saving ? "正在保存…" : !baseline.size ? "正在加载配置" :
+      changed.length ? "已修改 " + changed.length + " 项" : "无未保存更改";
+    $("save").disabled = $("discard").disabled = saving || !changed.length;
+    displayGroups();
   }
 
-  // Boot: check existing session cookie
-  api("/api/auth/me")
-    .then(async () => {
-      showApp();
-      await initDashboard();
-    })
-    .catch(() => showLogin());
+  const notes = {
+    "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
+    "cfg-debounce": "将时间窗内的连续消息合并处理。设为 0 可关闭。",
+    "cfg-long-threshold": "超过阈值的回复整段发送。",
+    "cfg-stt-url": "填写服务根地址（含版本前缀），自动追加 /audio/transcriptions。",
+    "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
+    "cfg-concurrency": "修改并发上限后需要重启服务。",
+  };
+  const duration = /^(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/;
+  function listItems(field) {
+    return field.value.split(/[\n,，]+/).map(s => s.trim()).filter(Boolean);
+  }
+
+  function showItems(field) {
+    const tags = field.closest(".row").querySelector(".tags");
+    tags.replaceChildren();
+    const items = listItems(field);
+    tags.hidden = !items.length;
+    items.forEach((item, i) => {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = item + " ×";
+      remove.setAttribute("aria-label", "移除 " + item);
+      remove.onclick = () => {
+        if (field.disabled) return;
+        items.splice(i, 1);
+        field.value = items.join(", ");
+        field.dispatchEvent(new Event("input"));
+        field.focus();
+      };
+      tags.append(remove);
+    });
+  }
+
+  function validate(field) {
+    if (field.hasAttribute("data-list")) showItems(field);
+    field.setCustomValidity("");
+    if (field.type === "url" && field.value) {
+      try {
+        const url = new URL(field.value);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+          field.setCustomValidity("请使用不含凭据、查询参数或片段的 HTTP(S) 地址");
+        } else if (/\/(audio\/transcriptions|embeddings)\/?$/.test(url.pathname)) {
+          field.setCustomValidity("请去掉末尾的具体接口路径");
+        }
+      } catch {
+        field.setCustomValidity("请输入完整的 HTTP(S) 地址");
+      }
+    }
+    if (field.hasAttribute("data-duration") && !duration.test(field.value.trim())) {
+      field.setCustomValidity("请输入非负时间，如 400ms、3s 或 1m30s");
+    }
+    const hint = field.closest(".row").querySelector(".hint");
+    hint.textContent = field.validationMessage || notes[field.id] || "";
+    hint.hidden = !hint.textContent;
+  }
+
+  for (const field of fields) {
+    const row = field.closest(".row");
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "reset";
+    reset.textContent = "↶";
+    reset.title = field.type === "password" ? "取消密钥更改" : "恢复默认值";
+    reset.setAttribute("aria-label", row.querySelector("label").textContent + " · " + reset.title);
+    reset.onclick = () => {
+      assign(field, field.dataset.default);
+      validate(field);
+      updateForm();
+    };
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.id = field.id + "-hint";
+    field.setAttribute("aria-describedby", hint.id);
+    row.append(reset, hint);
+    if (field.hasAttribute("data-list")) {
+      const tags = document.createElement("div");
+      tags.className = "tags";
+      row.append(tags);
+      field.onpaste = e => {
+        const text = e.clipboardData?.getData("text");
+        if (!text?.includes("\n")) return;
+        e.preventDefault();
+        field.setRangeText(text.replace(/\r?\n/g, ", "), field.selectionStart, field.selectionEnd, "end");
+        field.dispatchEvent(new Event("input"));
+      };
+    }
+    field.oninput = () => {
+      validate(field);
+      updateForm();
+    };
+  }
+  $("discard").onclick = () => {
+    for (const [field, v] of baseline) {
+      assign(field, v);
+      validate(field);
+    }
+    updateForm();
+  };
+  window.addEventListener("beforeunload", e => {
+    if (!dirty().length) return;
+    e.preventDefault();
+    e.returnValue = true;
+  });
+
+  function setOwner(id) {
+    owner = id || "";
+    $("oc-binding").textContent = owner ? "已绑定管理员 " + owner + "，仅支持本人私聊。"
+      : "请在系统总览扫码登录，自动绑定扫码者为管理员。";
+    if (channel.value === "weixinoc") updateRecipient();
+  }
+
+  function populate({config, secrets}) {
+    const ids = config.admins?.weixinoc_ids;
+    setOwner(ids?.length === 1 ? ids[0] : "");
+    $("model").textContent = config.runtime.agy.default_model || "—";
+    $("concurrency").textContent = config.runtime.global_concurrency;
+    for (const field of fields) {
+      const v = field.dataset.path.split(".").reduce((obj, key) => obj?.[key], config);
+      if (field.type === "password") {
+        const key = field.dataset.path.split(".")[1] + "_api_key";
+        field.placeholder = secrets?.[key] ? "已配置，留空保持不变" : "未配置";
+        field.value = "";
+      } else assign(field, v ?? field.dataset.default);
+      baseline.set(field, value(field));
+      validate(field);
+    }
+  }
+
+  async function readConfig() {
+    if (reading || saving || dirty().length) return;
+    reading = true;
+    updateForm();
+    try {
+      const data = await api("/api/config");
+      if (!dirty().length) populate(data);
+    } catch (err) {
+      $("changes").textContent = "加载失败，请重新进入系统配置";
+      showToast(err.message, true);
+    } finally {
+      reading = false;
+      if (baseline.size) updateForm();
+    }
+  }
+
+  form.noValidate = true;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const changes = dirty();
+    if (!changes.length || saving || reading) return;
+    const invalid = fields.find(f => !f.validity.valid);
+    if (invalid) {
+      selectGroup(groups.indexOf(invalid.closest("section")));
+      invalid.reportValidity();
+      return;
+    }
+    saving = true;
+    updateForm();
+    try {
+      // The endpoint replaces the full configuration. Preserve unrelated channel changes.
+      const data = await api("/api/config");
+      for (const field of changes) {
+        const path = field.dataset.path.split(".");
+        const key = path.pop();
+        const obj = path.reduce((o, k) => o[k], data.config);
+        if (field.hasAttribute("data-list")) obj[key] = listItems(field);
+        else if (field.type === "number") obj[key] = field.valueAsNumber;
+        else if (field.hasAttribute("data-duration")) obj[key] = field.value.trim();
+        else obj[key] = value(field);
+      }
+      await api("/api/config", { method: "PUT", body: JSON.stringify({ config: data.config }) });
+      populate(data);
+      showToast("配置已保存");
+      await loadOverview();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      saving = false;
+      updateForm();
+    }
+    if (!dirty().length) await readConfig();
+  };
+
+  api("/api/auth/me").then(showApp).catch(showLogin);
 })();

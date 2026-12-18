@@ -13,7 +13,7 @@ daemon:
 
 admins:
   native_ids: []
-  weixinoc_ids: []
+  # Weixin OC binds its private administrator automatically on QR login.
 
 channels:
   native:

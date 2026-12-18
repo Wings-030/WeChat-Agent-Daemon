@@ -33,6 +33,24 @@ func TestDetermineProfile(t *testing.T) {
 	}
 }
 
+func TestWeixinOCPrivateOwner(t *testing.T) {
+	for _, tc := range []struct {
+		owners []string
+		sender string
+		group  bool
+	}{
+		{nil, "stranger", false},
+		{[]string{"owner"}, "stranger", false},
+		{[]string{"owner"}, "owner", true},
+		{[]string{"owner", "other"}, "owner", false},
+		{[]string{"group@chatroom"}, "group@chatroom", false},
+	} {
+		if DetermineProfile(config.AdminsConfig{WeixinOCIDs: tc.owners}, "weixinoc", tc.sender, tc.group) != ProfileChatPublic {
+			t.Fatalf("unexpected admin profile for %+v", tc)
+		}
+	}
+}
+
 func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
