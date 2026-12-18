@@ -1,0 +1,200 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Sticker struct {
+	ID, Caption, Category, Description, Tags, Emotion, Text, Scene string
+	Disabled, Excluded, Removed                                    bool
+	Weight                                                         int
+}
+
+type StickerPolicy struct {
+	Enabled                 *bool
+	Mode, Tendency          string
+	Categories              *[]string
+	Limit, Cooldown, Recent *int
+}
+
+func (p StickerPolicy) Valid() bool {
+	switch p.Mode {
+	case "", "exact", "semantic", "category", "random", "mixed":
+	default:
+		return false
+	}
+	if !slices.Contains([]string{"", "low", "normal", "high"}, p.Tendency) {
+		return false
+	}
+	return (p.Limit == nil || *p.Limit >= 1 && *p.Limit <= 5) && (p.Cooldown == nil || *p.Cooldown >= 0 && *p.Cooldown <= 86400) && (p.Recent == nil || *p.Recent >= 0 && *p.Recent <= 100)
+}
+func (s *Store) StickerPolicy(ctx context.Context, account, chat string) (StickerPolicy, StickerPolicy, error) {
+	enabled, limit, cooldown, recent, cats := true, 1, 0, 0, []string{}
+	effective := StickerPolicy{&enabled, "exact", "normal", &cats, &limit, &cooldown, &recent}
+	var local StickerPolicy
+	for _, id := range []string{"", chat} {
+		var raw string
+		err := s.db.QueryRowContext(ctx, "SELECT policy FROM sticker_policy WHERE account=? AND chat=?", account, id).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return effective, local, err
+		}
+		if err == nil {
+			var p StickerPolicy
+			if json.Unmarshal([]byte(raw), &p) != nil || !p.Valid() {
+				return effective, local, errors.New("invalid sticker policy")
+			}
+			if id == chat {
+				local = p
+			}
+			if p.Enabled != nil {
+				effective.Enabled = p.Enabled
+			}
+			if p.Mode != "" {
+				effective.Mode = p.Mode
+			}
+			if p.Tendency != "" {
+				effective.Tendency = p.Tendency
+			}
+			if p.Categories != nil {
+				effective.Categories = p.Categories
+			}
+			if p.Limit != nil {
+				effective.Limit = p.Limit
+			}
+			if p.Cooldown != nil {
+				effective.Cooldown = p.Cooldown
+			}
+			if p.Recent != nil {
+				effective.Recent = p.Recent
+			}
+		}
+		if chat == "" {
+			break
+		}
+	}
+	return effective, local, nil
+}
+
+func (s *Store) SaveStickerPolicy(ctx context.Context, account, chat string, p StickerPolicy) error {
+	if !p.Valid() {
+		return errors.New("invalid sticker policy")
+	}
+	raw, _ := json.Marshal(p)
+	_, err := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_policy(account,chat,policy) VALUES(?,?,?)", account, chat, string(raw))
+	return err
+}
+
+// SyncSaved accepts only complete snapshots. Retain annotations and opt-outs on removal.
+func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) error {
+	if items == nil {
+		return errors.New("missing saved snapshot")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "UPDATE saved_stickers SET removed=1 WHERE account=?", account); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i, item := range items {
+		if item.ID == "" || seen[item.ID] {
+			return errors.New("invalid saved snapshot")
+		}
+		seen[item.ID] = true
+		_, err = tx.ExecContext(ctx, `INSERT INTO saved_stickers(account,id,caption,position,removed) VALUES(?,?,?,?,0)
+ ON CONFLICT(account,id) DO UPDATE SET caption=excluded.caption,position=excluded.position,removed=0`, account, item.ID, item.Caption, i)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Saved(ctx context.Context, account string) ([]Sticker, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,caption,removed,annotation FROM saved_stickers WHERE account=? ORDER BY removed,position", account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []Sticker{}
+	for rows.Next() {
+		var id, caption, raw string
+		var removed bool
+		if err = rows.Scan(&id, &caption, &removed, &raw); err != nil {
+			return nil, err
+		}
+		item := Sticker{Weight: 1}
+		if err = json.Unmarshal([]byte(raw), &item); err != nil {
+			return nil, err
+		}
+		item.ID, item.Caption, item.Removed = id, caption, removed
+		list = append(list, item)
+	}
+	return list, rows.Err()
+}
+
+func (s *Store) Annotate(ctx context.Context, account string, items []Sticker) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range items {
+		raw, _ := json.Marshal(item)
+		if item.Weight < 1 || item.Weight > 100 || len(raw) > 8192 {
+			return errors.New("invalid sticker annotation")
+		}
+		res, e := tx.ExecContext(ctx, "UPDATE saved_stickers SET annotation=? WHERE account=? AND id=?", string(raw), account, item.ID)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrNotFound
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) RecentStickers(ctx context.Context, account, chat string, p StickerPolicy) (map[string]bool, bool, error) {
+	rows, e := s.db.QueryContext(ctx, "SELECT sticker,used FROM sticker_usage WHERE account=? AND chat=? ORDER BY seq DESC LIMIT ?", account, chat, max(1, *p.Recent))
+	if e != nil {
+		return nil, false, e
+	}
+	defer rows.Close()
+	recent := map[string]bool{}
+	cooling := false
+	for rows.Next() {
+		var id string
+		var at int64
+		if e = rows.Scan(&id, &at); e != nil {
+			return nil, false, e
+		}
+		if *p.Recent > 0 {
+			recent[id] = true
+		}
+		cooling = cooling || time.Now().Unix()-at < int64(*p.Cooldown)
+	}
+	return recent, cooling, rows.Err()
+}
+
+func (s *Store) RecordSticker(ctx context.Context, account, chat, id string) error {
+	_, e := s.db.ExecContext(ctx, "INSERT INTO sticker_usage(account,chat,sticker,used) VALUES(?,?,?,?)", account, chat, id, time.Now().Unix())
+	if e != nil {
+		return e
+	}
+	_, e = s.db.ExecContext(ctx, `DELETE FROM sticker_usage WHERE account=? AND chat=? AND seq NOT IN
+ (SELECT seq FROM sticker_usage WHERE account=? AND chat=? ORDER BY seq DESC LIMIT 100)`, account, chat, account, chat)
+	return e
+}
+
+func (item Sticker) Keywords() string {
+	return strings.Join([]string{item.Category, item.Caption, item.Description, item.Emotion, item.Text, item.Scene, item.Tags}, " ")
+}
