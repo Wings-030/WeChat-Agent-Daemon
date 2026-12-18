@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+type migration struct {
+	version int
+	sql     string
+}
+
+var migrations = []migration{
+	{
+		version: 1,
+		sql: `
+CREATE TABLE IF NOT EXISTS channel_cursors (
+	channel       TEXT NOT NULL,
+	account_id    TEXT NOT NULL,
+	cursor        TEXT NOT NULL DEFAULT '',
+	sync_buf      TEXT NOT NULL DEFAULT '',
+	updated_at_ms INTEGER NOT NULL,
+	PRIMARY KEY (channel, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS channel_context_tokens (
+	channel       TEXT NOT NULL,
+	peer_id       TEXT NOT NULL,
+	context_token TEXT NOT NULL,
+	updated_at_ms INTEGER NOT NULL,
+	PRIMARY KEY (channel, peer_id)
+);
+
+CREATE TABLE IF NOT EXISTS inbound_dedupe (
+	channel       TEXT NOT NULL,
+	message_key   TEXT NOT NULL,
+	chat_id       TEXT NOT NULL,
+	seen_at_ms    INTEGER NOT NULL,
+	expires_at_ms INTEGER NOT NULL,
+	PRIMARY KEY (channel, message_key)
+);
+CREATE INDEX IF NOT EXISTS idx_inbound_dedupe_expires
+	ON inbound_dedupe (expires_at_ms);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+	channel           TEXT NOT NULL,
+	chat_id           TEXT NOT NULL,
+	engine            TEXT NOT NULL,
+	profile           TEXT NOT NULL,
+	agent_session_id  TEXT NOT NULL,
+	model_id          TEXT NOT NULL DEFAULT '',
+	last_active_at_ms INTEGER NOT NULL,
+	last_reply_at_ms  INTEGER NOT NULL DEFAULT 0,
+	created_at_ms     INTEGER NOT NULL,
+	updated_at_ms     INTEGER NOT NULL,
+	PRIMARY KEY (channel, chat_id)
+);
+
+CREATE TABLE IF NOT EXISTS chat_logs (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel        TEXT NOT NULL,
+	chat_id        TEXT NOT NULL,
+	message_id     TEXT NOT NULL DEFAULT '',
+	sender_id      TEXT NOT NULL,
+	sender_name    TEXT NOT NULL DEFAULT '',
+	direction      TEXT NOT NULL,
+	msg_type       TEXT NOT NULL DEFAULT 'text',
+	content        TEXT NOT NULL,
+	recalled       INTEGER NOT NULL DEFAULT 0,
+	occurred_at_ms INTEGER NOT NULL,
+	created_at_ms  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_lookup
+	ON chat_logs (channel, chat_id, occurred_at_ms DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_msgid
+	ON chat_logs (channel, chat_id, message_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel      TEXT NOT NULL DEFAULT '',
+	chat_id      TEXT NOT NULL DEFAULT '',
+	sender_id    TEXT NOT NULL DEFAULT '',
+	profile      TEXT NOT NULL DEFAULT '',
+	engine       TEXT NOT NULL DEFAULT '',
+	tool_name    TEXT NOT NULL,
+	decision     TEXT NOT NULL,
+	reason       TEXT NOT NULL DEFAULT '',
+	args_summary TEXT NOT NULL DEFAULT '',
+	duration_ms  INTEGER NOT NULL DEFAULT 0,
+	created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created
+	ON audit_logs (created_at_ms DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS shadow_records (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	channel         TEXT NOT NULL,
+	chat_id         TEXT NOT NULL,
+	sender_id       TEXT NOT NULL,
+	trigger_reason  TEXT NOT NULL DEFAULT '',
+	input_summary   TEXT NOT NULL DEFAULT '',
+	draft_reply     TEXT NOT NULL DEFAULT '',
+	bubbles_json    TEXT NOT NULL DEFAULT '[]',
+	tool_calls_json TEXT NOT NULL DEFAULT '[]',
+	latency_ms      INTEGER NOT NULL DEFAULT 0,
+	skipped         INTEGER NOT NULL DEFAULT 0,
+	created_at_ms   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shadow_records_created
+	ON shadow_records (created_at_ms DESC, id DESC);
+`,
+	},
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+	version       INTEGER PRIMARY KEY,
+	applied_at_ms INTEGER NOT NULL
+);`); err != nil {
+		return fmt.Errorf("store: create schema_migrations: %w", err)
+	}
+
+	for _, m := range migrations {
+		var exists int
+		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, m.version).Scan(&exists)
+		if err == nil {
+			continue
+		}
+
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("store: begin migration v%d: %w", m.version, err)
+		}
+		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("store: apply migration v%d: %w", m.version, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at_ms) VALUES (?, ?)`,
+			m.version, time.Now().UTC().UnixMilli()); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("store: record migration v%d: %w", m.version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("store: commit migration v%d: %w", m.version, err)
+		}
+	}
+	return nil
+}

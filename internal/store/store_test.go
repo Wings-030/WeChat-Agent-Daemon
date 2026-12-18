@@ -1,0 +1,209 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestStoreMigrationsIdempotentAndCursorsPersist(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "wxagd.db")
+
+	s, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open #1 failed: %v", err)
+	}
+	if err := s.SaveCursor(ctx, ChannelCursor{
+		Channel:   "weixinoc",
+		AccountID: "bot-1",
+		Cursor:    "42",
+		SyncBuf:   "buf-xyz",
+	}); err != nil {
+		t.Fatalf("SaveCursor failed: %v", err)
+	}
+	if err := s.SaveContextToken(ctx, "weixinoc", "peer-1", "ctx-tok-1"); err != nil {
+		t.Fatalf("SaveContextToken failed: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close #1 failed: %v", err)
+	}
+
+	s2, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open #2 failed: %v", err)
+	}
+	defer s2.Close()
+
+	cur, err := s2.GetCursor(ctx, "weixinoc", "bot-1")
+	if err != nil {
+		t.Fatalf("GetCursor failed: %v", err)
+	}
+	if cur.Cursor != "42" || cur.SyncBuf != "buf-xyz" {
+		t.Fatalf("unexpected persisted cursor: %+v", cur)
+	}
+
+	tok, err := s2.GetContextToken(ctx, "weixinoc", "peer-1")
+	if err != nil || tok != "ctx-tok-1" {
+		t.Fatalf("unexpected context token: %q err=%v", tok, err)
+	}
+
+	if err := s2.ClearSyncBuf(ctx, "weixinoc", "bot-1"); err != nil {
+		t.Fatalf("ClearSyncBuf failed: %v", err)
+	}
+	cur, err = s2.GetCursor(ctx, "weixinoc", "bot-1")
+	if err != nil || cur.SyncBuf != "" || cur.Cursor != "42" {
+		t.Fatalf("unexpected cursor after ClearSyncBuf: %+v err=%v", cur, err)
+	}
+
+	if err := s2.ClearContextTokens(ctx, "weixinoc"); err != nil {
+		t.Fatalf("ClearContextTokens failed: %v", err)
+	}
+	if _, err := s2.GetContextToken(ctx, "weixinoc", "peer-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after ClearContextTokens, got %v", err)
+	}
+}
+
+func TestStoreInboundDedupeAndPrune(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	claimed, err := s.ClaimInbound(ctx, "native", "msg-100", "chat-1", time.Hour)
+	if err != nil || !claimed {
+		t.Fatalf("expected first ClaimInbound=true, got %v err=%v", claimed, err)
+	}
+
+	claimedAgain, err := s.ClaimInbound(ctx, "native", "msg-100", "chat-1", time.Hour)
+	if err != nil || claimedAgain {
+		t.Fatalf("expected duplicate ClaimInbound=false, got %v err=%v", claimedAgain, err)
+	}
+
+	// Different channel with same message_key must be allowed.
+	claimedOther, err := s.ClaimInbound(ctx, "weixinoc", "msg-100", "chat-1", time.Hour)
+	if err != nil || !claimedOther {
+		t.Fatalf("expected cross-channel ClaimInbound=true, got %v err=%v", claimedOther, err)
+	}
+
+	pruned, err := s.PruneDedupe(ctx, time.Now().UTC().Add(2*time.Hour))
+	if err != nil || pruned != 2 {
+		t.Fatalf("expected 2 pruned records, got %d err=%v", pruned, err)
+	}
+
+	reclaimed, err := s.ClaimInbound(ctx, "native", "msg-100", "chat-1", time.Hour)
+	if err != nil || !reclaimed {
+		t.Fatalf("expected reclaimed=true after prune, got %v err=%v", reclaimed, err)
+	}
+}
+
+func TestStoreSessionsChatLogsAuditAndShadow(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if err := s.UpsertChatSession(ctx, ChatSession{
+		Channel:        "native",
+		ChatID:         "group@chatroom",
+		Engine:         "agy",
+		Profile:        "chat_public",
+		AgentSessionID: "sess-1",
+		ModelID:        "gemini-4-neon-high",
+		LastActiveAt:   now,
+		LastReplyAt:    now,
+	}); err != nil {
+		t.Fatalf("UpsertChatSession failed: %v", err)
+	}
+	cs, err := s.GetChatSession(ctx, "native", "group@chatroom")
+	if err != nil || cs.AgentSessionID != "sess-1" {
+		t.Fatalf("GetChatSession failed: %+v err=%v", cs, err)
+	}
+
+	sessions, err := s.ListChatSessions(ctx)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("ListChatSessions failed: len=%d err=%v", len(sessions), err)
+	}
+
+	// Append 3 messages, recall the 2nd.
+	_, err = s.AppendChatLog(ctx, ChatLog{
+		Channel: "native", ChatID: "group@chatroom", MessageID: "m1",
+		SenderID: "u1", SenderName: "Alice", Direction: "incoming", Content: "first",
+		OccurredAt: now.Add(-3 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("AppendChatLog m1: %v", err)
+	}
+	_, err = s.AppendChatLog(ctx, ChatLog{
+		Channel: "native", ChatID: "group@chatroom", MessageID: "m2",
+		SenderID: "u2", SenderName: "Bob", Direction: "incoming", Content: "oops",
+		OccurredAt: now.Add(-2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("AppendChatLog m2: %v", err)
+	}
+	_, err = s.AppendChatLog(ctx, ChatLog{
+		Channel: "native", ChatID: "group@chatroom", MessageID: "m3",
+		SenderID: "u1", SenderName: "Alice", Direction: "incoming", Content: "third",
+		OccurredAt: now.Add(-1 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("AppendChatLog m3: %v", err)
+	}
+
+	recalled, err := s.MarkChatLogRecalled(ctx, "native", "group@chatroom", "m2")
+	if err != nil || recalled != 1 {
+		t.Fatalf("MarkChatLogRecalled: n=%d err=%v", recalled, err)
+	}
+
+	recent, err := s.ListRecentChatLogs(ctx, "native", "group@chatroom", 10)
+	if err != nil || len(recent) != 2 {
+		t.Fatalf("expected 2 non-recalled logs, got %d err=%v", len(recent), err)
+	}
+	if recent[0].Content != "first" || recent[1].Content != "third" {
+		t.Fatalf("expected chronological order [first, third], got %+v", recent)
+	}
+
+	sinceLogs, err := s.ListChatLogsSince(ctx, "native", "group@chatroom", now.Add(-2*time.Minute), 10)
+	if err != nil || len(sinceLogs) != 1 || sinceLogs[0].Content != "third" {
+		t.Fatalf("unexpected ListChatLogsSince: %+v err=%v", sinceLogs, err)
+	}
+
+	if _, err := s.RecordAudit(ctx, AuditLog{
+		Channel: "native", ChatID: "group@chatroom", SenderID: "u1",
+		Profile: "chat_public", Engine: "agy", ToolName: "run_command",
+		Decision: "denied", Reason: "chat_public forbids shell",
+	}); err != nil {
+		t.Fatalf("RecordAudit failed: %v", err)
+	}
+	audits, err := s.ListAuditLogs(ctx, 10, "denied")
+	if err != nil || len(audits) != 1 || audits[0].ToolName != "run_command" {
+		t.Fatalf("unexpected ListAuditLogs: %+v err=%v", audits, err)
+	}
+
+	if _, err := s.RecordShadow(ctx, ShadowRecord{
+		Channel: "native", ChatID: "group@chatroom", SenderID: "u1",
+		TriggerReason: "mention", InputSummary: "hello", DraftReply: "hi there",
+		LatencyMS: 120,
+	}); err != nil {
+		t.Fatalf("RecordShadow failed: %v", err)
+	}
+	shadows, err := s.ListShadowRecords(ctx, 10, "group@chatroom")
+	if err != nil || len(shadows) != 1 || shadows[0].DraftReply != "hi there" {
+		t.Fatalf("unexpected ListShadowRecords: %+v err=%v", shadows, err)
+	}
+
+	if err := s.DeleteChatSession(ctx, "native", "group@chatroom"); err != nil {
+		t.Fatalf("DeleteChatSession failed: %v", err)
+	}
+	if _, err := s.GetChatSession(ctx, "native", "group@chatroom"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+}
