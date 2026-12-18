@@ -12,6 +12,8 @@ daemon:
   paused: false
 
 admins:
+  # 核实两端身份后填写，顺序为 Native 账号、管理员 wxid、OC bot_id、OC 用户 ID
+  # memory_owner: [native_account, wxid_owner, oc_bot, oc_owner]
   native_ids: []
   # Weixin OC binds its private administrator automatically on QR login.
 
