@@ -455,7 +455,11 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	if !ev.Logged {
 		if e.memory != nil {
 			i := memory.Identity{Channel: ev.Channel, Account: ev.AccountID, User: ev.SenderID}
-			if err := e.memory.Observe(ctx, i, person(cfg, i), ev.ChatID, ev.SenderName); err != nil {
+			alias := ev.SenderName
+			if alias == "" {
+				alias = e.contactName(ctx, ev.Channel, ev.SenderID)
+			}
+			if err := e.memory.Observe(ctx, i, person(cfg, i), ev.ChatID, alias); err != nil {
 				e.logger.Warn("identity observation failed", "error", err)
 			}
 		}
