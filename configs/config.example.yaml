@@ -3,6 +3,7 @@
 
 daemon:
   data_dir: ./data
+  backup_interval: 0s # Set to 24h for daily snapshots, keep seven.
   # Optional overrides (default to paths under data_dir):
   # db_path: ./data/wxagd.db
   # memory_db_path: ./data/memory.db
@@ -84,6 +85,7 @@ access:
     allowed_groups: []
 
 pipeline:
+  idle_review: 0s # Optional, e.g. 30m
   commands: {} # {"/hours": "09:00–18:00"}
   presets: {} # {"Morning": "Send a morning greeting."}
   merge_album: true

@@ -214,3 +214,36 @@ func (m *Manager) Create(ctx context.Context) (string, error) {
 	}
 	return id, nil
 }
+
+func (m *Manager) Due(ctx context.Context, interval time.Duration) error {
+	if interval <= 0 {
+		return nil
+	}
+	list, err := m.List()
+	if err != nil {
+		return err
+	}
+	if len(list) > 0 {
+		last, err := time.Parse(layout, list[0].ID)
+		if err != nil {
+			return err
+		}
+		if time.Since(last) < interval {
+			return nil
+		}
+	}
+	_, err = m.Create(ctx)
+	return err
+}
+
+func (m *Manager) Sizes() [2]int64 {
+	var result [2]int64
+	for i, p := range m.Paths[:2] {
+		for _, suffix := range []string{"", "-wal"} {
+			if st, err := os.Stat(p + suffix); err == nil {
+				result[i] += st.Size()
+			}
+		}
+	}
+	return result
+}

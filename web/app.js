@@ -58,6 +58,7 @@
   }
 
   function showLogin() {
+    clearOps();
     session++;
     clearTasks();
     clearActivity();
@@ -533,7 +534,38 @@
     } catch (err) { $("task-error").textContent = err.message; }
     finally { $("task-save").disabled = false; }
   };
+  let opsRequest = 0;
+  function clearOps() {
+    opsRequest++;
+    $("backup-list").replaceChildren();
+    $("backup-status").textContent = "";
+    for (const id of ["core-size","mem-size","backup-interval"]) $(id).textContent = "—";
+  }
+  async function snapshots(action, id) {
+    if (action === "create" && !confirm("立即在服务器生成快照？超过七份时将移除最早的一份。")) return;
+    const request = ++opsRequest, status = $("backup-status");
+    status.textContent = "处理中…";
+    const size = bytes => (bytes / 1048576).toFixed(2) + " MiB";
+    try {
+      const data = await adminPost("backups", {action, id});
+      if (request !== opsRequest) return;
+      $("core-size").textContent = size(data.sizes[0]);
+      $("mem-size").textContent = size(data.sizes[1]);
+      $("backup-interval").textContent = data.interval === "0s" ? "已关闭" : data.interval;
+      status.textContent = action === "verify" ? id + " 校验通过" : action === "create" ? "备份完成" : data.items.length ? "" : "还没有快照";
+      $("backup-list").replaceChildren(...data.items.map(item => {
+        const row = node("article", "", "ops-row"), button = node("button", "校验");
+        button.onclick = () => snapshots("verify", item.ID);
+        row.append(node("code", item.ID), node("span",size(item.Bytes)), button);
+        return row;
+      }));
+    } catch (err) { if (request === opsRequest) status.textContent = err.message; }
+  }
+  $("backup-create").onclick = () => snapshots("create");
+  $("backup-refresh").onclick = () => snapshots("list");
   function openTab(name) {
+    clearOps();
+    if (name === "ops") snapshots("list");
     clearTasks();
     if (name === "tasks") loadTasks();
     clearActivity();

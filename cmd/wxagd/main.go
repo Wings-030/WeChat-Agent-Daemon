@@ -278,6 +278,24 @@ func run() error {
 		}
 	})
 
+	backupCtx, stopBackups := context.WithCancel(ctx)
+	backupDone := make(chan struct{})
+	go func() {
+		defer close(backupDone)
+		timer := time.NewTicker(time.Minute)
+		defer timer.Stop()
+		for {
+			if err := backups.Due(backupCtx, time.Duration(cfgMgr.Get().Daemon.BackupInterval)); err != nil && backupCtx.Err() == nil {
+				logger.Error("scheduled snapshot failed")
+			}
+			select {
+			case <-backupCtx.Done():
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+	defer func() { stopBackups(); <-backupDone }()
 	var webSrv *webui.Server
 	if cfg.WebUI.Enabled {
 		webSrv = webui.NewServer(webui.Options{
@@ -286,6 +304,7 @@ func run() error {
 			Version:       version,
 			StartedAt:     startedAt,
 			ConfigManager: cfgMgr,
+			Backups:       backups,
 			Store:         coreStore,
 			Memory:        memStore,
 			Pipeline:      pipeEngine,
