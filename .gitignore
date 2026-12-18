@@ -22,6 +22,7 @@ configs/*.json
 .env.*
 *token*
 *secret*
+!*.go
 
 # Logs & temporary media
 *.log

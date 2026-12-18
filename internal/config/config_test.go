@@ -1,0 +1,243 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseMinimalAppliesDefaultsAndExampleCheck(t *testing.T) {
+	cfg, err := Parse(nil)
+	if err != nil {
+		t.Fatalf("Parse(nil) failed: %v", err)
+	}
+	if cfg.Daemon.DBPath != filepath.Join("./data", "wxagd.db") {
+		t.Fatalf("unexpected default db_path: %s", cfg.Daemon.DBPath)
+	}
+	if cfg.Daemon.MemoryDBPath != filepath.Join("./data", "memory.db") {
+		t.Fatalf("unexpected default memory_db_path: %s", cfg.Daemon.MemoryDBPath)
+	}
+	if cfg.Runtime.Agy.BinaryPath != "/root/.local/bin/agy" {
+		t.Fatalf("unexpected default agy binary path: %s", cfg.Runtime.Agy.BinaryPath)
+	}
+	if cfg.Runtime.Agy.PublicAppDataDir == "antigravity-cli" || cfg.Runtime.Agy.AdminAppDataDir == "antigravity-cli" {
+		t.Fatalf("default app_data_dir must not collide with antigravity-cli")
+	}
+
+	examplePath := filepath.Join("..", "..", "configs", "config.example.yaml")
+	exampleCfg, err := Load(examplePath)
+	if err != nil {
+		t.Fatalf("Load(%s) failed: %v", examplePath, err)
+	}
+	if !exampleCfg.Shadow.Enabled {
+		t.Fatalf("expected config.example.yaml to default shadow.enabled=true")
+	}
+}
+
+func TestParseRejectsUnknownFields(t *testing.T) {
+	raw := []byte(`
+daemon:
+  data_dir: ./tmpdata
+  unknown_typo_field: 123
+`)
+	if _, err := Parse(raw); err == nil {
+		t.Fatalf("expected unknown field error, got nil")
+	}
+}
+
+func TestValidateIsolationAndSecurityInvariants(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "rejects antigravity-cli app_data_dir",
+			yaml: `
+runtime:
+  agy:
+    admin_app_data_dir: antigravity-cli
+`,
+			want: "antigravity-cli",
+		},
+		{
+			name: "rejects matching public and admin app_data_dir",
+			yaml: `
+runtime:
+  agy:
+    public_app_data_dir: shared-dir
+    admin_app_data_dir: shared-dir
+`,
+			want: "must be distinct",
+		},
+		{
+			name: "rejects matching public and admin gemini_dir",
+			yaml: `
+runtime:
+  agy:
+    public_gemini_dir: /root/.gemini
+    admin_gemini_dir: /root/.gemini/
+`,
+			want: "must be distinct",
+		},
+		{
+			name: "rejects non-loopback http for native channel",
+			yaml: `
+channels:
+  native:
+    enabled: true
+    base_url: http://192.168.1.50:6174
+    token: test-token
+    account_id: acc-1
+`,
+			want: "loopback",
+		},
+		{
+			name: "rejects missing token when native enabled",
+			yaml: `
+channels:
+  native:
+    enabled: true
+    base_url: http://127.0.0.1:6174
+    account_id: acc-1
+`,
+			want: "channels.native.token",
+		},
+		{
+			name: "rejects invalid pipeline bounds",
+			yaml: `
+pipeline:
+  max_bubbles: 0
+  delay_log_base: 1.0
+  delay_jitter_ratio: 0.9
+`,
+			want: "max_bubbles",
+		},
+		{
+			name: "rejects enabled peripheral without api_key",
+			yaml: `
+peripherals:
+  embedding:
+    enabled: true
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    model: text-embedding-v3
+`,
+			want: "peripherals.embedding.api_key",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestSecretsAndEffectiveCredentialDenylist(t *testing.T) {
+	cfg, err := Parse([]byte(`
+channels:
+  native:
+    token: native-secret-token
+  weixinoc:
+    bot_token: weixinoc-secret-token
+peripherals:
+  stt:
+    api_key: stt-secret-key
+security:
+  credential_denylist_patterns:
+    - /etc/custom/*secret*
+`))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	secrets := cfg.Secrets()
+	if len(secrets) != 3 {
+		t.Fatalf("expected 3 secrets, got %d (%v)", len(secrets), secrets)
+	}
+
+	denylist := cfg.Security.EffectiveCredentialDenylist()
+	joined := strings.Join(denylist, "\n")
+	for _, must := range []string{
+		"/opt/wechat-native/*token*",
+		"/root/.gemini/*oauth*",
+		"/etc/custom/*secret*",
+	} {
+		if !strings.Contains(joined, must) {
+			t.Fatalf("expected denylist to contain %q, got %v", must, denylist)
+		}
+	}
+}
+
+func TestManagerReloadAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+
+	initial := `
+daemon:
+  data_dir: ` + filepath.ToSlash(dir) + `
+  log_level: info
+pipeline:
+  debounce_window: 2s
+`
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o600); err != nil {
+		t.Fatalf("write initial config: %v", err)
+	}
+
+	mgr, err := NewManager(cfgPath)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	var callbackCalls int
+	mgr.OnChange(func(oldCfg, newCfg *Config) {
+		callbackCalls++
+		if oldCfg.Pipeline.DebounceWindow.Std() != 2*time.Second {
+			t.Errorf("unexpected old debounce: %v", oldCfg.Pipeline.DebounceWindow.Std())
+		}
+		if newCfg.Pipeline.DebounceWindow.Std() != 5*time.Second {
+			t.Errorf("unexpected new debounce: %v", newCfg.Pipeline.DebounceWindow.Std())
+		}
+	})
+
+	updated := `
+daemon:
+  data_dir: ` + filepath.ToSlash(dir) + `
+  log_level: debug
+pipeline:
+  debounce_window: 5s
+`
+	if err := os.WriteFile(cfgPath, []byte(updated), 0o600); err != nil {
+		t.Fatalf("write updated config: %v", err)
+	}
+	reloaded, err := mgr.Reload()
+	if err != nil {
+		t.Fatalf("Reload failed: %v", err)
+	}
+	if reloaded.Daemon.LogLevel != "debug" || callbackCalls != 1 {
+		t.Fatalf("unexpected reload state: level=%s calls=%d", reloaded.Daemon.LogLevel, callbackCalls)
+	}
+
+	invalid := `
+daemon:
+  data_dir: ` + filepath.ToSlash(dir) + `
+  log_level: invalid_level
+`
+	if err := os.WriteFile(cfgPath, []byte(invalid), 0o600); err != nil {
+		t.Fatalf("write invalid config: %v", err)
+	}
+	if _, err := mgr.Reload(); err == nil {
+		t.Fatalf("expected invalid reload to fail")
+	}
+	if mgr.Get().Daemon.LogLevel != "debug" {
+		t.Fatalf("expected previous config preserved on failed reload, got %s", mgr.Get().Daemon.LogLevel)
+	}
+}

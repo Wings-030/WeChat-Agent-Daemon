@@ -1,0 +1,128 @@
+# WeChat-Agent-Daemon (wxagd) Configuration Template
+# Copy to configs/config.yaml and fill in credentials before enabling channels or peripherals.
+
+daemon:
+  data_dir: ./data
+  # Optional overrides (default to paths under data_dir):
+  # db_path: ./data/wxagd.db
+  # memory_db_path: ./data/memory.db
+  # media_sandbox_dir: ./data/media-sandbox
+  log_level: info          # debug | info | warn | error
+  log_format: json         # json | text
+  paused: false
+
+shadow:
+  # Keep dry-run mode enabled during initial verification to intercept outbound WeChat sends.
+  enabled: true
+  chat_ids: []
+
+admins:
+  native_ids: []
+  weixinoc_ids: []
+
+channels:
+  native:
+    # Enable after setting token and account_id for agent-wechat-native (127.0.0.1:6174).
+    enabled: false
+    base_url: http://127.0.0.1:6174
+    token: ""
+    account_id: ""
+    consumer_id: wxagd
+    sse_idle_timeout: 45s
+    event_window: 24h
+
+  weixinoc:
+    # Keep disabled while another client polls the same ilinkai account to avoid sync_buf conflicts.
+    enabled: false
+    base_url: https://ilinkai.weixin.qq.com
+    cdn_base_url: https://novac2c.cdn.weixin.qq.com/c2c
+    bot_token: ""
+    bot_id: ""
+    poll_timeout: 40s
+
+runtime:
+  default_engine: agy
+  global_concurrency: 5
+  turn_timeout: 3m
+  idle_process_ttl: 15m
+  cold_start_history_limit: 20
+  agy:
+    binary_path: /root/.local/bin/agy
+    default_model: gemini-4-neon-high
+    # Isolated from /root/.gemini/antigravity-cli so interactive /resume stays clean.
+    public_gemini_dir: ./data/agy-public-gemini
+    public_app_data_dir: wxagd-public
+    public_sandbox_cwd: ./data/sandbox-empty
+    admin_gemini_dir: /root/.gemini
+    admin_app_data_dir: wxagd-admin
+    admin_cwd: /root
+    image_output_allowlist:
+      - ./data/agy-public-gemini/wxagd-public/brain
+      - /root/.gemini/wxagd-admin/brain
+
+persona:
+  system_prompt: |
+    你是本机微信助手，统一使用自然、简洁的中文日常口语回复；
+    面向管理员私聊任务时可直接、高效地执行并反馈结果。
+
+security:
+  public_rate_limit_per_min: 12
+  image_gen_rate_limit_per_hour: 6
+  credential_denylist_patterns: []
+
+access:
+  dm_mode: whitelist            # whitelist | open | disabled
+  dm_whitelist: []
+  group_mode: mention_or_prefix # mention_or_prefix | probability | disabled
+  group_whitelist: []
+  wake_prefixes: []
+  probability_reply:
+    enabled: false
+    probability: 0.15
+    cooldown: 3m
+    allowed_groups: []
+
+pipeline:
+  debounce_window: 3s
+  max_bubbles: 4
+  long_text_threshold: 250
+  strip_markdown: true
+  strip_trailing_period: false
+  delay_log_base: 2.0
+  delay_min: 400ms
+  delay_max: 3500ms
+  delay_jitter_ratio: 0.2
+
+peripherals:
+  stt:
+    enabled: false
+    base_url: https://api.siliconflow.cn/v1
+    api_key: ""
+    model: FunAudioLLM/SenseVoiceSmall
+    timeout: 20s
+
+  embedding:
+    enabled: false
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key: ""
+    model: text-embedding-v3
+    timeout: 5s
+
+  tts:
+    enabled: false
+    base_url: https://api.fish.audio
+    api_key: ""
+    model: s3-pro
+    reference_id: ""
+    timeout: 20s
+    max_chars: 100
+    cooldown: 60s
+    daily_limit: 30
+
+webui:
+  enabled: true
+  listen_addr: 127.0.0.1:8765
+  admin_token: ""
+
+mcp:
+  listen_addr: 127.0.0.1:8766
