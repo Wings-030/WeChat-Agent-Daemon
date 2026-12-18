@@ -1,0 +1,84 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"wechat-agent-daemon/internal/media"
+	"wechat-agent-daemon/internal/memory"
+)
+
+type voiceGateway interface {
+	SendVoice(context.Context, string, string, []byte, func() bool) (SendResult, error)
+}
+
+func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	text := strings.TrimSpace(strArg(args, "text"))
+	if len(args) != 1 || text == "" || len(text) > 8192 || b.ChatID == "" {
+		return nil, "invalid_arguments", errors.New("invalid voice request")
+	}
+	if !memory.SafeInput(text) {
+		return nil, "credential_denied", errors.New("sensitive input")
+	}
+	cfg := s.config()
+	c := cfg.Peripherals.TTS
+	valid := func() bool {
+		return ctx.Err() == nil && c.Enabled && s.config() == cfg && (b.Valid == nil || b.Valid())
+	}
+	denied := func() (any, string, error) { return nil, "permission_denied", errors.New("inactive voice binding") }
+	fallback := func(reason string) (any, string, error) {
+		if !valid() {
+			return denied()
+		}
+		res, err := s.gateway.SendText(ctx, b.Channel, SendTextRequest{ChatID: b.ChatID, Text: text})
+		if err == nil {
+			err = res.Check()
+		}
+		if err != nil {
+			return nil, mapGatewayErrCode(err), err
+		}
+		return map[string]any{"delivery": "text", "reason": reason, "result": res}, "", nil
+	}
+	if !valid() {
+		return denied()
+	}
+	sender, ok := s.gateway.(voiceGateway)
+	if !ok {
+		return fallback("unsupported")
+	}
+	speech := media.SpeechText(text, c.MaxChars)
+	if speech == "" {
+		return fallback("not_speakable")
+	}
+	if !memory.SafeInput(speech) {
+		return denied()
+	}
+	window := memory.Window(b.Channel, cfg.Channels.Native.AccountID, b.ChatID)
+	allowed, err := s.quota.ReserveVoice(ctx, window, time.Now(), c.Cooldown.Std(), c.DailyLimit)
+	if err != nil || !allowed {
+		return fallback("quota")
+	}
+	if !valid() {
+		return denied()
+	}
+	audio, err := media.Synthesize(ctx, c, speech)
+	if err != nil {
+		return fallback("synthesis_failed")
+	}
+	if !valid() {
+		return denied()
+	}
+	res, err := sender.SendVoice(ctx, b.Channel, b.ChatID, audio, valid)
+	if res.Status == "failed" || res.Status == "cancelled" {
+		return fallback("send_failed")
+	}
+	if err == nil {
+		err = res.Check()
+	}
+	if err != nil {
+		return nil, "send_unconfirmed", err
+	}
+	return res, "", nil
+}

@@ -130,6 +130,27 @@ func (r *Registry) SendText(ctx context.Context, channelName string, req mcp.Sen
 	return ch.SendText(ctx, req)
 }
 
+// SendVoice accepts only host-synthesized bytes and rechecks the binding after upload.
+func (r *Registry) SendVoice(ctx context.Context, name, chat string, audio []byte, valid func() bool) (mcp.SendResult, error) {
+	if err := r.checkOutbound(); err != nil {
+		return mcp.SendResult{}, err
+	}
+	ch, err := r.requireChannel(name)
+	if err != nil {
+		return mcp.SendResult{}, err
+	}
+	sender, ok := ch.(interface {
+		SendVoice(context.Context, string, []byte, func() bool) (mcp.SendResult, error)
+	})
+	if !ok {
+		return mcp.SendResult{}, &mcp.GatewayError{Code: "unsupported"}
+	}
+	return sender.SendVoice(ctx, chat, audio, func() bool {
+		current, ok := r.Get(name)
+		return ok && current == ch && r.checkOutbound() == nil && valid()
+	})
+}
+
 // SendImage implements mcp.WeChatGateway.
 func (r *Registry) SendImage(ctx context.Context, channelName string, req mcp.SendImageRequest) (mcp.SendResult, error) {
 	if err := r.checkOutbound(); err != nil {

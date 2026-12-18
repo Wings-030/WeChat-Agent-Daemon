@@ -320,3 +320,36 @@ func TestDeferredQuotedImage(t *testing.T) {
 		t.Fatal("recalled image included")
 	}
 }
+
+func TestNativeVoiceUpload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/acc/uploads":
+			f, header, err := r.FormFile("file")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer f.Close()
+			audio, _ := io.ReadAll(f)
+			if header.Filename != "voice.mp3" || string(audio) != "ID3mock" {
+				t.Error("wrong audio")
+			}
+			io.WriteString(w, `{"id":"upload"}`)
+		case "/v1/accounts/acc/sends":
+			var req map[string]string
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req["kind"] != "voice" || req["sourceId"] != "upload" || req["threadId"] != "chat" {
+				t.Error(req)
+			}
+			io.WriteString(w, `{"id":"sent-id","status":"sent"}`)
+		default:
+			t.Error(r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, AccountID: "acc"}})
+	_, err := a.SendVoice(t.Context(), "chat", []byte("ID3mock"), func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+}

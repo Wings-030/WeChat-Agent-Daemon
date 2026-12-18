@@ -103,7 +103,9 @@ func (a *Adapter) Name() string {
 
 // Capabilities declares P0 capabilities supported by agent-wechat-native.
 func (a *Adapter) Capabilities() mcp.Capabilities {
-	return mcp.DefaultP0Capabilities()
+	caps := mcp.DefaultP0Capabilities()
+	caps.SendVoice = true
+	return caps
 }
 
 // Status returns the current connection health snapshot.
@@ -1151,6 +1153,22 @@ func (a *Adapter) uploadFile(ctx context.Context, filePath, filename string) (st
 	if err != nil {
 		return "", fmt.Errorf("native: read upload file: %w", err)
 	}
+	return a.uploadBytes(ctx, data, filename)
+}
+
+func (a *Adapter) SendVoice(ctx context.Context, chat string, audio []byte, valid func() bool) (mcp.SendResult, error) {
+	source, err := a.uploadBytes(ctx, audio, "voice.mp3")
+	if err != nil {
+		return mcp.SendResult{Status: "failed"}, err
+	}
+	if ctx.Err() != nil || !valid() {
+		a.deleteUploadBestEffort(source)
+		return mcp.SendResult{Status: "unknown"}, context.Canceled
+	}
+	return a.submitMedia(ctx, map[string]any{"threadId": chat, "kind": "voice", "sourceId": source}, "voice", source)
+}
+
+func (a *Adapter) uploadBytes(ctx context.Context, data []byte, filename string) (string, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	part, err := mw.CreateFormFile("file", filename)
