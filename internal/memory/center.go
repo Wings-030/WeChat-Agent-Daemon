@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 )
@@ -125,4 +126,40 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 		return ErrScopeForbidden
 	}
 	return err
+}
+
+type ExportEntry struct {
+	Content          string
+	Level            int
+	Pinned           bool
+	Created, Expires int64
+}
+
+// Export uses one SQLite snapshot and omits source identities and history.
+func (s *Store) Export(ctx context.Context, owner string) ([]ExportEntry, error) {
+	a := Audience{Person: owner, Admin: true}
+	rows, err := s.db.QueryContext(ctx, `SELECT m.content,coalesce(e.level,0),coalesce(e.pinned,0),m.created_at_ms,coalesce(e.expires,0)
+ FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id
+ WHERE (m.scope=? OR (e.person=? AND e.person<>'' AND m.scope IN (?,?)))`+versionFilter(false)+` ORDER BY m.created_at_ms,m.id `, ScopeGlobal, owner, a.scope(1), a.scope(4), time.Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExportEntry{}
+	size := 0
+	for rows.Next() {
+		var v ExportEntry
+		if err := rows.Scan(&v.Content, &v.Level, &v.Pinned, &v.Created, &v.Expires); err != nil {
+			return nil, err
+		}
+		if !SafeInput(v.Content) {
+			continue
+		}
+		size += len(v.Content)
+		if size > 4<<20 || len(out) >= 5000 {
+			return nil, errors.New("export too large")
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }

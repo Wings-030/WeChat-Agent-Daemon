@@ -5,6 +5,7 @@ import (
 	"time"
 	"wechat-agent-daemon/internal/logging"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/pipeline"
 	"wechat-agent-daemon/internal/runtime"
 )
 
@@ -82,4 +83,28 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"rows": rows})
+}
+
+func (s *Server) exportMemory(w http.ResponseWriter, r *http.Request) {
+	if !s.opsRequest(w, r, &struct{}{}) {
+		return
+	}
+	cfg := s.cfgMgr.Get()
+	if s.memory == nil {
+		s.logAdmin(r, "memory_export", false)
+		writeJSONError(w, 503, "记忆库未启用")
+		return
+	}
+	data, err := s.memory.Export(r.Context(), pipeline.VerifiedOwner(cfg))
+	filter := logging.NewSecretRegistry(cfg.Secrets()...)
+	for i := range data {
+		data[i].Content = filter.Redact(data[i].Content)
+	}
+	ok := err == nil && s.cfgMgr.Get() == cfg
+	s.logAdmin(r, "memory_export", ok)
+	if !ok {
+		writeJSONError(w, 409, "导出失败，请检查配置或导出大小")
+		return
+	}
+	writeJSON(w, 200, data)
 }
