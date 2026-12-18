@@ -50,7 +50,7 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 	c := env.CfgMgr.Get().Peripherals.Embedding
 	items := make([]store.Sticker, len(demoStickers))
 	for i, x := range demoStickers {
-		item := store.Sticker{ID: stickerID(i), Caption: x[1], Weight: 1 + i%5, Disabled: i == 5 || i == 13, Excluded: i == 31}
+		item := store.Sticker{ID: stickerID(i), Caption: x[1], Weight: 1 + i%5, Disabled: i == 5 || i == 13, Excluded: i == 3 || i == 31}
 		if i < 26 {
 			item.Text, item.Category, item.Emotion, item.Scene = x[1], x[2], x[3], x[4]
 			item.Tags = x[2] + "," + x[3]

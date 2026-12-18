@@ -1,0 +1,154 @@
+"""Optional integration test. Requires Python Playwright, Chromium and Go."""
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+
+def exercise(browser, url, token, width, height):
+    page = browser.new_page(viewport=dict(width=width, height=height), timezone_id="UTC")
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    page.fill("#login-token", token)
+    page.click("#login-form button")
+    loc = page.locator
+    expect(loc("#demo-mode")).to_be_visible()
+
+    def tab(name):
+        if width == 390:
+            page.click("#menu-toggle")
+        page.click("[data-tab=" + name + "]")
+        expect(loc("#tab-" + name + " h1")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+
+    for theme in ["light", "dark", "system"]:
+        page.select_option("#theme", theme)
+        expect(loc("html")).to_have_attribute("data-theme", "light" if theme == "system" else theme)
+        for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+            tab(name)
+            if name == "memory":
+                expect(loc("#star-canvas")).to_be_visible()
+                page.click("#star-zoom-in")
+                page.click("#star-fit")
+
+    tab("config")
+    for button in loc(".categories button").all():
+        button.click()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    family = loc("#cfg-agy-model-family")
+    family.select_option("gemini-4-carbon")
+    expect(loc("#cfg-agy-model-effort option")).to_have_count(3)
+    page.click("#discard")
+    tab("proactive")
+    owner = "native|wxid_owner_demo"
+    page.select_option("#proactive-chat-select", owner)
+    page.fill("#proactive-prompt", "问个好")
+    page.click("#draft-create")
+    expect(loc("#draft-box")).to_be_visible()
+    page.select_option("#proactive-chat-select", "native|wxid_friend_alice")
+    expect(loc("#draft-box")).to_be_hidden()
+    page.select_option("#proactive-chat-select", owner)
+    page.click("#draft-create")
+    page.fill("#draft-text", "隔离测试最终稿")
+    page.click("#draft-confirm")
+    expect(loc("#proactive-result")).to_contain_text("隔离测试最终稿")
+
+    tab("tasks")
+    page.click("#task-new")
+    page.select_option("#task-chat-select", owner)
+    page.select_option("#task-mode", "daily")
+    page.fill("#task-time", "09:15")
+    expect(loc("#task-next-time")).to_contain_text("09:15")
+    page.select_option("#task-mode", "week")
+    for day in [1, 3]:
+        page.check(f'#task-week input[value="{day}"]')
+    page.fill("#task-prompt", "隔离周期测试")
+    page.click("#task-save")
+    task = loc(".task-item").filter(has_text="隔离周期测试").first
+    expect(task).to_contain_text("每周一、三 09:15")
+    task.get_by_text("编辑", exact=True).click()
+    expect(loc("#task-cron")).to_have_value("15 9 * * 1,3")
+    page.fill("#task-prompt", "修改周期测试")
+    page.click("#task-save")
+    task = loc(".task-item").filter(has_text="修改周期测试").first
+    for action in ["暂停", "恢复", "删除"]:
+        task.get_by_text(action, exact=True).click()
+    expect(task).to_have_count(0)
+
+    tab("memory")
+    page.click('[data-star-filter="4"]')
+    page.click("#star-relayout")
+    page.click("#memory-view-list")
+    page.click("#memory-add")
+    page.fill("#memory-content", "隔离新增记忆")
+    page.click("#memory-submit")
+    loc(".memory-entry").filter(has_text="隔离新增记忆").get_by_text("更正").click()
+    page.fill("#memory-content", "隔离更正记忆")
+    page.click("#memory-submit")
+    entry = loc(".memory-entry").filter(has_text="隔离更正记忆")
+    entry.locator(".memory-forget").click()
+    page.click("#memory-submit")
+    expect(entry).to_have_count(0)
+    with page.expect_download():
+        page.click("#memory-export")
+    page.click("#memory-view-graph")
+
+    tab("ops")
+    page.check("#backup-auto")
+    page.fill("#backup-hours", "1.5")
+    page.click("#backup-form button")
+    expect(loc("#backup-interval")).to_contain_text("1.5")
+    page.click("#backup-create")
+    expect(loc("#backup-status")).to_have_text("备份完成")
+    loc("#backup-list button").first.click()
+    expect(loc("#backup-status")).to_contain_text("校验通过")
+    tab("activity")
+    expect(loc("#activity-rows article").first).to_be_visible()
+    page.select_option("#activity-view", "denied")
+    tab("native")
+    page.get_by_role("button", name="通讯录", exact=True).click()
+    page.get_by_role("button", name="表情包", exact=True).click()
+    loc(".sticker-tile.excluded button").first.click()
+    expect(loc(".sticker-detail")).to_contain_text("不自动收藏")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="自动收藏", exact=True).click()
+    expect(loc(".sticker-analysis")).to_contain_text("失败 2")
+    page.get_by_role("button", name="使用偏好", exact=True).click()
+    expect(loc("#native-body")).to_contain_text("允许发送")
+    assert not errors, errors
+    page.close()
+    print(width, height, "OK")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        binary = Path(tmp) / "wxagd"
+        subprocess.run(["go", "build", "-o", binary, "./cmd/wxagd"], check=True)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            address = "127.0.0.1:" + str(sock.getsockname()[1])
+        token = secrets.token_hex(24)
+        proc = subprocess.Popen([binary, "-preview", "-preview-addr", address, "-preview-token", token])
+        try:
+            for _ in range(100):
+                if proc.poll() is not None:
+                    raise RuntimeError("Preview exited")
+                try:
+                    with socket.create_connection(("127.0.0.1", int(address.split(":")[1]))):
+                        break
+                except OSError:
+                    time.sleep(.1)
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            for size in [(390, 844), (1366, 820)]:
+                exercise(browser, "http://" + address, token, *size)
+            browser.close()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
