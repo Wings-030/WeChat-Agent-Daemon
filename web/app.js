@@ -26,7 +26,7 @@
   let cachedChats = [];
 
   const EFFORTS = [
-    ["none", "关闭思考"],
+    ["none", "None"],
     ["minimal", "Minimal"],
     ["low", "Low"],
     ["medium", "Medium"],
@@ -36,8 +36,6 @@
   ];
   const EFFORT_LABELS = Object.fromEntries(EFFORTS);
   const EFFORT_ORDER = Object.fromEntries(EFFORTS.map(([k], i) => [k, i]));
-  const DEFAULT_OFFLINE_EFFORTS = ["low", "medium", "high", "xhigh"];
-
   function splitModelID(id, rawName = "") {
     const cleanID = String(id || "").trim();
     let base = cleanID;
@@ -91,20 +89,14 @@
       }
     };
     for (const item of liveModels) addVariant(item.ID || item.id, item.Name || item.name || "");
-    const extras = new Set(extraIDs.filter(Boolean));
-    const defaultVal = $("cfg-agy-model")?.value?.trim();
-    if (defaultVal) extras.add(defaultVal);
-    for (const id of extras) {
-      addVariant(id);
-      if (!liveModels.length) {
-        const parsed = splitModelID(id);
-        if (DEFAULT_OFFLINE_EFFORTS.includes(parsed.effort)) {
-          for (const e of DEFAULT_OFFLINE_EFFORTS) addVariant(`${parsed.base}-${e}`);
-        }
+    for (const id of extraIDs.filter(Boolean)) {
+      const parsed = splitModelID(id);
+      if (!families.get(parsed.base)?.variants.has(id)) {
+        addVariant(id);
+        const v = families.get(parsed.base).variants.get(id);
+        v.unavailable = true;
+        v.effortLabel += "（当前配置，未验证）";
       }
-    }
-    if (!families.size) {
-      for (const e of DEFAULT_OFFLINE_EFFORTS) addVariant(`gemini-4-neon-${e}`);
     }
     return [...families.values()].map(fam => ({
       base: fam.base,
@@ -126,22 +118,28 @@
       || families.find(f => f.base === parsed.base)
       || families[0];
 
-    famSel.replaceChildren(...families.map(f => new Option(f.name, f.base)));
+    if (!currentFam) {
+      famSel.replaceChildren(new Option("暂无模型",""));
+      effSel.replaceChildren();
+      famSel.disabled = effSel.disabled = true;
+      return;
+    }
+    famSel.replaceChildren(...families.map(f => Object.assign(new Option(f.name, f.base),{disabled:f.variants.every(v=>v.unavailable)})));
     famSel.value = currentFam.base;
 
-    const fillEfforts = (fam, preferredEffort) => {
+    const fillEfforts = (fam, preferredEffort, initial=false) => {
       const hasEfforts = fam.variants.length > 1 || Boolean(fam.variants[0]?.effort);
       effSel.hidden = !hasEfforts;
-      effSel.replaceChildren(...fam.variants.map(v => new Option(v.effortLabel, v.id)));
-      const match = fam.variants.find(v => v.id === target)
-        || fam.variants.find(v => v.effort === preferredEffort)
-        || fam.variants.find(v => v.effort === "high")
+      effSel.replaceChildren(...fam.variants.map(v => Object.assign(new Option(v.effortLabel, v.id),{disabled:!!v.unavailable})));
+      const match = fam.variants.find(v => v.id === target && initial)
+        || fam.variants.find(v => !v.unavailable && v.effort === preferredEffort)
+        || fam.variants.find(v => !v.unavailable)
         || fam.variants[0];
       effSel.value = match ? match.id : "";
       return effSel.value;
     };
 
-    fillEfforts(currentFam, parsed.effort);
+    fillEfforts(currentFam, parsed.effort, true);
     famSel.disabled = effSel.disabled = disabled;
 
     famSel.onchange = () => {
@@ -246,9 +244,9 @@
     );
     const hint = field.closest(".row")?.querySelector(".hint");
     if (hint && !field.validationMessage) {
-      hint.textContent = liveModels.length
-        ? `全局生效，全部会话统一使用此模型与推理档位（已从 agy 同步 ${liveModels.length} 个可用选项）。`
-        : "全局生效，全部会话统一使用此模型与推理档位（暂未连接到 agy，部署到主机后将自动同步完整模型列表）。";
+      hint.textContent = liveModels.some(m => (m.ID || m.id) === field.value)
+        ? "使用 agy 返回的模型与推理档位。"
+        : "当前配置未在可用清单中确认，保留原值。请刷新后再选择。";
       hint.hidden = false;
     }
   }
@@ -392,6 +390,7 @@
   }
   setInterval(tick, 1000);
 
+  $("refresh-models").onclick = () => loadOverview();
   function renderQuota(m) {
     const stamp = $("quota-time");
     liveModels = (m.ModelOptions && m.ModelOptions.length)
@@ -1598,6 +1597,11 @@
       "cfg-tts-api-key": $("cfg-tts-enabled").checked,
       "cfg-dm-whitelist": $("cfg-dm-mode").value === "whitelist",
     };
+    for (const f of fields) {
+      const service = f.id.split("-")[1];
+      if (["stt","tts","emb"].includes(service) && !f.id.endsWith("-enabled"))
+        visible[f.id] = $("cfg-"+service+"-enabled").checked;
+    }
     groups.forEach((group, i) => {
       const name = categories[i].textContent;
       let count = 0;
@@ -1652,6 +1656,8 @@
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
     "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0 关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
+    "cfg-stt-enabled": "收到的语音会发送到配置的语音识别服务。",
+    "cfg-emb-enabled": "相关文本会发送到配置的向量服务。",
     "cfg-tts-enabled": "仅 Native 支持出站语音。启用后，待合成的文字会发送到配置的 TTS 服务。",
     "cfg-tts-base-url": "填写 Fish Audio 服务根地址，自动追加 /v1/tts。",
     "cfg-tts-reference-id": "启用时必填，所有会话共用一个音色。",
@@ -1865,6 +1871,7 @@
       }
       return;
     }
+    if (changes.includes($("cfg-agy-model")) && !liveModels.some(m=>(m.ID||m.id)===$("cfg-agy-model").value)) return showToast("请刷新后选择可用模型",true);
     if (changes.includes($("cfg-admin-native")) && !confirm("管理员可通过私聊使用高权限功能。移除后将失去该权限。确认保存管理员名单？")) return;
     if (changes.some(f=>f.dataset.path.startsWith("access.")) && !confirm($("scope-summary").textContent + "。确认修改回复规则？")) return;
     saving = true;
