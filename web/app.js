@@ -354,6 +354,7 @@
     currentOverview = null;
     uptimeStart = null;
     liveModels = [];
+    clearDraft();
     cachedChats = [];
     $("qr").close();
     for (const tags of all(".tags")) tags.replaceChildren();
@@ -1382,6 +1383,7 @@
   const chats = $("proactive-chat-select");
   let owner = "";
   function updateRecipient() {
+    clearDraft();
     const privateChannel = channel.value === "weixinoc";
     chat.readOnly = privateChannel;
     if (privateChannel) chat.value = owner;
@@ -1391,6 +1393,8 @@
     $("proactive-result").classList.add("hidden");
   }
   chats.onchange = () => {
+    if ($("proactive-prompt").value) showToast("收件人已切换，请检查内容");
+    $("recipient-manual").open = !chats.value;
     const [target, ...parts] = chats.value.split("|");
     if (target) channel.value = target;
     chat.value = parts.join("|");
@@ -1416,7 +1420,7 @@
     $("preset-list").replaceChildren(...(entries.length ? entries : Object.entries(builtins)).map(([name, prompt]) => {
       const chip = node("button", name, "chip");
       chip.type = "button";
-      chip.onclick = () => { $("proactive-prompt").value = prompt; };
+      chip.onclick = () => { clearDraft(); $("proactive-prompt").value = prompt; };
       return chip;
     }));
   }
@@ -1432,44 +1436,44 @@
     return result;
   }
 
-  $("proactive-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = $("btn-proactive-send");
-    if (btn.disabled) return;
-    if (!$("proactive-prompt").value.trim()) {
-      showToast("请输入发言提示词", true);
-      return;
-    }
-    const target = $("recipient").textContent;
-    $("proactive-result").classList.add("hidden");
-    for (const control of e.target.elements) control.disabled = true;
-    btn.textContent = "生成中…";
+  let ticket = "";
+  function clearDraft() {
+    ticket = "";
+    $("draft-box").hidden = true;
+    $("draft-text").value = "";
+    $("draft-create").textContent = "先看看内容";
+  }
+  $("proactive-form").onsubmit = e => e.preventDefault();
+  $("proactive-prompt").oninput = clearDraft;
+  $("draft-cancel").onclick = clearDraft;
+  $("draft-create").onclick = () => compose("draft");
+  $("draft-confirm").onclick = () => compose("confirm");
+  $("btn-proactive-send").onclick = () => compose("");
+  async function compose(mode) {
+    const prompt = mode === "confirm" ? $("draft-text").value : $("proactive-prompt").value.trim();
+    if (!chat.value.trim() || !prompt.trim()) return showToast("请选择收件人并填写内容",true);
+    const target = $("recipient").textContent, caller = session;
+    const controls = [...$("proactive-form").elements].filter(el=>!el.disabled);
+    controls.forEach(el=>el.disabled=true);
+    const box = $("proactive-result");
+    box.classList.remove("hidden");
+    box.textContent = mode === "draft" ? "正在生成草稿…" : "正在处理…";
     try {
-      const res = await api("/api/proactive/send", {
-        method: "POST",
-        body: JSON.stringify({
-          channel: $("proactive-channel").value,
-          chatId: $("proactive-chat-id").value.trim(),
-          prompt: $("proactive-prompt").value.trim(),
-        }),
-      });
-      const box = $("proactive-result");
-      box.classList.remove("hidden");
-      box.textContent = [
-        target,
-        `状态：${res.skipped ? "[SKIP] 模型决定不发送" : "渠道已受理"}`,
-        `耗时：${res.latencyMs}ms · 会话：${res.sessionId}`,
-        `拆条结果：\n${(res.bubbles || []).map((b, i) => `${i + 1}. ${b}`).join("\n") || "(无)"}`,
-      ].join("\n\n");
-      showToast("主动发言执行完成");
-    } catch (err) {
-      showToast(err.message, true);
+      const res = await adminPost("proactive/send",{channel:channel.value,chatId:chat.value.trim(),prompt,mode,ticket});
+      clearDraft();
+      if (mode==="draft") {
+        ticket=res.ticket;
+        $("draft-text").value=res.draft;
+        $("draft-box").hidden=false;
+        $("draft-create").textContent="重新生成";
+        box.textContent="草稿尚未发送，10 分钟内有效";
+      } else box.textContent=target+" · "+(res.skipped ? "Agent 决定不发送" : "渠道已受理")+"\n"+(res.bubbles||[]).join("\n");
+    } catch(err) {
+      if (caller===session) box.textContent=err.message+(mode==="draft"?"":"。若结果不明，请先查看微信，避免重复发送");
     } finally {
-      for (const control of e.target.elements) control.disabled = false;
-      if (channel.value === "weixinoc" && !owner) btn.disabled = true;
-      btn.textContent = "生成并发送";
+      controls.forEach(el=>el.disabled=false);
     }
-  });
+  }
 
   const form = $("config-form");
   const fields = all("#config-form [data-path]");

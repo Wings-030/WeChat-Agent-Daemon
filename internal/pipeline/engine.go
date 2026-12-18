@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type Options struct {
 // Engine orchestrates dedupe, STT, ACL/triggering, debounce, local commands,
 // per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
+	drafts       sync.Map // one-use confirmations, scoped to an adapter lifetime
 	lastActivity atomic.Int64
 	analysisDone chan struct{}
 	learnDone    chan struct{}
@@ -165,6 +167,8 @@ func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
 type ProactiveRequest struct {
 	scheduled *scheduler.Task
+	Mode      string `json:"mode"`
+	Ticket    string `json:"ticket"`
 	Channel   string `json:"channel"`
 	ChatID    string `json:"chatId"`
 	Prompt    string `json:"prompt"`
@@ -172,6 +176,8 @@ type ProactiveRequest struct {
 
 // ProactiveResult summarizes the outcome of a manual proactive turn.
 type ProactiveResult struct {
+	Draft     string   `json:"draft,omitempty"`
+	Ticket    string   `json:"ticket,omitempty"`
 	SessionID string   `json:"sessionId"`
 	Bubbles   []string `json:"bubbles"`
 	Skipped   bool     `json:"skipped"`
@@ -239,6 +245,50 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	defer e.applyForget(ctx, chName, chatID, window)
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
+	}
+	if req.Mode != "" {
+		type recipient struct {
+			binding       context.Context
+			account, chat string
+			profile       runtime.Profile
+			generation    uint64
+		}
+		dest := recipient{binding, account, chatID, profile, generation}
+		switch req.Mode {
+		case "draft":
+			writer, ok := e.rt.(interface {
+				Draft(context.Context, string, string, string) (string, error)
+			})
+			if !ok {
+				return ProactiveResult{}, errors.New("当前引擎不支持草稿")
+			}
+			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
+			defer stop()
+			text, err := writer.Draft(draftCtx, cfg.Runtime.Agy.ModelFor(chName, chatID), cfg.Persona.SystemPrompt, prompt)
+			if err != nil || !valid() || strings.TrimSpace(text) == "" {
+				return ProactiveResult{}, errors.New("草稿生成失败，没有发送消息")
+			}
+			ticket := rand.Text()
+			e.drafts.Store(ticket, dest)
+			time.AfterFunc(10*time.Minute, func() { e.drafts.Delete(ticket) })
+			return ProactiveResult{Draft: text, Ticket: ticket}, nil
+		case "confirm":
+			saved, ok := e.drafts.LoadAndDelete(req.Ticket)
+			ch, enabled := e.channels.Get(chName)
+			if !ok || saved != dest || !enabled || !valid() {
+				return ProactiveResult{}, errors.New("收件人变化或草稿已失效，请重新生成")
+			}
+			if err := sendText(ctx, ch, mcp.SendTextRequest{ChatID: chatID, Text: req.Prompt}); err != nil {
+				return ProactiveResult{}, errors.New("发送结果待确认，请先查看微信")
+			}
+			if e.store != nil {
+				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: chName, ChatID: chatID, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: req.Prompt, OccurredAt: time.Now().UTC()})
+				_ = e.store.RecordReply(ctx, chName, chatID, 0)
+			}
+			return ProactiveResult{Bubbles: []string{req.Prompt}}, nil
+		default:
+			return ProactiveResult{}, errors.New("无效的发消息操作")
+		}
 	}
 	aud := audience(cfg, chName, account, chatID, chatID, isGroup, profile)
 	var memProfile memory.Profile

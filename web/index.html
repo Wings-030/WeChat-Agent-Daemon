@@ -87,18 +87,18 @@
         </dl>
       </section>
       <section id="tab-proactive" class="tab-panel hidden">
-        <header class="heading"><div><small>02 / Compose</small><h1>主动发言</h1></div></header>
+        <header class="heading"><div><small>02 / Compose</small><h1>发消息</h1></div></header>
         <form id="proactive-form">
           <div class="compose">
             <div class="stack">
-              <h2>接收会话</h2>
+
               <label>发给谁<select id="proactive-chat-select"><option value="">手动输入</option></select></label>
-              <label>发送渠道<select id="proactive-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
-              <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID" required pattern=".*\S.*"></label>
+              <details id="recipient-manual"><summary>手动填写收件人</summary><label>发送渠道<select id="proactive-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
+              <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID"></label></details>
             </div>
             <div class="stack">
               <div class="actions"><h2>发言内容</h2><button class="chip" type="button" id="manage-presets">管理预设</button></div>
-              <label>给 Agent 的提示词<textarea id="proactive-prompt" rows="6" placeholder="希望 Agent 和对方聊些什么？" required></textarea></label>
+              <label>想让 Agent 说什么？<textarea id="proactive-prompt" rows="6" placeholder="希望 Agent 和对方聊些什么？" required></textarea></label>
               <div class="actions" id="preset-list">
                 <button class="chip" type="button" data-preset="自然地打个早安招呼，关心一下今天的状态。">早安问候</button>
                 <button class="chip" type="button" data-preset="结合最近聊过的话题，用轻松自然的口吻主动搭句话。">日常暖场</button>
@@ -106,8 +106,14 @@
               </div>
             </div>
           </div>
-          <div class="footer"><div>生成后直接发送至 <strong id="recipient">未选择会话</strong></div>
-            <button id="btn-proactive-send" class="primary">生成并发送</button>
+          <div class="footer"><div>收件人 <strong id="recipient">未选择会话</strong></div>
+            <button type="button" id="draft-create">先看看内容</button>
+            <button type="button" id="btn-proactive-send" class="primary">直接发送</button>
+          </div>
+          <div id="draft-box" hidden>
+            <label>发送预览（可编辑）<textarea id="draft-text" rows="5"></textarea></label>
+            <button type="button" id="draft-cancel">取消</button>
+            <button type="button" id="draft-confirm" class="primary">确认发送</button>
           </div>
           <div id="proactive-result" class="hidden" role="status"></div>
         </form>
