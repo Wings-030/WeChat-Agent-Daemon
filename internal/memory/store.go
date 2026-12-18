@@ -435,7 +435,7 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 		embeddingModel string
 		embeddingDim   int
 	)
-	if emb := s.getEmbedder(); emb != nil {
+	if emb := s.getEmbedder(); emb != nil && !access.local {
 		vecs, embErr := emb.Embed(ctx, []string{content})
 		if embErr != nil {
 			s.logger.Warn("memory embedding failed during save; continuing with FTS5 only",
@@ -478,7 +478,7 @@ VALUES (?, ?, ?)`,
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO memory_audit (memory_id, action, scope, actor, before_content, after_content, created_at_ms)
 VALUES (?, 'save', ?, ?, '', ?, ?)`,
-		id, req.Scope, req.Actor, content, nowMS,
+		id, req.Scope, req.Actor, "", nowMS,
 	); err != nil {
 		return Memory{}, fmt.Errorf("memory: insert memory audit: %w", err)
 	}
@@ -544,7 +544,7 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO memory_audit (memory_id, action, scope, actor, before_content, after_content, created_at_ms)
 VALUES (?, 'delete', ?, ?, ?, '', ?)`,
-		id, scope, actor, content, nowMS,
+		id, scope, actor, "", nowMS,
 	); err != nil {
 		return fmt.Errorf("memory: insert delete audit: %w", err)
 	}
@@ -604,7 +604,7 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 	}
 
 	mode := searchModeFTSOnly
-	if emb := s.getEmbedder(); emb != nil {
+	if emb := s.getEmbedder(); emb != nil && !access.local {
 		vecs, err := emb.Embed(ctx, []string{req.Query})
 		if err != nil {
 			s.logger.Warn("memory embedding failed during search; falling back to FTS5", "error", err)
