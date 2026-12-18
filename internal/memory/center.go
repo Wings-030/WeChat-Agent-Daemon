@@ -86,7 +86,7 @@ type CenterChange struct {
 func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange) error {
 	action := c.Action
 	switch action {
-	case "create", "correct", "forget":
+	case "create", "correct", "forget", "share", "restrict":
 	default:
 		return ErrScopeForbidden
 	}
@@ -101,6 +101,9 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 		return err
 	}
 	a := Audience{Person: owner, Window: "webui:" + key(owner), Source: source, Admin: true, Text: strings.TrimSpace(c.Content)}
+	if action == "share" || action == "restrict" {
+		return s.changeAudience(ctx, a, c)
+	}
 	if action == "forget" {
 		if c.ID == "" || c.Confirm != c.ID || c.Content != "" {
 			return ErrScopeForbidden
@@ -162,4 +165,57 @@ func (s *Store) Export(ctx context.Context, owner string) ([]ExportEntry, error)
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// Only an explicitly authored standalone preference may gain a wider audience.
+func (s *Store) changeAudience(ctx context.Context, a Audience, c CenterChange) error {
+	if c.ID == "" || c.ID != c.Confirm || c.Content != "" {
+		return ErrScopeForbidden
+	}
+	from, to := 1, 4
+	if c.Action == "share" {
+		from, to = 4, 1
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var body, window string
+	err = tx.QueryRowContext(ctx, `SELECT m.content,e.window FROM memories m JOIN evidence e ON e.memory_id=m.id
+ WHERE m.id=? AND m.scope=? AND e.person=? AND e.level=? AND e.kind='person' AND e.previous=''
+ AND NOT EXISTS (SELECT 1 FROM derivations WHERE child=m.id OR parent=m.id)
+ AND NOT EXISTS (SELECT 1 FROM evidence WHERE previous=m.id)`+versionFilter(false), c.ID, a.scope(from), a.Person, from, time.Now().UnixMilli()).Scan(&body, &window)
+	if err != nil {
+		return ErrScopeForbidden
+	}
+	if to == 1 {
+		a.Text = body + "，可以公开"
+		if level, err := a.Level(body); window != a.Window || err != nil || level != 1 {
+			return ErrScopeForbidden
+		}
+	}
+	for _, stmt := range []string{"UPDATE memories SET scope=? WHERE id=?", "UPDATE memories_fts SET scope=? WHERE memory_id=?"} {
+		if _, err = tx.ExecContext(ctx, stmt, a.scope(to), c.ID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE evidence SET level=? WHERE memory_id=?", to, c.ID); err != nil {
+		return err
+	}
+	if to == 4 {
+		if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO pending_reset(window,token) SELECT window,hex(randomblob(16)) FROM exposed WHERE memory_id=?`, c.ID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO memory_audit(memory_id,action,scope,actor,created_at_ms) VALUES(?,?,?,?,unixepoch('subsec')*1000)`, c.ID, c.Action, a.scope(to), a.Person); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.vecMu.Lock()
+	delete(s.vecCache, c.ID)
+	s.vecMu.Unlock()
+	return nil
 }

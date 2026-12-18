@@ -53,6 +53,7 @@ func (m *Manager) Restore(ctx context.Context, id string) error {
 	// Fail closed even for legacy deletes without a source tombstone.
 	for _, q := range []string{
 		"SELECT * FROM mem.forgotten EXCEPT SELECT * FROM oldmem.forgotten",
+		"SELECT memory_id,created_at_ms FROM mem.memory_audit WHERE action='restrict' EXCEPT SELECT memory_id,created_at_ms FROM oldmem.memory_audit WHERE action='restrict'",
 		"SELECT memory_id FROM mem.memory_audit WHERE action='delete' EXCEPT SELECT memory_id FROM oldmem.memory_audit WHERE action='delete'",
 		"SELECT channel,chat_id,message_id FROM main.chat_logs WHERE recalled=1 EXCEPT SELECT channel,chat_id,message_id FROM oldcore.chat_logs WHERE recalled=1",
 		"SELECT * FROM mem.memory_profile EXCEPT SELECT * FROM oldmem.memory_profile",
