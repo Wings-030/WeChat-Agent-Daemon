@@ -76,7 +76,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 				}
 			}
 		}
-		frequencies, e := s.store.FrequentStickers(r.Context(), q.Account, p, 24)
+		frequencies, e := s.store.FrequentSavedStickers(r.Context(), q.Account, p, 24)
 		if e != nil {
 			err = e
 			return
