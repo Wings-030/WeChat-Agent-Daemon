@@ -3,10 +3,11 @@ package webui
 import (
 	"net/http"
 	"time"
+	"wechat-agent-daemon/internal/config"
 )
 
 func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Action, ID string }
+	var q struct{ Action, ID, Interval string }
 	if !s.opsRequest(w, r, &q) {
 		return
 	}
@@ -17,6 +18,17 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch q.Action {
 	case "list":
+	case "interval":
+		d, e := time.ParseDuration(q.Interval)
+		if e != nil || d != 0 && d < time.Hour {
+			writeJSONError(w, 400, "请输入至少一小时的间隔，或关闭自动备份")
+			return
+		}
+		s.configMu.Lock()
+		next := cloneConfig(s.cfgMgr.Get())
+		next.Daemon.BackupInterval = config.Duration(d)
+		_, err = s.cfgMgr.SaveAndReload(next)
+		s.configMu.Unlock()
 	case "create":
 		_, err = s.backups.Create(r.Context())
 	case "verify":
@@ -37,5 +49,5 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "无法读取备份目录")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"cleanup": s.sandbox.LastCleanup(), "sizes": s.backups.Sizes(), "interval": time.Duration(s.cfgMgr.Get().Daemon.BackupInterval).String(), "items": items})
+	writeJSON(w, 200, map[string]any{"cleanup": s.sandbox.LastCleanup(), "sizes": s.backups.Sizes(), "hours": time.Duration(s.cfgMgr.Get().Daemon.BackupInterval).Hours(), "root": s.backups.Root, "failure": s.backups.LastFailure(), "items": items})
 }

@@ -31,7 +31,7 @@
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
         <button class="tab" data-tab="activity"><b>05</b>活动记录</button>
         <button class="tab" data-tab="tasks"><b>06</b>定时任务</button>
-        <button class="tab" data-tab="ops"><b>07</b>运维</button>
+        <button class="tab" data-tab="ops"><b>07</b>数据与备份</button>
         <button class="tab" data-tab="native"><b>08</b>微信管理</button>
       </nav>
       <div class="tools">
@@ -308,18 +308,25 @@
         </dialog>
       </section>
       <section id="tab-ops" class="tab-panel hidden">
-        <header class="heading"><div><small>07 / Operations</small><h1>运维</h1></div><button class="primary" id="backup-create">立即备份</button></header>
+        <header class="heading"><div><small>07 / Operations</small><h1>数据与备份</h1></div><button class="primary" id="backup-create">立即备份</button></header>
         <dl class="runtime memory-summary">
-          <div><dt>业务库</dt><dd id="core-size">—</dd></div>
-          <div><dt>记忆库</dt><dd id="mem-size">—</dd></div>
+          <div><dt>聊天数据</dt><dd id="core-size">—</dd></div>
+          <div><dt>长期记忆</dt><dd id="mem-size">—</dd></div>
           <div><dt>自动备份间隔</dt><dd id="backup-interval">—</dd></div>
         </dl>
+        <form id="backup-form" class="actions">
+          <label><input type="checkbox" id="backup-auto"> 自动备份</label>
+          <label>间隔（小时）<input id="backup-hours" type="number" min="1" step="any" required></label>
+          <button>保存间隔</button>
+        </form>
+        <p id="backup-latest"></p><p id="backup-failure"></p>
         <div class="section-title"><h2>本机快照</h2><button id="backup-refresh">↻　刷新</button></div>
-        <p>保留最近七份，包含两个数据库和配置。恢复前请先校验，再在主机上使用 scripts/restore.sh 停服恢复。</p>
+        <p>保留最近七份，含聊天数据库、长期记忆数据库和配置。同机损坏可能导致全部丢失，请另存到安全位置。目录 <code id="backup-root"></code></p>
         <p id="backup-status" role="status"></p>
         <div id="backup-list"></div>
-        <div class="section-title"><h2>媒体缓存巡检</h2><small>每 30 分钟</small></div>
-        <p id="cleanup-report" role="status"></p>
+        <details><summary>如何恢复</summary><p>先检查完整性并另存当前数据和遗忘记录。用服务账号在工作目录运行 <code>scripts/restore.sh 程序路径 配置路径 快照ID</code>，脚本会停服恢复。核对配置与遗忘记录后再运行 <code>systemctl start wxagd.service</code>。</p></details>
+        <details><summary>媒体缓存巡检（每 30 分钟）</summary>
+        <p id="cleanup-report" role="status"></p></details>
       </section>
       <section id="tab-config" class="tab-panel hidden">
         <header class="heading"><div><small>03 / Settings</small><h1>Agent 设置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>
@@ -469,10 +476,6 @@
                 <div class="row checkbox-inline">
                   <input id="cfg-strip-period" data-path="pipeline.strip_trailing_period" data-default="false" type="checkbox">
                   <label for="cfg-strip-period">清理气泡末尾中文句号</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-backup">备份间隔（小时，0 关闭，至少 1）</label>
-                  <input id="cfg-backup" data-path="daemon.backup_interval" data-default="0s" required type="number" data-unit="3600" step="any" min="0">
                 </div>
                 <div class="row field">
                   <label for="cfg-concurrency">同时处理的对话数</label>
