@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -489,6 +490,38 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	if ev.IsGroup {
 		e.sample(ctx, ev)
 	}
+	// Keep the receipt pending until the batch reaches the Agent.
+	item := DebouncedItem{Kind: ev.Kind, HadQuote: ev.Quote != nil,
+		Separate:  ev.Kind == channel.KindImage && !cfg.Pipeline.MergeAlbum,
+		ReceiptID: ev.ReceiptID,
+		MessageID: ev.MessageID,
+		Text:      strings.TrimSpace(ev.Text), Mention: ev.MentionsSelf,
+		Quote:       ev.Quote,
+		Attachments: ev.Attachments,
+		OccurredAt:  ev.OccurredAt,
+	}
+	meta := DebouncedBatch{
+		AccountID: ev.AccountID, binding: binding, generation: e.generation(ev.Channel, ev.ChatID, false),
+		Channel:    ev.Channel,
+		ChatID:     ev.ChatID,
+		SenderID:   ev.SenderID,
+		SenderName: ev.SenderName,
+		IsGroup:    ev.IsGroup,
+		Profile:    profile,
+	}
+	enqueue := func() bool {
+		return e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {
+			e.processBatch(batch.binding, batch)
+		})
+	}
+	// Only an active mention by this sender can accept unaddressed follow-ups.
+	if ev.IsGroup && ev.SenderID != "" && !ev.MentionsSelf && (ev.Kind == channel.KindText || ev.Kind == channel.KindImage || ev.Kind == channel.KindFile) {
+		item.FollowUp = true
+		if enqueue() {
+			return
+		}
+		item.FollowUp = false
+	}
 	trig := e.acl.CheckAdmission(cfg, ev, profile)
 	if !trig.Allowed {
 		e.finish(ctx, ids)
@@ -509,28 +542,8 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 	}
 
-	// Keep the receipt pending until the batch reaches the Agent.
-	item := DebouncedItem{Kind: ev.Kind, HadQuote: ev.Quote != nil,
-		Separate:    ev.Kind == channel.KindImage && !cfg.Pipeline.MergeAlbum,
-		ReceiptID:   ev.ReceiptID,
-		MessageID:   ev.MessageID,
-		Text:        trig.CleanText,
-		Quote:       ev.Quote,
-		Attachments: ev.Attachments,
-		OccurredAt:  ev.OccurredAt,
-	}
-	meta := DebouncedBatch{
-		AccountID: ev.AccountID, binding: binding, generation: e.generation(ev.Channel, ev.ChatID, false),
-		Channel:    ev.Channel,
-		ChatID:     ev.ChatID,
-		SenderID:   ev.SenderID,
-		SenderName: ev.SenderName,
-		IsGroup:    ev.IsGroup,
-		Profile:    profile,
-	}
-	e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {
-		e.processBatch(batch.binding, batch)
-	})
+	item.Text = trig.CleanText
+	enqueue()
 }
 
 func (e *Engine) transcribeVoiceIfNeeded(ctx context.Context, ev channel.InboundEvent) channel.InboundEvent {
@@ -630,6 +643,11 @@ func receiptIDs(batch DebouncedBatch) []int64 {
 
 func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	ids := receiptIDs(*batch)
+	// A recalled mention must not turn its unaddressed attachments into a wake.
+	if batch.IsGroup && !slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return !it.FollowUp }) {
+		e.finish(ctx, ids)
+		return
+	}
 	cfg := e.cfgFn()
 	ev := channel.InboundEvent{Channel: batch.Channel, ChatID: batch.ChatID, AccountID: batch.AccountID, SenderID: batch.SenderID, IsGroup: batch.IsGroup}
 	if len(batch.Items) > 0 {

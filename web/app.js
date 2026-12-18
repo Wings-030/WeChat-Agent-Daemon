@@ -1573,7 +1573,7 @@
 
   const notes = {
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
-    "cfg-debounce": "将时间窗内的连续消息合并处理。设为 0 可关闭。",
+    "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0s 关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
     "cfg-tts-enabled": "仅 Native 支持出站语音。启用后，待合成的文字会发送到配置的 TTS 服务。",
     "cfg-tts-base-url": "填写 Fish Audio 服务根地址，自动追加 /v1/tts。",
