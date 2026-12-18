@@ -110,7 +110,10 @@ CREATE TABLE chat_progress (
 );
 CREATE INDEX chat_log_progress ON chat_logs(channel,chat_id,id);
 CREATE INDEX inbox_started ON inbound_inbox(created_ms) WHERE state='started';
-CREATE TABLE learning(id INTEGER PRIMARY KEY AUTOINCREMENT,window TEXT NOT NULL,channel TEXT,account TEXT,chat TEXT,sender TEXT,message TEXT,body TEXT,done INTEGER DEFAULT 0, UNIQUE(window,message)); CREATE INDEX learning_due ON learning(done,window,id);`}}
+CREATE TABLE learning(id INTEGER PRIMARY KEY AUTOINCREMENT,window TEXT NOT NULL,channel TEXT,account TEXT,chat TEXT,sender TEXT,message TEXT,body TEXT,done INTEGER DEFAULT 0, UNIQUE(window,message)); CREATE INDEX learning_due ON learning(done,window,id);`}, {version: 2, sql: `
+CREATE TABLE voice_cooldown(window TEXT PRIMARY KEY, last_ms INTEGER NOT NULL);
+CREATE TABLE voice_daily(singleton INTEGER PRIMARY KEY CHECK(singleton=1), day TEXT NOT NULL, used INTEGER NOT NULL);
+`}}
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
