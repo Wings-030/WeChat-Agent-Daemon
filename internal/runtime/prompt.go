@@ -17,7 +17,7 @@ func BuildSystemPrompt(personaPrompt string, memProfile memory.Profile, profile 
 		parts = append(parts, p)
 	}
 
-	if prof := strings.TrimSpace(memProfile.Content); prof != "" {
+	if prof := strings.TrimSpace(memProfile.Content); prof != "" && profile == ProfileAdminPrivate {
 		parts = append(parts, "[管理员长期画像]\n"+prof)
 	}
 

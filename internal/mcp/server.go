@@ -837,9 +837,6 @@ func (s *Server) callMemoryForget(ctx context.Context, b SessionBinding, args ma
 
 func memoryAccessForBinding(b SessionBinding, allowAdminAll bool) memory.AccessContext {
 	if b.Profile == runtime.ProfileAdminPrivate {
-		if allowAdminAll {
-			return memory.AdminAllAccess()
-		}
 		return memory.AdminPrivateAccess(b.ChatID)
 	}
 	return memory.PublicChatAccess(b.ChatID)
