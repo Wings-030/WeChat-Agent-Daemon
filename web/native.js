@@ -68,6 +68,22 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
         toast("操作已完成");
         await done(result);
       }
+      if (view==="sticker_settings") {
+        if (preview) { panel.append("预览模式不运行后台任务"); return; }
+        const {settings,history}=await call("sticker_settings");
+        const fields={};
+        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）"})) {
+          const el=input(title,settings[k]);
+          if (typeof settings[k]==="boolean") {el.type="checkbox";el.checked=settings[k];}
+          fields[k]=el;panel.append(row(node("strong",title),el));
+        }
+        panel.append(button("保存设置",()=>{
+          for (const [k,el] of Object.entries(fields)) settings[k]=el.type==="checkbox"?el.checked:k==="Exclude"?el.value.split(",").map(v=>v.trim()).filter(Boolean):k==="Model"?el.value:Number(el.value);
+          return mutate("save_sticker_settings",{data:settings});
+        }),node("h2","高频收藏记录"));
+        for (const h of history||[]) panel.append(row(node("code",h.id),({global:"全局",chat:"单会话",both:"同时命中"})[h.reason],h.state,button("查询",async()=>{await call("poll",{requestId:h.key});await load();})));
+        return;
+      }
       if (view === "policy") {
         const chat=input("会话 ID，留空设置全局"), editor=node("div");
         async function read() {

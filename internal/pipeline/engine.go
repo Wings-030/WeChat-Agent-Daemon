@@ -353,6 +353,9 @@ func (e *Engine) HandleEvent(ctx context.Context, ev channel.InboundEvent) {
 		return
 
 	case channel.EventRecalled:
+		if ev.Channel == "native" && e.store != nil {
+			_ = e.store.ForgetStickerHit(ctx, ev.AccountID, ev.MessageID)
+		}
 		e.debouncer.Recall(ev.Channel, ev.ChatID, ev.MessageID)
 		return
 
@@ -486,6 +489,21 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		return
 	}
 
+	if ev.Channel == "native" && ev.Kind == channel.KindSticker && e.channels != nil && e.store != nil {
+		if ch, ok := e.channels.Get(ev.Channel); ok {
+			if observer, ok := ch.(interface {
+				ObserveSticker(context.Context, store.StickerHit, func() bool)
+			}); ok {
+				hit := store.StickerHit{Account: ev.AccountID, Message: ev.MessageID, Chat: ev.ChatID, At: ev.OccurredAt.Unix()}
+				snapshot := ev
+				go func() {
+					work, cancel := context.WithTimeout(binding, 45*time.Second)
+					defer cancel()
+					observer.ObserveSticker(work, hit, func() bool { return work.Err() == nil && !e.IsPaused() && e.access(e.cfgFn(), snapshot, profile) })
+				}()
+			}
+		}
+	}
 	// Admission & trigger rules (DM whitelist / group wake / probability).
 	if ev.IsGroup {
 		e.sample(ctx, ev)
@@ -511,7 +529,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// Keep the receipt pending until the batch reaches the Agent.
-	item := DebouncedItem{
+	item := DebouncedItem{Kind: ev.Kind,
 		Separate:    ev.Kind == channel.KindImage && !cfg.Pipeline.MergeAlbum,
 		ReceiptID:   ev.ReceiptID,
 		MessageID:   ev.MessageID,
@@ -822,7 +840,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		}
 	}
 	if e.store != nil {
-		if !batch.IsGroup {
+		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker {
 			ev.MessageID = aud.Source
 			ev.Text = aud.Text
 			e.sample(ctx, ev)

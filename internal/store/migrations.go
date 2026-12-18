@@ -138,6 +138,11 @@ CREATE TABLE saved_stickers(account TEXT NOT NULL,id TEXT NOT NULL,caption TEXT 
 CREATE TABLE sticker_policy(account TEXT NOT NULL,chat TEXT NOT NULL,policy TEXT NOT NULL,PRIMARY KEY(account,chat));
 CREATE TABLE sticker_usage(seq INTEGER PRIMARY KEY,account TEXT NOT NULL,chat TEXT NOT NULL,sticker TEXT NOT NULL,used INTEGER NOT NULL);
 CREATE INDEX recent_stickers ON sticker_usage(account,chat,seq DESC);
+`}, {version: 9, sql: `
+CREATE TABLE sticker_settings(account TEXT PRIMARY KEY,settings TEXT NOT NULL);
+CREATE TABLE sticker_hits(account TEXT,message TEXT,chat TEXT,asset TEXT,hash TEXT,content TEXT,at INTEGER,PRIMARY KEY(account,message));
+CREATE INDEX sticker_hit_counts ON sticker_hits(account,hash,at);
+CREATE TABLE sticker_collections(account TEXT,hash TEXT,content TEXT,reason TEXT,request_id TEXT,at INTEGER,PRIMARY KEY(account,hash));
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

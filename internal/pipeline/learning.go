@@ -17,7 +17,7 @@ type classifier interface {
 }
 
 func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent) {
-	if e.memory == nil || e.store == nil || ev.MessageID == "" || ev.SenderID == "" || ev.Text == "" || !memory.SafeInput(ev.Text) || len(ev.Text) > 4096 {
+	if ev.Kind == channel.KindSticker || e.memory == nil || e.store == nil || ev.MessageID == "" || ev.SenderID == "" || ev.Text == "" || !memory.SafeInput(ev.Text) || len(ev.Text) > 4096 {
 		return
 	}
 	if _, ok := e.rt.(classifier); !ok {

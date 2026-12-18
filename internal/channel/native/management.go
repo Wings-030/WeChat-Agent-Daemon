@@ -128,7 +128,7 @@ func (a *Adapter) Manage(ctx context.Context, auth Authority, q ManagementReques
 	if !a.cfg.Enabled || !safeID(auth.Account) || auth.Account != a.cfg.AccountID || q.Account != auth.Account || auth.Actor == "" || auth.Valid == nil || !auth.Valid() {
 		return out, denied
 	}
-	if auth.Entry != "webui" {
+	if auth.Entry != "webui" && !(auth.Entry == "frequency" && q.Action == "sticker_add") {
 		if auth.Entry != "mcp" {
 			return out, denied
 		}
