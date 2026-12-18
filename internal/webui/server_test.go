@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
@@ -128,13 +129,13 @@ webui:
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	st, err := store.Open(ctx, ":memory:")
+	st, err := store.Open(ctx, cfgMgr.Get().Daemon.DBPath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	defer st.Close()
 
-	mem, err := memory.Open(ctx, ":memory:", memory.Options{
+	mem, err := memory.Open(ctx, cfgMgr.Get().Daemon.MemoryDBPath, memory.Options{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -157,6 +158,7 @@ webui:
 		ListenAddr:    "127.0.0.1:0",
 		AdminToken:    cfgMgr.Get().WebUI.AdminToken,
 		Version:       "test",
+		Backups:       &backup.Manager{Root: filepath.Join(dir, "backups"), Paths: [3]string{cfgMgr.Get().Daemon.DBPath, cfgMgr.Get().Daemon.MemoryDBPath, cfgPath}},
 		ConfigManager: cfgMgr,
 		Store:         st,
 		Memory:        mem,
@@ -248,6 +250,34 @@ webui:
 		result.Body.Close()
 		if (result.StatusCode == 200) != authorized {
 			t.Fatal(result.StatusCode)
+		}
+	}
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"memory/export", "{}", 200},
+		{"memory/export", `{"owner":"stranger"}`, 400},
+		{"memory/export", "{}{}", 400},
+		{"memory/pair", `{"action":"link","pair":["x","y","a","b"]}`, 409},
+		{"backups", `{"action":"create"}`, 200},
+		{"backups", `{"action":"list"}`, 200},
+		{"backups", `{"action":"verify","id":"../"}`, 409},
+		{"backups", `{"action":"restore"}`, 400},
+	} {
+		req, err := http.NewRequest("POST", srv.BaseURL()+"/api/"+tc.path, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Wxagd-Action", "admin")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != tc.status || strings.Contains(string(data), "private-body") || strings.Contains(string(data), "super-secret") || res.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal(tc, res.StatusCode, err)
 		}
 	}
 	// 4. GET /api/config must NEVER leak raw secrets.
