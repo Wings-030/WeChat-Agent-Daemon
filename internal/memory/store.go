@@ -555,48 +555,79 @@ VALUES (?, 'save', ?, ?, '', ?, ?)`,
 	}, nil
 }
 
-// Delete removes an atomic memory after verifying write permission on its scope.
-func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor string) error {
-	var scope, content string
-	err := s.db.QueryRowContext(ctx, `SELECT scope, content FROM memories WHERE id = ?`, id).
-		Scan(&scope, &content)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("memory: lookup for delete: %w", err)
-	}
-	if !access.CanWrite(scope) {
-		return ErrScopeForbidden
-	}
+// Forgotten checks a stable source before sending samples to the classifier.
+// Save checks again inside its transaction to cover in-flight batches.
+func (s *Store) Forgotten(ctx context.Context, window, source string) (bool, error) {
+	var blocked bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM forgotten WHERE window=? AND source_id=?)", window, source).Scan(&blocked)
+	return blocked, err
+}
 
-	nowMS := time.Now().UTC().UnixMilli()
+// Delete erases both directions of the version chain and facts derived from
+// the same source. Empty source IDs never link otherwise unrelated facts.
+func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("memory: begin delete: %w", err)
+		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("memory: delete row: %w", err)
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `WITH RECURSIVE affected(id) AS (
+ SELECT id FROM memories WHERE id=?
+ UNION SELECT e.previous FROM affected a JOIN evidence e ON e.memory_id=a.id WHERE e.previous<>''
+ UNION SELECT e.memory_id FROM affected a JOIN evidence e ON e.previous=a.id
+ UNION SELECT d.memory_id FROM affected a JOIN evidence e ON e.memory_id=a.id
+ JOIN evidence d ON d.window=e.window AND d.source_id=e.source_id WHERE e.source_id<>''
+ )
+ SELECT m.id,m.scope,coalesce(e.person,'') FROM affected a JOIN memories m ON m.id=a.id
+ LEFT JOIN evidence e ON e.memory_id=m.id`, id)
+	if err != nil {
+		return fmt.Errorf("memory: trace versions: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM memories_fts WHERE memory_id = ?`, id); err != nil {
-		return fmt.Errorf("memory: delete fts row: %w", err)
+	defer rows.Close()
+	var ids []string
+	var scope string
+	for rows.Next() {
+		var mid, sc, person string
+		if err := rows.Scan(&mid, &sc, &person); err != nil {
+			return err
+		}
+		if mid == id {
+			scope = sc
+		}
+		if !access.CanWrite(sc) || person != "" && person != access.person {
+			return ErrScopeForbidden
+		}
+		ids = append(ids, mid)
 	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO memory_audit (memory_id, action, scope, actor, before_content, after_content, created_at_ms)
-VALUES (?, 'delete', ?, ?, ?, '', ?)`,
-		id, scope, actor, "", nowMS,
-	); err != nil {
-		return fmt.Errorf("memory: insert delete audit: %w", err)
+	if err := rows.Err(); err != nil {
+		return err
 	}
-
+	if len(ids) == 0 {
+		return ErrNotFound
+	}
+	for _, mid := range ids {
+		for _, q := range []string{
+			`INSERT OR IGNORE INTO forgotten(window,source_id) SELECT window,source_id FROM evidence WHERE memory_id=? AND source_id<>''`,
+			"DELETE FROM memories_fts WHERE memory_id=?",
+			"DELETE FROM evidence WHERE memory_id=?",
+			"DELETE FROM memories WHERE id=?",
+			"DELETE FROM memory_audit WHERE memory_id=?",
+		} {
+			if _, err := tx.ExecContext(ctx, q, mid); err != nil {
+				return fmt.Errorf("memory: erase version: %w", err)
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO memory_audit(memory_id,action,scope,actor,before_content,after_content,created_at_ms) VALUES (?,'delete',?,?,'','',?)`, id, scope, actor, time.Now().UnixMilli()); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("memory: commit delete: %w", err)
+		return err
 	}
-
 	s.vecMu.Lock()
-	delete(s.vecCache, id)
+	for _, mid := range ids {
+		delete(s.vecCache, mid)
+	}
 	s.vecMu.Unlock()
 	return nil
 }

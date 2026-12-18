@@ -38,3 +38,63 @@ func TestCorrection(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetChainAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	path := t.TempDir() + "/memory.db"
+	open := func() *Store {
+		s, err := Open(ctx, path, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	a := Audience{Person: "alice", Window: "room", Group: true, Source: "one"}
+	save := func(body string) Memory {
+		m, err := s.Remember(ctx, a, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	old := save("地点上海")
+	save("地点派生")
+	a.Source = "two"
+	next, err := s.Correct(ctx, a, old.ID, "地点杭州")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Source = "three"
+	save("地点保留")
+	other := a
+	other.Person = "bob"
+	if err = s.Delete(ctx, other.Access(), old.ID, "alice"); !errors.Is(err, ErrScopeForbidden) {
+		t.Fatal(err)
+	}
+	if err = s.Delete(ctx, a.Access(), next.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	defer s.Close()
+	for _, source := range []string{"one", "two"} {
+		a.Source = source
+		if blocked, err := s.Forgotten(ctx, a.Window, source); err != nil || !blocked {
+			t.Fatal(source, err)
+		}
+		if _, err = s.Remember(ctx, a, "改写后重放"); !errors.Is(err, ErrScopeForbidden) {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"memories", "memories_fts", "evidence"} {
+		var count int
+		if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 1 {
+			t.Fatal(table, count, err)
+		}
+	}
+	a.Window = "elsewhere"
+	save("其他群同消息编号")
+}
