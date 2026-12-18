@@ -193,6 +193,8 @@
 
 ## 3. `weixin_oc`（`ilinkai.weixin.qq.com`）协议契约
 
+本项目将该渠道限定为管理员私聊。扫码确认时将 `ilink_user_id` 与机器人凭据一起保存，入站以 `from_user_id` 核对绑定者。缺失身份时拒绝绑定，重新确认时替换旧绑定。
+
 ### 3.1 基础地址与公共请求头
 
 - **API 基址**：`https://ilinkai.weixin.qq.com`（登录确认后若返回 `baseurl` 则以其为准）。

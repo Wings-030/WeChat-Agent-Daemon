@@ -52,7 +52,7 @@ scripts/  web/                    # Cross-build scripts & embedded WebUI assets
   - Maintain exactly **one** global Gemini persona and **one** default TTS voice.
 - **Security Profiles & Host-Enforced Denylist** (no WeChat interactive confirmations):
   - `chat_public` (whitelisted DMs & groups): empty sandbox cwd; allow `search_web`, rate-limited `image-generator` (allowlisted dir bridge), per-session read-only media sandbox, and approved chat MCP tools; deny shell, arbitrary FS, browser, and host customizations.
-  - `admin_private` (admin IDs in DM): full Antigravity capabilities directly.
+  - `admin_private` (Native administrator IDs or the sole QR-bound `weixin_oc` owner in DM): full Antigravity capabilities directly.
   - Hard denylist enforced in Go: never expose financial tools (red packets/transfers) or destructive account/daemon ops (logout/wipe/shutdown); block unauthorized credential paths (`/opt/wechat-native/*token*`, `/root/.gemini/*oauth*`); redact secrets from logs/errors and audit every tool call and denial.
 - **Memory, Peripherals & Pipeline**:
   - Enforce `global` / `admin_private` / `chat:<id>` memory scopes strictly in Go queries; fall back to pure FTS5 when Embedding is unavailable.

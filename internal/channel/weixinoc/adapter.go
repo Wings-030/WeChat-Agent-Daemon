@@ -137,7 +137,7 @@ func (a *Adapter) Start(ctx context.Context, handler channel.EventHandler) error
 	a.cancel = cancel
 	a.done = make(chan struct{})
 
-	go a.pollLoop(runCtx, handler)
+	go a.pollLoop(runCtx, handler, a.done)
 	return nil
 }
 
@@ -454,8 +454,8 @@ func (a *Adapter) uploadMedia(ctx context.Context, toUserID, filePath string, me
 	}, nil
 }
 
-func (a *Adapter) pollLoop(ctx context.Context, handler channel.EventHandler) {
-	defer close(a.done)
+func (a *Adapter) pollLoop(ctx context.Context, handler channel.EventHandler, done chan struct{}) {
+	defer close(done)
 
 	backoff := time.Second
 	for {

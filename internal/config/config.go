@@ -81,7 +81,7 @@ type DaemonConfig struct {
 // AdminsConfig lists administrator IDs per channel.
 type AdminsConfig struct {
 	NativeIDs   []string `yaml:"native_ids"`
-	WeixinOCIDs []string `yaml:"weixinoc_ids"`
+	WeixinOCIDs []string `yaml:"weixinoc_ids,omitempty"`
 }
 
 // ChannelsConfig configures WeChat transport adapters.

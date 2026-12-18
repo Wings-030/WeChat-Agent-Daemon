@@ -53,6 +53,10 @@ func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGr
 	case "native":
 		list = admins.NativeIDs
 	case "weixinoc", "weixin_oc":
+		// QR login binds one private owner. Never elevate a missing or ambiguous identity.
+		if len(admins.WeixinOCIDs) != 1 || strings.HasSuffix(sender, "@chatroom") {
+			return ProfileChatPublic
+		}
 		list = admins.WeixinOCIDs
 	default:
 		return ProfileChatPublic
