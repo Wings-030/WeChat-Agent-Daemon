@@ -284,7 +284,7 @@ func Default() *Config {
 				DefaultModel:     "gemini-4-neon-high",
 				PublicAppDataDir: "wxagd-public",
 				AdminGeminiDir:   "/root/.gemini",
-				AdminAppDataDir:  "wxagd-admin",
+				AdminAppDataDir:  "antigravity-cli",
 				AdminCWD:         "/root",
 			},
 		},
@@ -501,8 +501,8 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(agy.PublicSandboxCWD) == "" {
 		errs = append(errs, errors.New("runtime.agy.public_sandbox_cwd must not be empty"))
 	}
-	if pubApp == "antigravity-cli" || admApp == "antigravity-cli" {
-		errs = append(errs, errors.New("runtime.agy app_data_dir must not be \"antigravity-cli\" to avoid polluting interactive /resume"))
+	if pubApp == "antigravity-cli" {
+		errs = append(errs, errors.New("runtime.agy.public_app_data_dir must not be \"antigravity-cli\" to avoid polluting interactive /resume"))
 	}
 	if pubApp != "" && admApp != "" && pubApp == admApp {
 		errs = append(errs, errors.New("runtime.agy.public_app_data_dir and admin_app_data_dir must be distinct"))

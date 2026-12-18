@@ -5,7 +5,7 @@ Guidance for coding agents working on **WeChat-Agent-Daemon** (`wxagd`).
 ## 1. Overview & Authoritative Docs
 
 - **Project**: Lightweight, self-hosted, single-admin personal WeChat Agent daemon in **Go** (unified `agent-wechat-native` v4 + `weixin_oc` channels, Agent CLI runtime via local MCP server, SQLite memory/scheduler, STT/TTS peripherals, embedded Chinese WebUI).
-- **Specs**: Read [docs/requirements.md](docs/requirements.md) (v1.1 — do not contradict Section 9 locked decisions without user approval), [docs/roadmap.md](docs/roadmap.md), and [docs/contracts.md](docs/contracts.md) before designing or implementing.
+- **Specs**: Read [docs/requirements.md](docs/requirements.md) (v1.2 — do not contradict Section 9 locked decisions without user approval), [docs/roadmap.md](docs/roadmap.md), and [docs/contracts.md](docs/contracts.md) before designing or implementing.
 - **Current Engine Scope**: Build **Antigravity (`agy`)** first (`internal/runtime/agy`). Keep `AgentRuntime` protocol-agnostic, and leave `codex` and `claude` adapters deferred until Stage 7.
 
 ## 2. Delivery Roadmap (Summary)
@@ -26,7 +26,7 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 ```text
 cmd/{wxagd,memory-import}/       # Main daemon & memory import CLI
 configs/                          # Config templates (*.example.*)
-docs/                            # Requirements v1.1, roadmap, and contracts
+docs/                            # Requirements v1.2, roadmap, and contracts
 internal/
   channel/{native,weixinoc}/      # Unified Channel adapters
   config/                         # Loading, validation, hot-reload
@@ -47,7 +47,7 @@ scripts/  web/                    # Cross-build scripts & embedded WebUI assets
 - **Go & Zero CGO**: Target VPS is `2 vCPU / 3.8 GiB RAM / ~4.4 GB free disk` (idle daemon ≤ 150 MiB RSS). Always keep `CGO_ENABLED=0` static Linux `amd64` cross-compilation working. Use pure-Go `modernc.org/sqlite` (FTS5); never add CGO, external vector DBs, or ONNX/Python runtimes.
 - **Original implementation**: Write from scratch against documented protocols. Never copy unrelated third-party code, call LLM chat APIs directly, or build an internal image generator.
 - **`agy` Runtime & Isolation**:
-  - Launch `agy` via explicit configurable path (default `/root/.local/bin/agy`) with a dedicated `--app-data-dir` so daemon chats never pollute interactive `/resume`.
+  - Launch `agy` via explicit configurable path (default `/root/.local/bin/agy`); isolate `chat_public` in a dedicated `--gemini-dir`/`--app-data-dir` so public/group chats never pollute interactive `/resume`, while `admin_private` defaults to sharing `/root/.gemini/antigravity-cli`.
   - Reuse sessions indefinitely until `/reset`, engine switch, or unrecoverable failure; clean retired caches on `/reset`; inject missed group messages as incremental `Sender: message` context on wake-up; use SQLite chat logs only for cold-start recovery.
   - Maintain exactly **one** global Gemini persona and **one** default TTS voice.
 - **Security Profiles & Host-Enforced Denylist** (no WeChat interactive confirmations):
