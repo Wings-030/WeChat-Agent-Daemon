@@ -193,6 +193,10 @@
     $("memory-title").textContent = ({create:"新增私密记忆",correct:"更正私密记忆",forget:"遗忘整条记忆"})[action];
     $("memory-hint").textContent = removing ? "将永久清除所有版本、同来源记录及派生摘要。确认遗忘「" + entry.Content + "」？" : "仅保存至已核验管理员的 L4 私密范围。";
     field.hidden = field.disabled = removing;
+    $("memory-retention").hidden = action !== "create";
+    $("memory-expiry").value = "";
+    $("memory-pin").checked = $("memory-expiry").disabled = false;
+    $("memory-pin").onchange = () => { $("memory-expiry").disabled = $("memory-pin").checked; };
     field.value = removing ? "" : entry.Content || "";
     $("memory-submit").disabled = false;
     $("memory-editor").onsubmit = async event => {
@@ -201,7 +205,8 @@
       $("memory-submit").disabled = true;
       try {
         await api("/api/memory/change", {method:"POST", headers:{"Content-Type":"application/json","X-Wxagd-Action":"memory"},
-          body:JSON.stringify({action, id:entry.ID, content:field.value, confirm:removing ? entry.ID : undefined})});
+          body:JSON.stringify({action, id:entry.ID, content:field.value, pinned:$("memory-pin").checked,
+          expires:!$("memory-expiry").disabled && $("memory-expiry").value ? new Date($("memory-expiry").value).getTime() : 0, confirm:removing ? entry.ID : undefined})});
         if (request === memoryRequest) {
           showToast("记忆已更新");
           $("memory-query").value = "";
@@ -251,13 +256,14 @@
         const kind = ({person:"人物", relationship:"关系", event:"事件", summary:"摘要", self:"自身", admin_private:"管理员"})[e.Kind] || e.Kind;
         const state = e.Expires && e.Expires <= Date.now() ? "历史版本" : e.Disputed ? "待确认" : "已记录";
         add("small", [new Date(e.Created).toLocaleString(), kind, "L"+e.Level, state, e.Pinned && "长期保留"].filter(Boolean).join(" · "));
+        if (e.Expires > Date.now()) add("small", "有效期至 " + new Date(e.Expires).toLocaleString());
         add("p", e.Content);
         add("small", "编号 " + e.ID + (e.Previous ? " · 上一版 " + e.Previous : ""));
         if (e.Other) add("small", "关系方 " + e.Other);
         if (e.Window) add("small", "窗口 " + e.Window.slice(0,12) + " · 来源 " + e.Source);
         if (center.Bound && e.Level === 4) {
           for (const [action,label] of [["correct","更正"],["forget","遗忘"]]) {
-            if (action === "correct" && e.Expires) continue;
+            if (action === "correct" && e.Expires && e.Expires <= Date.now()) continue;
             const button = document.createElement("button");
             button.textContent = label;
             button.onclick = () => editMemory(action, e);

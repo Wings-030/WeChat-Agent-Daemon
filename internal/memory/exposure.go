@@ -14,6 +14,9 @@ func (s *Store) trackReads(ctx context.Context, window string, hits []SearchHit)
 	}
 	defer tx.Rollback()
 	for _, hit := range hits {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO recall_counts VALUES(?,1) ON CONFLICT(memory_id) DO UPDATE SET reads=reads+1`, hit.Memory.ID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO exposed(window,memory_id) VALUES(?,?)`, window, hit.Memory.ID)
 		if err != nil {
 			return err

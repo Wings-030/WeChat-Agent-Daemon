@@ -108,6 +108,10 @@
             <h2 id="memory-title"></h2>
             <p id="memory-hint"></p>
             <textarea id="memory-content" aria-label="私密记忆正文" rows="5" maxlength="1800" required></textarea>
+            <div id="memory-retention">
+              <label>有效期至（可选）<input type="datetime-local" id="memory-expiry"></label>
+              <label><input type="checkbox" id="memory-pin"> 长期保留</label>
+            </div>
             <div class="section-title"><button type="button" id="memory-cancel">取消</button><button id="memory-submit">确认</button></div>
           </form>
         </dialog>
