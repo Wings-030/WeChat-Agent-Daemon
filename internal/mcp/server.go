@@ -27,6 +27,7 @@ const mcpProtocolVersion = "2025-03-26"
 
 type TextSender func(context.Context, string) (SendResult, error)
 type TurnHooks struct {
+	React    func(context.Context, Reaction) error
 	SendText func(context.Context, SendTextRequest) (SendResult, error)
 	Queue    func(context.Context, SendStickerRequest) error
 	Text     TextSender
@@ -472,6 +473,11 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		})
 	}
 	if b.Channel == "native" && caps.SendSticker && b.Hooks.Queue != nil {
+		if b.Hooks.React != nil {
+			tools = append(tools, toolDefinition{"wechat_react_sticker", "Queue a Saved reaction for this chat. Only give brief abstract hints, never chat history or identifiers. No match means you may reply in text.", objectSchema(map[string]any{
+				"emotion": stringProp("Short emotion"), "description": stringProp("Short scene description"), "category": stringProp("Allowed category, required for category mode"),
+			}, nil)})
+		}
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_sticker",
 			Description: "Queue an exact native sticker for this chat after all text. Empty text sends just the sticker. [SKIP] discards it. Queued does not confirm delivery.",
@@ -589,6 +595,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		payload, errCode, err = s.callSendImage(ctx, b, args)
 	case "wechat_send_file":
 		payload, errCode, err = s.callSendFile(ctx, b, args)
+	case "wechat_react_sticker":
+		payload, errCode, err = callReaction(ctx, b, args)
 	case "wechat_send_sticker":
 		payload, errCode, err = s.callSendSticker(ctx, b, args)
 	case "wechat_list_messages":
@@ -986,7 +994,7 @@ func mapGatewayErrCode(err error) string {
 	var gwErr *GatewayError
 	if errors.As(err, &gwErr) && gwErr.Code != "" {
 		switch gwErr.Code {
-		case "daemon_paused", "permission_denied", "send_failed", "send_unconfirmed", "missing_context_token", "unsupported", "auth_required", "rate_limited", "not_found", "paused", "channel_unavailable":
+		case "invalid_arguments", "daemon_paused", "permission_denied", "send_failed", "send_unconfirmed", "missing_context_token", "unsupported", "auth_required", "rate_limited", "not_found", "paused", "channel_unavailable":
 			return gwErr.Code
 		}
 	}

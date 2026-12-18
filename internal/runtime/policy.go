@@ -154,6 +154,7 @@ var (
 		"wechat_send_text":         {},
 		"wechat_send_image":        {},
 		"wechat_send_file":         {},
+		"wechat_react_sticker":     {},
 		"wechat_send_sticker":      {},
 		"wechat_list_messages":     {},
 		"wechat_get_message":       {},

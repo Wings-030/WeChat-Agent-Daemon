@@ -40,6 +40,7 @@ func (e *Engine) newDelivery(spec *runtime.SessionSpec, account string, valid fu
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
 			hooks.Queue = d.queue
+			hooks.React = d.react
 		}
 	}
 	return d
