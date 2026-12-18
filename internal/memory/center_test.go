@@ -123,3 +123,38 @@ func TestExpiryAndDecay(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleArchive(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a := Audience{Person: "owner", Window: "dm", Admin: true}
+	for _, id := range []string{"a", "b", "c"} {
+		a.Source = id
+		if _, err = s.Record(ctx, a, "同一条记录", "person", "", 0.7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.ArchiveDuplicates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.Export(ctx, "owner")
+	if err != nil || len(data) != 1 {
+		t.Fatal(data, err)
+	}
+	c, err := s.Inspect(ctx, "owner", "", 0)
+	if err != nil || len(c.Entries) != 3 {
+		t.Fatal(c, err)
+	}
+	if err = s.Delete(ctx, a.Access(), c.Entries[0].ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if blocked, err := s.BlockedSource(ctx, "dm", id); err != nil || !blocked {
+			t.Fatal(id, err)
+		}
+	}
+}

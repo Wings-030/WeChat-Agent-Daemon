@@ -197,6 +197,7 @@ type PipelineConfig struct {
 	MergeAlbum          bool              `yaml:"merge_album"`
 	ReadReceipt         string            `yaml:"read_receipt"`
 	Typing              bool              `yaml:"typing"`
+	IdleReview          Duration          `yaml:"idle_review"`
 	MemoryDMRounds      int               `yaml:"memory_dm_rounds"`
 	MemoryGroupMessages int               `yaml:"memory_group_messages"`
 	DebounceWindow      Duration          `yaml:"debounce_window"`
@@ -432,6 +433,9 @@ func (c *Config) Secrets() []string {
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
+	if d := time.Duration(c.Pipeline.IdleReview); d != 0 && d < 5*time.Minute {
+		errs = append(errs, errors.New("pipeline.idle_review must be zero or at least 5m"))
+	}
 	for name, reply := range c.Pipeline.Commands {
 		if len(name) < 2 || !strings.HasPrefix(name, "/") || strings.ContainsAny(name, " =\t\r\n") || strings.ToLower(name) != name || strings.TrimSpace(reply) == "" || strings.ContainsAny(reply, "\r\n") {
 			errs = append(errs, errors.New("pipeline.commands requires lowercase /commands and single-line replies"))

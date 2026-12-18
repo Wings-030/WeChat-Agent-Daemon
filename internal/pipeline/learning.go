@@ -41,7 +41,13 @@ func (e *Engine) learnLoop(c classifier) {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
-			err := e.learn(ctx, c)
+			interval := time.Duration(e.cfgFn().Pipeline.IdleReview)
+			last := e.lastActivity.Load()
+			idle := interval > 0 && time.Since(time.UnixMilli(last)) >= interval && e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
+			err := e.learn(ctx, c, idle)
+			if idle && err == nil && !e.IsPaused() {
+				err = e.memory.ArchiveDuplicates(ctx)
+			}
 			cancel()
 			if err != nil {
 				e.logger.Warn("background memory consolidation deferred")
@@ -49,7 +55,7 @@ func (e *Engine) learnLoop(c classifier) {
 		}
 	}
 }
-func (e *Engine) learn(ctx context.Context, c classifier) error {
+func (e *Engine) learn(ctx context.Context, c classifier, idle bool) error {
 	cfg := e.cfgFn()
 	dm, g := cfg.Pipeline.MemoryDMRounds, cfg.Pipeline.MemoryGroupMessages
 	if dm <= 0 {
@@ -57,6 +63,9 @@ func (e *Engine) learn(ctx context.Context, c classifier) error {
 	}
 	if g <= 0 {
 		g = 50
+	}
+	if idle {
+		dm, g = 1, 1
 	}
 	batch, err := e.store.LearningBatch(ctx, dm, g)
 	if err != nil || len(batch) == 0 {
