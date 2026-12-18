@@ -10,7 +10,7 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <div id="toast" class="toast hidden" role="status"></div>
+  <div id="toast" aria-live="polite" class="toast hidden" role="status"></div>
   <main id="login-view" class="login hidden">
     <div class="poster" aria-hidden="true"><div class="brand"><svg width="36" height="28" viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 2h7l5 15L17 2h6l-8 24H9zm23 12 4-12h7l-8 24h-6l-3-8 3-9z"/></svg>WXAGD</div><div class="stripes"></div><small>WeChat-Agent-Daemon</small></div>
     <form id="login-form">
@@ -392,8 +392,8 @@
                   <input id="cfg-prob-value" data-path="access.probability_reply.probability" data-default="0.15" type="number" required min="0" max="1" step="any">
                 </div>
                 <div class="row field">
-                  <label for="cfg-prob-cooldown">概率插话冷却（如 3m）</label>
-                  <input id="cfg-prob-cooldown" data-path="access.probability_reply.cooldown" data-default="3m" required data-duration="" type="text" placeholder="3m">
+                  <label for="cfg-prob-cooldown">两次主动接话至少间隔（分钟）</label>
+                  <input id="cfg-prob-cooldown" data-path="access.probability_reply.cooldown" data-default="3m" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
                   <label for="cfg-prob-groups">概率插话适用群（留空表示跟随群白名单）</label>
@@ -403,12 +403,12 @@
               <section id="group-4">
                 <h2>消息处理</h2>
                 <div class="row field">
-                  <label for="cfg-review">空闲复盘间隔（0s 关闭，至少 5m）</label>
-                  <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required data-duration type="text" placeholder="30m">
+                  <label for="cfg-review">空闲时整理记忆（分钟，0 关闭，至少 5）</label>
+                  <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
-                  <label for="cfg-debounce">连续发消息时等多久（如 3s）</label>
-                  <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required data-duration="" type="text" placeholder="3s">
+                  <label for="cfg-debounce">连续收到消息后等待（秒）</label>
+                  <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required type="number" data-unit="1" step="any" min="0">
                 </div>
                 <fieldset class="group-context">
                   <legend>群聊上下文</legend>
@@ -439,12 +439,12 @@
                   <input id="cfg-delay-base" data-path="pipeline.delay_log_base" data-default="2" type="number" required min="1.000001" step="any">
                 </div>
                 <div class="row field">
-                  <label for="cfg-delay-min">最小气泡间隔（如 400ms）</label>
-                  <input id="cfg-delay-min" data-path="pipeline.delay_min" data-default="400ms" required data-duration="" type="text" placeholder="400ms">
+                  <label for="cfg-delay-min">最短发送间隔（秒）</label>
+                  <input id="cfg-delay-min" data-path="pipeline.delay_min" data-default="400ms" required type="number" data-unit="1" step="any" min="0">
                 </div>
                 <div class="row field">
-                  <label for="cfg-delay-max">最大气泡间隔（如 3500ms）</label>
-                  <input id="cfg-delay-max" data-path="pipeline.delay_max" data-default="3.5s" required data-duration="" type="text" placeholder="3500ms">
+                  <label for="cfg-delay-max">最长发送间隔（秒）</label>
+                  <input id="cfg-delay-max" data-path="pipeline.delay_max" data-default="3.5s" required type="number" data-unit="1" step="any" min="0">
                 </div>
                 <div class="row checkbox-inline">
                   <input id="cfg-strip-md" data-path="pipeline.strip_markdown" data-default="true" type="checkbox">
@@ -466,8 +466,8 @@
                   </div>
                 </div>
                 <div class="row field">
-                  <label for="cfg-backup">备份间隔（0s 关闭，至少 1h）</label>
-                  <input id="cfg-backup" data-path="daemon.backup_interval" data-default="0s" required data-duration type="text" placeholder="24h">
+                  <label for="cfg-backup">备份间隔（小时，0 关闭，至少 1）</label>
+                  <input id="cfg-backup" data-path="daemon.backup_interval" data-default="0s" required type="number" data-unit="3600" step="any" min="0">
                 </div>
                 <div class="row field">
                   <label for="cfg-concurrency">全局并发上限</label>
@@ -525,16 +525,16 @@
                   <input id="cfg-tts-max-chars" type="number" data-path="peripherals.tts.max_chars" data-default="100" required min="1">
                 </div>
                 <div class="row field">
-                  <label for="cfg-tts-cooldown">同一会话冷却时间</label>
-                  <input id="cfg-tts-cooldown" type="text" data-path="peripherals.tts.cooldown" data-default="60s" data-duration required>
+                  <label for="cfg-tts-cooldown">同一聊天语音间隔（秒）</label>
+                  <input id="cfg-tts-cooldown" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.cooldown" data-default="60s" required>
                 </div>
                 <div class="row field">
                   <label for="cfg-tts-daily-limit">每日合成总上限</label>
                   <input id="cfg-tts-daily-limit" type="number" data-path="peripherals.tts.daily_limit" data-default="30" required min="1">
                 </div>
                 <div class="row field">
-                  <label for="cfg-tts-timeout">合成超时</label>
-                  <input id="cfg-tts-timeout" type="text" data-path="peripherals.tts.timeout" data-default="20s" data-duration required>
+                  <label for="cfg-tts-timeout">合成超时（秒）</label>
+                  <input id="cfg-tts-timeout" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.timeout" data-default="20s" required>
                 </div>
                 <div class="row checkbox-inline">
                   <input id="cfg-emb-enabled" data-path="peripherals.embedding.enabled" data-default="false" type="checkbox">
