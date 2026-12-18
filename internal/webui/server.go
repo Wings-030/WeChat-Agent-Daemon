@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -44,7 +43,6 @@ const (
 type Options struct {
 	PreviewNative  func(context.Context, native.ManagementRequest) (any, error)
 	ListenAddr     string
-	AdminToken     string
 	Version        string
 	StartedAt      time.Time
 	Sandbox        *media.Sandbox
@@ -80,11 +78,7 @@ type Server struct {
 	weixinocFn    func() *weixinoc.Adapter
 	logger        *slog.Logger
 
-	configMu       sync.Mutex // Serialize WebUI configuration writes and QR account changes.
-	tokenMu        sync.RWMutex
-	adminToken     string
-	generatedToken bool
-
+	configMu     sync.Mutex // Serialize WebUI configuration writes and QR account changes.
 	sessMu       sync.Mutex
 	sessions     map[string]adminSession
 	loginLimiter *runtime.SlidingWindowLimiter
@@ -94,8 +88,6 @@ type Server struct {
 	baseURL string
 }
 
-// NewServer constructs a WebUI Server. When AdminToken is empty, an ephemeral
-// random token is generated so endpoints are never exposed unauthenticated.
 func NewServer(opts Options) *Server {
 	logger := opts.Logger
 	if logger == nil {
@@ -109,14 +101,7 @@ func NewServer(opts Options) *Server {
 	if started.IsZero() {
 		started = time.Now().UTC()
 	}
-	tok := strings.TrimSpace(opts.AdminToken)
-	generated := false
-	if tok == "" {
-		tok = randomHex(24)
-		generated = true
-	}
-
-	return &Server{
+	s := &Server{
 		listenAddr:    addr,
 		version:       opts.Version,
 		startedAt:     started,
@@ -128,39 +113,21 @@ func NewServer(opts Options) *Server {
 		pipeline:      opts.Pipeline,
 		channels:      opts.Channels,
 		previewNative: opts.PreviewNative, nativeFn: opts.NativeAdapter,
-		weixinocFn:     opts.WeixinOCGetter,
-		logger:         logger,
-		adminToken:     tok,
-		generatedToken: generated,
-		sessions:       make(map[string]adminSession),
-		loginLimiter:   runtime.NewSlidingWindowLimiter(),
+		weixinocFn:   opts.WeixinOCGetter,
+		logger:       logger,
+		sessions:     make(map[string]adminSession),
+		loginLimiter: runtime.NewSlidingWindowLimiter(),
 	}
-}
-
-// UpdateAdminToken updates the accepted admin token on config hot-reload.
-func (s *Server) UpdateAdminToken(token string) {
-	token = strings.TrimSpace(token)
-	s.tokenMu.Lock()
-	defer s.tokenMu.Unlock()
-	if token == s.adminToken || (token == "" && s.generatedToken) {
-		return
+	if s.cfgMgr != nil {
+		s.cfgMgr.OnChange(func(old, next *config.Config) {
+			if old.WebUI.AdminUsername != next.WebUI.AdminUsername || old.WebUI.AdminPasswordHash != next.WebUI.AdminPasswordHash {
+				s.sessMu.Lock()
+				clear(s.sessions)
+				s.sessMu.Unlock()
+			}
+		})
 	}
-	s.generatedToken = token == ""
-	if s.generatedToken {
-		token = randomHex(24)
-	}
-	s.adminToken = token
-	s.sessMu.Lock()
-	clear(s.sessions)
-	s.sessMu.Unlock()
-}
-
-// TokenWasGenerated reports whether an ephemeral fallback token was generated
-// because webui.admin_token was not configured.
-func (s *Server) TokenWasGenerated() bool {
-	s.tokenMu.RLock()
-	defer s.tokenMu.RUnlock()
-	return s.generatedToken
+	return s
 }
 
 // BaseURL returns the active HTTP listen URL (e.g. "http://127.0.0.1:8765").
@@ -219,6 +186,7 @@ func (s *Server) routes() http.Handler {
 
 	// Auth endpoints
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
+	mux.HandleFunc("/api/auth/account", s.requireAuth(s.changeAccount))
 	mux.HandleFunc("/api/auth/logout", s.handleLogout)
 	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
 
@@ -286,25 +254,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "无效的登录请求")
+	var req struct{ Username, Password string }
+	if s.cfgMgr == nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeJSONError(w, 400, "无效的登录请求")
 		return
 	}
-	s.tokenMu.RLock()
-	if subtle.ConstantTimeCompare([]byte(req.Token), []byte(s.adminToken)) != 1 {
-		s.tokenMu.RUnlock()
-		writeJSONError(w, http.StatusUnauthorized, "管理员令牌错误")
+	cfg := s.cfgMgr.Get().WebUI
+	if req.Username != cfg.AdminUsername || !matchesPassword(cfg.AdminPasswordHash, req.Password) {
+		writeJSONError(w, 401, "账号或密码错误")
 		return
 	}
 
 	sid := randomHex(32)
 	s.sessMu.Lock()
+	if current := s.cfgMgr.Get().WebUI; current.AdminUsername != cfg.AdminUsername || current.AdminPasswordHash != cfg.AdminPasswordHash {
+		s.sessMu.Unlock()
+		writeJSONError(w, 401, "账号已变更，请重新登录")
+		return
+	}
 	s.sessions[sid] = adminSession{expiresAt: time.Now().UTC().Add(sessionTTL)}
 	s.sessMu.Unlock()
-	s.tokenMu.RUnlock()
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -353,11 +322,6 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) isAuthenticated(r *http.Request) bool {
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		if s.verifyToken(strings.TrimSpace(auth[7:])) {
-			return true
-		}
-	}
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
 		return false
@@ -374,16 +338,6 @@ func (s *Server) isAuthenticated(r *http.Request) bool {
 		return false
 	}
 	return true
-}
-
-func (s *Server) verifyToken(candidate string) bool {
-	s.tokenMu.RLock()
-	expected := s.adminToken
-	s.tokenMu.RUnlock()
-	if expected == "" || candidate == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
@@ -764,7 +718,7 @@ func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 		"stt_api_key":        strings.TrimSpace(cp.Peripherals.STT.APIKey) != "",
 		"embedding_api_key":  strings.TrimSpace(cp.Peripherals.Embedding.APIKey) != "",
 		"tts_api_key":        strings.TrimSpace(cp.Peripherals.TTS.APIKey) != "",
-		"webui_admin_token":  strings.TrimSpace(cp.WebUI.AdminToken) != "",
+		"webui_password":     cp.WebUI.AdminPasswordHash != "",
 	}
 	cp.Channels.Native.Token = ""
 	cp.Channels.WeixinOC.BotToken = ""
@@ -772,6 +726,7 @@ func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 	cp.Peripherals.Embedding.APIKey = ""
 	cp.Peripherals.TTS.APIKey = ""
 	cp.WebUI.AdminToken = ""
+	cp.WebUI.AdminPasswordHash = ""
 	return cp, flags
 }
 
@@ -794,9 +749,9 @@ func restoreBlankSecrets(dst, cur *config.Config) {
 	if strings.TrimSpace(dst.Peripherals.TTS.APIKey) == "" {
 		dst.Peripherals.TTS.APIKey = cur.Peripherals.TTS.APIKey
 	}
-	if strings.TrimSpace(dst.WebUI.AdminToken) == "" {
-		dst.WebUI.AdminToken = cur.WebUI.AdminToken
-	}
+	dst.WebUI.AdminToken = cur.WebUI.AdminToken
+	dst.WebUI.AdminUsername = cur.WebUI.AdminUsername
+	dst.WebUI.AdminPasswordHash = cur.WebUI.AdminPasswordHash
 }
 
 func cloneConfig(src *config.Config) *config.Config {

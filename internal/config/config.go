@@ -249,9 +249,11 @@ type TTSConfig struct {
 
 // WebUIConfig configures the embedded Chinese admin web console.
 type WebUIConfig struct {
-	Enabled    bool   `yaml:"enabled"`
-	ListenAddr string `yaml:"listen_addr"`
-	AdminToken string `yaml:"admin_token"`
+	Enabled           bool   `yaml:"enabled"`
+	ListenAddr        string `yaml:"listen_addr"`
+	AdminUsername     string `yaml:"admin_username"`
+	AdminPasswordHash string `yaml:"admin_password_hash,omitempty"`
+	AdminToken        string `yaml:"admin_token,omitempty"` // Legacy YAML only. Never accepted for authentication.
 }
 
 // MCPConfig configures the local MCP server endpoint.
@@ -348,8 +350,9 @@ func Default() *Config {
 			},
 		},
 		WebUI: WebUIConfig{
-			Enabled:    true,
-			ListenAddr: "127.0.0.1:8765",
+			AdminUsername: "admin",
+			Enabled:       true,
+			ListenAddr:    "127.0.0.1:8765",
 		},
 		MCP: MCPConfig{
 			ListenAddr: "127.0.0.1:8766",
@@ -359,6 +362,9 @@ func Default() *Config {
 
 // ApplyDefaults populates derived filesystem paths when omitted.
 func (c *Config) ApplyDefaults() {
+	if c.WebUI.AdminUsername == "" {
+		c.WebUI.AdminUsername = "admin"
+	}
 	if strings.TrimSpace(c.Daemon.DataDir) == "" {
 		c.Daemon.DataDir = "./data"
 	}
@@ -429,6 +435,7 @@ func (c *Config) Secrets() []string {
 		c.Peripherals.Embedding.APIKey,
 		c.Peripherals.TTS.APIKey,
 		c.WebUI.AdminToken,
+		c.WebUI.AdminPasswordHash,
 	}
 	out := make([]string, 0, len(candidates))
 	for _, s := range candidates {

@@ -16,11 +16,25 @@
     <form id="login-form">
       <small>WXAGD / ADMIN</small>
       <h1>登录控制台</h1>
-      <label>管理员令牌（由部署者提供，请勿输入微信密码）<input id="login-token" type="password" autocomplete="current-password" required></label>
+      <label>管理员账号<input id="login-username" name="username" autocomplete="username" value="admin" required></label>
+      <label>密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+      <small>请使用控制台密码，勿输入微信密码。</small>
       <p id="login-error" role="alert" class="error hidden"></p>
       <button class="primary">登录 <span aria-hidden="true">→</span></button>
     </form>
   </main>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form" class="stack">
+      <div class="section-title"><h2 id="account-title">修改登录信息</h2><button type="button" id="account-cancel">取消</button></div>
+      <p>保存后所有设备都要重新登录。微信管理员权限不受影响。</p>
+      <label>管理员账号<input id="account-name" autocomplete="username" maxlength="64" required></label>
+      <label>当前密码<input id="account-current" type="password" autocomplete="current-password" required></label>
+      <label>新密码<input id="account-new" type="password" autocomplete="new-password" placeholder="至少 8 个字符" minlength="8" required></label>
+      <label>确认新密码<input id="account-repeat" type="password" autocomplete="new-password" required></label>
+      <p id="account-error" role="alert" class="error"></p>
+      <button class="primary" id="account-save">保存并重新登录</button>
+    </form>
+  </dialog>
   <div id="app-view" class="shell hidden">
     <aside>
       <div class="brand"><svg width="36" height="28" viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 2h7l5 15L17 2h6l-8 24H9zm23 12 4-12h7l-8 24h-6l-3-8 3-9z"/></svg>WXAGD</div>
@@ -48,6 +62,7 @@
         <span id="badge-status" class="badge">连接中</span>
         <button id="btn-toggle-pause" disabled>紧急暂停</button>
       </div>
+      <div id="password-notice" hidden>当前使用初始密码，建议尽快修改。 <button id="password-link" type="button">去修改</button></div>
       <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
       <p id="health-alert" class="error" role="status" hidden></p>
       <section id="tab-overview" class="tab-panel">
@@ -356,7 +371,12 @@
                 </div>
               </section>
               <section id="group-1">
-                <h2>管理员</h2><p>管理员私聊可使用高权限功能。只想允许好友聊天，请到「回复范围」添加。</p>
+                <h2>管理员</h2>
+                <div class="binding" id="account-settings">
+                  <strong>控制台登录账号 · <span id="account-user"></span></strong>
+                  <button type="button" id="account-edit">修改账号和密码</button>
+                </div>
+                <p>管理员私聊可使用高权限功能。只想允许好友聊天，请到「回复范围」添加。</p>
                 <div class="row field">
                   <label for="cfg-admin-native">微信管理员</label>
                   <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_admin">

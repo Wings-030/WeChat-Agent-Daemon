@@ -1,5 +1,4 @@
 """Optional integration test. Requires Python Playwright, Chromium and Go."""
-import secrets
 import shutil
 import socket
 import subprocess
@@ -9,14 +8,15 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 
-def exercise(browser, url, token, width, height):
+def exercise(browser, url, width, height):
     page = browser.new_page(viewport=dict(width=width, height=height), timezone_id="UTC")
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(url)
-    page.fill("#login-token", token)
+    expect(page.locator("#login-username")).to_have_value("admin")
+    page.fill("#login-password", "wx123456")
     page.click("#login-form button")
     loc = page.locator
     expect(loc("#demo-mode")).to_be_visible()
@@ -151,6 +151,32 @@ def exercise(browser, url, token, width, height):
     expect(loc(".sticker-analysis")).to_contain_text("失败 2")
     page.get_by_role("button", name="使用偏好", exact=True).click()
     expect(loc("#native-body")).to_contain_text("允许发送")
+    if width == 1366:
+        tab("config")
+        page.click('[data-group="1"]')
+        page.click("#account-edit")
+    else:
+        page.click("#password-link")
+    page.fill("#account-current", "wx123456")
+    page.fill("#account-name", "tester")
+    page.fill("#account-new", "preview-test-new")
+    page.fill("#account-repeat", "preview-test-typo")
+    page.click("#account-save")
+    expect(loc("#account-error")).to_contain_text("不一致")
+    if width == 390:
+        page.click("#account-cancel")
+    else:
+        page.fill("#account-repeat", "preview-test-new")
+        page.click("#account-save")
+        expect(loc("#login-username")).to_have_value("tester")
+        page.fill("#login-password", "wx123456")
+        page.click("#login-form button")
+        expect(loc("#login-error")).to_contain_text("账号或密码错误")
+        page.fill("#login-password", "preview-test-new")
+        page.click("#login-form button")
+        expect(loc("#demo-mode")).to_be_visible()
+        expect(loc("#account-user")).to_have_text("tester")
+        expect(loc("#password-notice")).to_be_hidden()
     assert not errors, errors
     page.close()
     print(width, height, "OK")
@@ -163,8 +189,7 @@ if __name__ == "__main__":
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             address = "127.0.0.1:" + str(sock.getsockname()[1])
-        token = secrets.token_hex(24)
-        proc = subprocess.Popen([binary, "-preview", "-preview-addr", address, "-preview-token", token])
+        proc = subprocess.Popen([binary, "-preview", "-preview-addr", address])
         try:
             for _ in range(100):
                 if proc.poll() is not None:
@@ -176,7 +201,7 @@ if __name__ == "__main__":
                     time.sleep(.1)
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             for size in [(390, 844), (1366, 820)]:
-                exercise(browser, "http://" + address, token, *size)
+                exercise(browser, "http://" + address, *size)
             browser.close()
         finally:
             proc.terminate()

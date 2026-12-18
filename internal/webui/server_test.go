@@ -159,7 +159,6 @@ webui:
 
 	srv := NewServer(Options{
 		ListenAddr:    "127.0.0.1:0",
-		AdminToken:    cfgMgr.Get().WebUI.AdminToken,
 		Version:       "test",
 		Backups:       &backup.Manager{Root: filepath.Join(dir, "backups"), Paths: [3]string{cfgMgr.Get().Daemon.DBPath, cfgMgr.Get().Daemon.MemoryDBPath, cfgPath}},
 		ConfigManager: cfgMgr,
@@ -195,14 +194,14 @@ webui:
 	}
 	resp.Body.Close()
 
-	// 3. Wrong token rejected; valid token sets HttpOnly cookie.
-	resp, _ = client.Post(srv.BaseURL()+"/api/auth/login", "application/json", strings.NewReader(`{"token":"wrong"}`))
+	// 3. Wrong password rejected; valid login sets HttpOnly cookie.
+	resp, _ = client.Post(srv.BaseURL()+"/api/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"wrong"}`))
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for wrong login token, got %d", resp.StatusCode)
+		t.Fatalf("expected 401 for wrong password, got %d", resp.StatusCode)
 	}
 	resp.Body.Close()
 
-	resp, err = client.Post(srv.BaseURL()+"/api/auth/login", "application/json", strings.NewReader(`{"token":"admin-secret-token-123"}`))
+	resp, err = client.Post(srv.BaseURL()+"/api/auth/login", "application/json", strings.NewReader(`{"username":"admin","password":"wx123456"}`))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("valid login failed: resp=%v err=%v", resp, err)
 	}
@@ -383,24 +382,67 @@ webui:
 	resp.Body.Close()
 }
 
-func TestTokenRotationRevokesCookie(t *testing.T) {
-	s := NewServer(Options{AdminToken: "first"})
-	r := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"token":"first"}`))
-	w := httptest.NewRecorder()
-	s.handleLogin(w, r)
-	for _, cookie := range w.Result().Cookies() {
-		r.AddCookie(cookie)
+func TestAccountLoginAndRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("webui:\n  admin_token: legacy-secret\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	s.UpdateAdminToken("first")
-	if !s.isAuthenticated(r) {
-		t.Fatal("same token revoked session")
+	db, err := store.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	s.UpdateAdminToken("second")
-	if s.isAuthenticated(r) || s.verifyToken("first") || !s.verifyToken("second") {
-		t.Fatal("rotation failed")
+	defer db.Close()
+	start := func() http.Handler {
+		m, err := config.NewManager(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewServer(Options{ConfigManager: m, Store: db}).routes()
 	}
-	s.UpdateAdminToken("")
-	if s.verifyToken("second") || !s.TokenWasGenerated() {
-		t.Fatal("removed token accepted")
+	srv := start()
+	call := func(method, route, body string, cookie *http.Cookie, want int) *http.Response {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://console.example/api/"+route, strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.14:5566"
+		req.Header.Set("X-Forwarded-For", "198.51.100.1")
+		req.Header.Set("X-Wxagd-Action", "admin")
+		req.Header.Set("Authorization", "Bearer legacy-secret")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s got %d, want %d: %s", route, rec.Code, want, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "pbkdf2-sha256") || strings.Contains(rec.Body.String(), "new-password") {
+			t.Fatal("password leaked")
+		}
+		return rec.Result()
 	}
+	const initial = `{"username":"admin","password":"wx123456"}`
+	const updated = `{"username":"manager","password":"new-password"}`
+	call("GET", "auth/me", "", nil, 401)
+	call("POST", "auth/login", `{"token":"legacy-secret"}`, nil, 401)
+	call("POST", "auth/login", `{"username":"wrong","password":"wx123456"}`, nil, 401)
+	a := call("POST", "auth/login", initial, nil, 200).Cookies()[0]
+	b := call("POST", "auth/login", initial, nil, 200).Cookies()[0]
+	call("POST", "auth/account", `{"username":"manager","currentPassword":"wrong","newPassword":"new-password"}`, a, 403)
+	call("POST", "auth/account", `{"username":"manager","currentPassword":"wx123456","newPassword":"short"}`, a, 400)
+	call("POST", "auth/account", `{"username":"manager","currentPassword":"wx123456","newPassword":"new-password"}`, a, 200)
+	for _, cookie := range []*http.Cookie{a, b} {
+		call("GET", "auth/me", "", cookie, 401)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte("pbkdf2-sha256")) || bytes.Contains(raw, []byte("new-password")) || bytes.Contains(raw, []byte("legacy-secret")) {
+		t.Fatal("invalid saved credentials", err)
+	}
+	srv = start()
+	call("POST", "auth/login", initial, nil, 401)
+	call("POST", "auth/login", `{"username":"manager","password":"wx123456"}`, nil, 401)
+	c := call("POST", "auth/login", updated, nil, 200).Cookies()[0]
+	call("GET", "config", "", c, 200)
+	call("PUT", "config", `{"config":{"webui":{"admin_username":"other","admin_password_hash":""}}}`, c, 200)
+	call("GET", "auth/me", "", c, 200)
+	call("POST", "auth/login", updated, nil, 200)
 }

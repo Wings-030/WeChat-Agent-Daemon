@@ -246,7 +246,7 @@
     if (caller !== session) throw new Error("会话已切换");
     if (resp.status === 401) {
       showLogin();
-      throw new Error(path.endsWith("/login") ? "管理员令牌无效" : "会话已过期");
+      throw new Error(path.endsWith("/login") ? "账号或密码错误" : "会话已过期");
     }
     const text = await resp.text();
     if (caller !== session) throw new Error("会话已切换");
@@ -318,7 +318,11 @@
     $("proactive-form").reset();
     $("proactive-result").classList.add("hidden");
     baseline.clear();
-    $("login-token").focus();
+    $("account-dialog").close();
+    $("account-form").reset();
+    $("password-notice").hidden=true;
+    $("login-password").value="";
+    $("login-password").focus();
   }
 
   async function showApp() {
@@ -1302,13 +1306,43 @@
     e.preventDefault();
     $("login-error").classList.add("hidden");
     try {
-      await api("/api/auth/login", { method: "POST", body: JSON.stringify({ token: $("login-token").value }) });
-      $("login-token").value = "";
+      await api("/api/auth/login", { method: "POST", body: JSON.stringify({
+        username: $("login-username").value.trim(), password: $("login-password").value
+      }) });
+      $("login-password").value = "";
       await showApp();
     } catch (err) {
       $("login-error").textContent = err.message;
       $("login-error").classList.remove("hidden");
     }
+  };
+  $("account-edit").onclick = $("password-link").onclick = () => {
+    $("account-error").textContent="";
+    $("account-name").value=$("account-user").textContent;
+    $("account-dialog").showModal();
+    $("account-current").focus();
+  };
+  $("account-cancel").onclick=()=>$("account-dialog").close();
+  $("account-dialog").onclose=()=>$("account-form").reset();
+  $("account-form").onsubmit=async e=>{
+    e.preventDefault();
+    const save=$("account-save"), error=$("account-error");
+    if (save.disabled) return;
+    const username=$("account-name").value.trim(), newPassword=$("account-new").value;
+    if (newPassword!==$("account-repeat").value) {
+      error.textContent="两次输入的新密码不一致";
+      return;
+    }
+    if (dirty().length && !confirm("重新登录会放弃其他未保存的设置，继续吗？")) return;
+    save.disabled=true;
+    error.textContent="";
+    try {
+      await adminPost("auth/account",{username,currentPassword:$("account-current").value,newPassword});
+      $("login-username").value=username;
+      showLogin();
+      showToast("登录信息已更新，请使用新密码登录");
+    } catch (err) { error.textContent=err.message; }
+    finally { save.disabled=false; }
   };
   $("btn-logout").onclick = async () => {
     if (dirty().length && !confirm("退出后未保存的配置将丢失，继续退出？")) return;
@@ -1651,6 +1685,10 @@
     groups.forEach((group, i) => {
       const name = categories[i].textContent;
       let count = 0;
+      if (group.id==="group-1") {
+        $("account-settings").hidden=!!query && !("管理员 控制台登录账号 修改密码".includes(query));
+        if (!$("account-settings").hidden) count++;
+      }
       for (const row of group.querySelectorAll(".row")) {
         const field = row.querySelector("[data-path]");
         const matches = [name, row.closest("fieldset")?.querySelector("legend")?.textContent, row.querySelector("label").textContent, field.dataset.path].join(" ").toLowerCase().includes(query);
@@ -1862,6 +1900,8 @@
   }
 
   function populate({config, secrets}) {
+    $("account-user").textContent=config.webui.admin_username;
+    $("password-notice").hidden=!!secrets?.webui_password;
     config.access.group_scope ||= config.access.group_whitelist?.length ? "selected" : "all";
     const access = config.access;
     if (access.group_mode === "disabled") access.group_scope = "disabled";

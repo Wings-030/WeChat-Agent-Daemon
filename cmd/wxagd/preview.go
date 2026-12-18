@@ -214,7 +214,7 @@ func (e *previewEnv) Close() {
 	}
 }
 
-func buildPreviewEnv(ctx context.Context, listenAddr, adminToken string) (*previewEnv, error) {
+func buildPreviewEnv(ctx context.Context, listenAddr string) (*previewEnv, error) {
 	root, err := os.MkdirTemp("", "wxagd-preview-*")
 	if err != nil {
 		return nil, fmt.Errorf("create preview temp dir: %w", err)
@@ -366,7 +366,6 @@ peripherals:
 webui:
   enabled: true
   listen_addr: %s
-  admin_token: %s
 
 mcp:
   listen_addr: 127.0.0.1:0
@@ -378,7 +377,7 @@ mcp:
 		previewNativeAccount,
 		previewOCBot,
 		dataDir, dataDir, dataDir, dataDir,
-		listenAddr, adminToken,
+		listenAddr,
 	)
 
 	if err := os.WriteFile(cfgPath, []byte(rawCfg), 0o600); err != nil {
@@ -740,8 +739,8 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	return nil
 }
 
-func runPreview(ctx context.Context, listenAddr, adminToken string) error {
-	env, err := buildPreviewEnv(ctx, listenAddr, adminToken)
+func runPreview(ctx context.Context, listenAddr string) error {
+	env, err := buildPreviewEnv(ctx, listenAddr)
 	if err != nil {
 		return err
 	}
@@ -750,7 +749,6 @@ func runPreview(ctx context.Context, listenAddr, adminToken string) error {
 	webSrv := webui.NewServer(webui.Options{
 		PreviewNative: env.previewNative,
 		ListenAddr:    listenAddr,
-		AdminToken:    adminToken,
 		Version:       version + "-preview",
 		StartedAt:     env.StartedAt,
 		ConfigManager: env.CfgMgr,
