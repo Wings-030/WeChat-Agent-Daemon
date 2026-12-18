@@ -55,7 +55,6 @@ var immutableCredentialDenylist = []string{
 // Config holds the complete runtime configuration for wxagd.
 type Config struct {
 	Daemon      DaemonConfig      `yaml:"daemon"`
-	Shadow      ShadowConfig      `yaml:"shadow"`
 	Admins      AdminsConfig      `yaml:"admins"`
 	Channels    ChannelsConfig    `yaml:"channels"`
 	Runtime     RuntimeConfig     `yaml:"runtime"`
@@ -77,12 +76,6 @@ type DaemonConfig struct {
 	LogLevel        string `yaml:"log_level"`
 	LogFormat       string `yaml:"log_format"`
 	Paused          bool   `yaml:"paused"`
-}
-
-// ShadowConfig controls dry-run Shadow mode interception.
-type ShadowConfig struct {
-	Enabled bool     `yaml:"enabled"`
-	ChatIDs []string `yaml:"chat_ids"`
 }
 
 // AdminsConfig lists administrator IDs per channel.
@@ -254,9 +247,6 @@ func Default() *Config {
 			DataDir:   "./data",
 			LogLevel:  "info",
 			LogFormat: "json",
-		},
-		Shadow: ShadowConfig{
-			Enabled: false,
 		},
 		Channels: ChannelsConfig{
 			Native: NativeChannelConfig{

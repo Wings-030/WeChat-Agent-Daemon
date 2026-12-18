@@ -19,14 +19,13 @@ type DebouncedItem struct {
 
 // DebouncedBatch represents sequential messages coalesced from one sender in one chat.
 type DebouncedBatch struct {
-	Channel       string
-	ChatID        string
-	SenderID      string
-	SenderName    string
-	IsGroup       bool
-	Profile       runtime.Profile
-	TriggerReason string
-	Items         []DebouncedItem
+	Channel    string
+	ChatID     string
+	SenderID   string
+	SenderName string
+	IsGroup    bool
+	Profile    runtime.Profile
+	Items      []DebouncedItem
 }
 
 type pendingBatch struct {

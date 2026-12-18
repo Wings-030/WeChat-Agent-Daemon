@@ -4,17 +4,25 @@
 
 ## 文档
 
-- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.3 修订版）
+- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.4 修订版）
 - 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
 - 外部协议契约：[docs/contracts.md](docs/contracts.md)
+
+## 升级说明
+
+**启用渠道后，自动回复和 WebUI 主动发言都会实际发送到微信。** 示例配置默认关闭两个渠道。
+
+1. 升级前删除旧配置中的顶层 `shadow` 块及其子项，否则配置校验会拒绝加载。已有数据库无需处理，旧草稿表保留，服务不再读写。
+2. 确认管理员 ID、私聊白名单和群聊规则。先确认没有其他自动回复程序在运行，再启用本服务。使用 `weixin_oc` 时，请确认同一账号没有其他客户端在轮询。
+3. 先在测试会话确认实际收发，再逐步扩大范围。需要停止自动回复时，使用 WebUI 紧急暂停或管理员私聊指令 `/pause`。
 
 ## 当前进度
 
 - **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
 - **阶段 1（已完成）**：已完成脱敏日志（`internal/logging`）、配置校验与热重载（`internal/config`）、核心 SQLite 存储（`internal/store`）、作用域隔离混合记忆库（`internal/memory`）、守护进程入口（`cmd/wxagd`）、配置模板与 Linux 静态编译脚本。
 - **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
-- **阶段 3（已完成，待实流 试运行验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与 试运行拦截网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化/试运行管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
-- **阶段 4（代码已完成，待 `sgroot` 实际流量试运行验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存、试运行检视与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
+- **阶段 3（已完成，待实流验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与紧急暂停网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
+- **阶段 4（代码已完成，待 `sgroot` 实流验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
 - **阶段 5（下一步）**：实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
 
 ## 目录规划
@@ -26,7 +34,7 @@ WeChat-Agent-Daemon/
 ├── configs/
 │   └── config.example.yaml     # 主配置模板
 ├── docs/
-│   ├── requirements.md         # 需求规格方案（v1.3 修订版）
+│   ├── requirements.md         # 需求规格方案（v1.4 修订版）
 │   ├── roadmap.md              # 阶段开发路线图
 │   └── contracts.md            # 外部协议契约（阶段 0 定案）
 ├── internal/
@@ -38,7 +46,7 @@ WeChat-Agent-Daemon/
 │   ├── mcp/                    # 本地 MCP Server（微信/记忆/语音/表情/定时工具）
 │   ├── media/                  # STT / TTS 外设适配与入站媒体沙箱
 │   ├── memory/                 # 自研 SQLite 长期记忆（Profile + FTS5 + 内存向量）
-│   ├── pipeline/               # 白名单、群唤醒/概率插话、防抖、拟人化输出、试运行模式
+│   ├── pipeline/               # 白名单、群唤醒/概率插话、防抖、拟人化输出
 │   ├── runtime/
 │   │   ├── agy/                # Antigravity CLI 适配器（独立数据目录隔离）
 │   │   ├── codex/              # Codex CLI 适配器（阶段 7）

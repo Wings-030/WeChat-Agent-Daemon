@@ -30,12 +30,8 @@ func TestParseMinimalAppliesDefaultsAndExampleCheck(t *testing.T) {
 	}
 
 	examplePath := filepath.Join("..", "..", "configs", "config.example.yaml")
-	exampleCfg, err := Load(examplePath)
-	if err != nil {
+	if _, err := Load(examplePath); err != nil {
 		t.Fatalf("Load(%s) failed: %v", examplePath, err)
-	}
-	if !exampleCfg.Shadow.Enabled {
-		t.Fatalf("expected config.example.yaml to default shadow.enabled=true")
 	}
 }
 

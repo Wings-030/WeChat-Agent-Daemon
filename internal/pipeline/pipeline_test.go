@@ -170,7 +170,6 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Default()
-	cfg.Shadow.Enabled = false
 	cfg.Access.DMMode = "whitelist"
 	cfg.Access.DMWhitelist = []string{"alice"}
 	cfg.Pipeline.DebounceWindow = config.Duration(80 * time.Millisecond)
@@ -249,7 +248,7 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 	}
 }
 
-func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
+func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -258,7 +257,6 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Default()
-	cfg.Shadow.Enabled = true
 	cfg.Admins.NativeIDs = []string{"admin1"}
 	cfg.Access.GroupMode = "mention_or_prefix"
 	cfg.Pipeline.DebounceWindow = 0
@@ -295,7 +293,7 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 		t.Fatalf("un-triggered group message should not invoke runtime")
 	}
 
-	// 2. Mention triggers runtime with incremental group script context, intercepted by Shadow mode!
+	// 2. Mention triggers runtime with incremental group script context.
 	eng.HandleEvent(ctx, channel.InboundEvent{
 		Type: channel.EventMessage, Channel: "native", EventID: "g2", MessageID: "g2",
 		ChatID: "grp@chatroom", IsGroup: true, SenderID: "u2", SenderName: "小红",
@@ -305,8 +303,7 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 	// Wait briefly for goroutine flush (window=0).
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		shadows, _ := st.ListShadowRecords(ctx, 10, "grp@chatroom")
-		if len(shadows) > 0 {
+		if len(ch.Sent()) >= 2 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -316,16 +313,10 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 	if len(turns) != 1 || !strings.Contains(turns[0].IncrementalContext, "小明: 今晚去吃拉面吗") {
 		t.Fatalf("expected incremental group context injected, got %+v", turns)
 	}
-	if len(ch.Sent()) != 0 {
-		t.Fatalf("Shadow mode must send 0 outbound messages, got %+v", ch.Sent())
+	if got := ch.Sent(); len(got) != 2 || !strings.Contains(got[1].Text, "你们聊啥呢") {
+		t.Fatalf("unexpected group reply: %+v", got)
 	}
-	shadows, err := st.ListShadowRecords(ctx, 10, "grp@chatroom")
-	if err != nil || len(shadows) != 1 || !strings.Contains(shadows[0].DraftReply, "你们聊啥呢") {
-		t.Fatalf("expected shadow record saved, got %+v err=%v", shadows, err)
-	}
-
-	// 3. Disable Shadow to test local commands (/reset, /pause, /resume, non-admin /status denied) without calling CLI.
-	cfg.Shadow.Enabled = false
+	// 3. Test local commands (/reset, /pause, /resume, non-admin /status denied) without calling CLI.
 	cfg.Access.DMMode = "whitelist"
 	cfg.Access.DMWhitelist = []string{"normal_user"}
 
@@ -355,7 +346,7 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 	if rt.resetCalls.Load() != 1 || len(rt.Turns()) != prevTurns {
 		t.Fatalf("expected local commands not to invoke LLM turns, resetCalls=%d turns=%d", rt.resetCalls.Load(), len(rt.Turns()))
 	}
-	sent := ch.Sent()
+	sent := ch.Sent()[2:]
 	if len(sent) < 4 || !strings.Contains(sent[0].Text, "权限不足") {
 		t.Fatalf("expected non-admin /status denied and admin commands replied, got %+v", sent)
 	}
@@ -364,7 +355,6 @@ func TestGroupIncrementalContextShadowAndLocalCommands(t *testing.T) {
 func TestPerChatStrictSerialization(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Default()
-	cfg.Shadow.Enabled = true
 	cfg.Access.DMMode = "open"
 	cfg.Pipeline.DebounceWindow = 0
 

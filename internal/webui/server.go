@@ -215,8 +215,7 @@ func (s *Server) routes() http.Handler {
 	// Config hot management
 	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
 
-	// Shadow & proactive
-	mux.HandleFunc("/api/shadow", s.requireAuth(s.handleShadow))
+	// Proactive messaging
 	mux.HandleFunc("/api/chats", s.requireAuth(s.handleChats))
 	mux.HandleFunc("/api/proactive/send", s.requireAuth(s.handleProactiveSend))
 
@@ -390,7 +389,6 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"version":         s.version,
 		"engine":          cfg.Runtime.DefaultEngine,
 		"paused":          paused,
-		"shadowEnabled":   cfg.Shadow.Enabled,
 		"nativeEnabled":   cfg.Channels.Native.Enabled,
 		"weixinocEnabled": cfg.Channels.WeixinOC.Enabled,
 		"activeSessions":  activeSessions,
@@ -466,60 +464,6 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-}
-
-func (s *Server) handleShadow(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		_, _ = fmt.Sscanf(raw, "%d", &limit)
-	}
-	chatFilter := strings.TrimSpace(r.URL.Query().Get("chat_id"))
-
-	type shadowItem struct {
-		ID            int64     `json:"id"`
-		Channel       string    `json:"channel"`
-		ChatID        string    `json:"chatId"`
-		SenderID      string    `json:"senderId"`
-		TriggerReason string    `json:"triggerReason"`
-		InputSummary  string    `json:"inputSummary"`
-		DraftReply    string    `json:"draftReply"`
-		BubblesJSON   string    `json:"bubblesJson"`
-		ToolCallsJSON string    `json:"toolCallsJson"`
-		LatencyMS     int64     `json:"latencyMs"`
-		Skipped       bool      `json:"skipped"`
-		CreatedAt     time.Time `json:"createdAt"`
-	}
-
-	var items []shadowItem
-	if s.store != nil {
-		recs, err := s.store.ListShadowRecords(r.Context(), limit, chatFilter)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		items = make([]shadowItem, 0, len(recs))
-		for _, rec := range recs {
-			items = append(items, shadowItem{
-				ID:            rec.ID,
-				Channel:       rec.Channel,
-				ChatID:        rec.ChatID,
-				SenderID:      rec.SenderID,
-				TriggerReason: rec.TriggerReason,
-				InputSummary:  rec.InputSummary,
-				DraftReply:    rec.DraftReply,
-				BubblesJSON:   rec.BubblesJSON,
-				ToolCallsJSON: rec.ToolCallsJSON,
-				LatencyMS:     rec.LatencyMS,
-				Skipped:       rec.Skipped,
-				CreatedAt:     rec.CreatedAt,
-			})
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {

@@ -5,7 +5,7 @@ Guidance for coding agents working on **WeChat-Agent-Daemon** (`wxagd`).
 ## 1. Overview & Authoritative Docs
 
 - **Project**: Lightweight, self-hosted, single-admin personal WeChat Agent daemon in **Go** (unified `agent-wechat-native` v4 + `weixin_oc` channels, Agent CLI runtime via local MCP server, SQLite memory/scheduler, STT/TTS peripherals, embedded Chinese WebUI).
-- **Specs**: Read [docs/requirements.md](docs/requirements.md) (v1.3 — do not contradict Section 9 locked decisions without user approval), [docs/roadmap.md](docs/roadmap.md), and [docs/contracts.md](docs/contracts.md) before designing or implementing.
+- **Specs**: Read [docs/requirements.md](docs/requirements.md) (v1.4 — do not contradict Section 9 locked decisions without user approval), [docs/roadmap.md](docs/roadmap.md), and [docs/contracts.md](docs/contracts.md) before designing or implementing.
 - **Current Engine Scope**: Build **Antigravity (`agy`)** first (`internal/runtime/agy`). Keep `AgentRuntime` protocol-agnostic, and leave `codex` and `claude` adapters deferred until Stage 7.
 
 ## 2. Delivery Roadmap (Summary)
@@ -15,7 +15,7 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 - **Stage 0 (Prep) [Done]**: Verify real contracts for `agy` 1.5.32, `agent-wechat-native` v4.10.1, and `weixin_oc`.
 - **Stage 1 (P0) [Done]**: Config/validation, redacting structured logging, static cross-compile, SQLite core store, scoped memory (`global` / `admin_private` / `chat:<id>`, FTS5 + in-memory cosine + fallback).
 - **Stage 2 (P0) [Done]**: `AgentRuntime` + `agy` adapter (isolated `--app-data-dir`, long-lived sessions), two-profile security & hard denylist, nanobanana output bridge, local MCP server.
-- **Stage 3 (P0) [Done]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands, Shadow mode.
+- **Stage 3 (P0) [Done]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands.
 - **Stage 4 (P0) [Done]**: Embedded P0 WebUI (code ready; VPS rollout pending; external data cleanup handled outside this repo).
 - **Stage 5–6 (P1) [Next]**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), native sticker tools (Saved/packs/prepare via `agent-wechat-native`), group enhancements, full admin WebUI, backups/alerts.
 - **Stage 7 (Deferred)**: `codex` and `claude` runtime adapters & per-session CLI routing.
@@ -26,7 +26,7 @@ See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping
 ```text
 cmd/wxagd/                        # Main daemon entrypoint
 configs/                          # Config templates (*.example.*)
-docs/                            # Requirements v1.3, roadmap, and contracts
+docs/                            # Requirements v1.4, roadmap, and contracts
 internal/
   channel/{native,weixinoc}/      # Unified Channel adapters
   config/                         # Loading, validation, hot-reload
@@ -34,7 +34,7 @@ internal/
   mcp/                            # Local MCP server (WeChat, memory, voice, sticker, schedule)
   media/                          # STT/TTS HTTP clients & per-session media sandbox
   memory/                         # Scoped SQLite memory (Profile, FTS5, in-memory vectors)
-  pipeline/                       # ACL, wake/probability, debounce, STT, humanization, Shadow
+  pipeline/                       # ACL, wake/probability, debounce, STT, humanization
   runtime/{agy,codex,claude}/     # AgentRuntime + policy/prompt (agy active; codex/claude deferred)
   scheduler/                      # Daemon-owned SQLite cron/one-shot scheduler
   store/                          # Core SQLite state (cursors, dedupe, sessions, logs, audit)
@@ -58,7 +58,7 @@ scripts/  web/                    # Cross-build scripts & embedded WebUI assets
   - Enforce `global` / `admin_private` / `chat:<id>` memory scopes strictly in Go queries; fall back to pure FTS5 when Embedding is unavailable.
   - STT runs before debounce with placeholder fallback; TTS (`wechat_send_voice`) enforces 4 Go guardrails (char cap, sanitization, cooldown/daily cap, text fallback).
   - Humanization: `[SKIP]` silence, >250-char & admin technical split exemption, Markdown regex strip, max bubble cap, logarithmic delay.
-  - Reliability: persist cursors/`sync_buf` & dedupe IDs; serialize turns per chat; never blindly auto-retry non-idempotent sends; intercept all real sends in Shadow mode; persist schedules in `wxagd` SQLite.
+  - Reliability: persist cursors/`sync_buf` & dedupe IDs; serialize turns per chat; never blindly auto-retry non-idempotent sends; persist schedules in `wxagd` SQLite.
 
 ## 5. Coding & Verification Standards
 

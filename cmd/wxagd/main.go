@@ -64,8 +64,8 @@ func run() error {
 	cfg := cfgMgr.Get()
 
 	if *checkConfig {
-		fmt.Printf("config OK: %s (engine=%s, shadow=%v)\n",
-			*configPath, cfg.Runtime.DefaultEngine, cfg.Shadow.Enabled)
+		fmt.Printf("config OK: %s (engine=%s)\n",
+			*configPath, cfg.Runtime.DefaultEngine)
 		return nil
 	}
 
@@ -209,17 +209,7 @@ func run() error {
 	})
 	defer pipeEngine.Close()
 
-	chRegistry.SetOutboundGuards(pipeEngine.IsShadowChat, pipeEngine.IsPaused, func(chName, chatID, kind, summary string) {
-		_, _ = coreStore.RecordShadow(context.Background(), store.ShadowRecord{
-			Channel:       chName,
-			ChatID:        chatID,
-			SenderID:      "mcp_tool",
-			TriggerReason: "mcp_outbound_" + kind,
-			DraftReply:    summary,
-			BubblesJSON:   "[]",
-			ToolCallsJSON: "[]",
-		})
-	})
+	chRegistry.SetPauseGuard(pipeEngine.IsPaused)
 
 	for _, ch := range chRegistry.All() {
 		if startErr := ch.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
@@ -347,7 +337,6 @@ func run() error {
 		"mcp_url", mcpSrv.BaseURL(),
 		"webui_url", webuiURL,
 		"channels", len(chRegistry.All()),
-		"shadow", cfg.Shadow.Enabled,
 		"paused", pipeEngine.IsPaused(),
 		"db_path", cfg.Daemon.DBPath,
 		"memory_db_path", cfg.Daemon.MemoryDBPath,

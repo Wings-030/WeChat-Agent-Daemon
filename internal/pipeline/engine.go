@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -35,7 +34,7 @@ type Options struct {
 }
 
 // Engine orchestrates dedupe, STT, ACL/triggering, debounce, local commands,
-// per-chat serialization, runtime turns, humanization, and Shadow interception.
+// per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
 	cfgFn     func() *config.Config
 	store     *store.Store
@@ -129,38 +128,23 @@ func (e *Engine) SetPaused(v bool) {
 	e.paused.Store(v)
 }
 
-// IsShadowChat reports whether Shadow mode intercepts outbound sends for chatID.
-func (e *Engine) IsShadowChat(chatID string) bool {
-	cfg := e.cfgFn()
-	if cfg == nil {
-		return false
-	}
-	if cfg.Shadow.Enabled {
-		return true
-	}
-	return containsTrimmed(cfg.Shadow.ChatIDs, chatID)
-}
-
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
 type ProactiveRequest struct {
-	Channel      string `json:"channel"`
-	ChatID       string `json:"chatId"`
-	Prompt       string `json:"prompt"`
-	BypassShadow bool   `json:"bypassShadow"`
+	Channel string `json:"channel"`
+	ChatID  string `json:"chatId"`
+	Prompt  string `json:"prompt"`
 }
 
 // ProactiveResult summarizes the outcome of a manual proactive turn.
 type ProactiveResult struct {
-	SessionID         string   `json:"sessionId"`
-	DraftReply        string   `json:"draftReply"`
-	Bubbles           []string `json:"bubbles"`
-	Skipped           bool     `json:"skipped"`
-	ShadowIntercepted bool     `json:"shadowIntercepted"`
-	LatencyMS         int64    `json:"latencyMs"`
+	SessionID string   `json:"sessionId"`
+	Bubbles   []string `json:"bubbles"`
+	Skipped   bool     `json:"skipped"`
+	LatencyMS int64    `json:"latencyMs"`
 }
 
 // TriggerProactive executes a single manual proactive generation turn from WebUI
-// for the target channel and chat, applying humanization and Shadow rules.
+// for the target channel and chat, applying humanization rules.
 func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
 	if e.rt == nil {
 		return ProactiveResult{}, fmt.Errorf("pipeline: runtime is not configured")
@@ -259,33 +243,6 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	humanized := Humanize(res.Text, cfg.Pipeline, profile, e.randFloat)
 	latencyMS := time.Since(start).Milliseconds()
 
-	if !req.BypassShadow && e.IsShadowChat(chatID) {
-		if e.store != nil {
-			bubblesJSON, _ := json.Marshal(humanized.Bubbles)
-			toolsJSON, _ := json.Marshal(res.ToolCalls)
-			_, _ = e.store.RecordShadow(ctx, store.ShadowRecord{
-				Channel:       chName,
-				ChatID:        chatID,
-				SenderID:      "webui_admin",
-				TriggerReason: "proactive_manual",
-				InputSummary:  truncateRunes(prompt, 500),
-				DraftReply:    res.Text,
-				BubblesJSON:   string(bubblesJSON),
-				ToolCallsJSON: string(toolsJSON),
-				LatencyMS:     latencyMS,
-				Skipped:       humanized.Skipped,
-			})
-		}
-		return ProactiveResult{
-			SessionID:         res.SessionID,
-			DraftReply:        res.Text,
-			Bubbles:           humanized.Bubbles,
-			Skipped:           humanized.Skipped,
-			ShadowIntercepted: true,
-			LatencyMS:         latencyMS,
-		}, nil
-	}
-
 	if !humanized.Skipped {
 		if e.channels == nil {
 			return ProactiveResult{}, fmt.Errorf("pipeline: channel registry unavailable")
@@ -326,11 +283,10 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	}
 
 	return ProactiveResult{
-		SessionID:  res.SessionID,
-		DraftReply: res.Text,
-		Bubbles:    humanized.Bubbles,
-		Skipped:    humanized.Skipped,
-		LatencyMS:  latencyMS,
+		SessionID: res.SessionID,
+		Bubbles:   humanized.Bubbles,
+		Skipped:   humanized.Skipped,
+		LatencyMS: latencyMS,
 	}, nil
 }
 
@@ -422,7 +378,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 		reply := e.executeLocalCommand(ctx, ev, profile, cmd)
 		if reply != "" {
-			e.deliverControlReply(ctx, ev, cmd.Name, reply)
+			e.deliverControlReply(ctx, ev, reply)
 		}
 		return
 	}
@@ -452,13 +408,12 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		OccurredAt:  ev.OccurredAt,
 	}
 	meta := DebouncedBatch{
-		Channel:       ev.Channel,
-		ChatID:        ev.ChatID,
-		SenderID:      ev.SenderID,
-		SenderName:    ev.SenderName,
-		IsGroup:       ev.IsGroup,
-		Profile:       profile,
-		TriggerReason: trig.Reason,
+		Channel:    ev.Channel,
+		ChatID:     ev.ChatID,
+		SenderID:   ev.SenderID,
+		SenderName: ev.SenderName,
+		IsGroup:    ev.IsGroup,
+		Profile:    profile,
 	}
 	e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {
 		e.wg.Add(1)
@@ -512,23 +467,7 @@ func (e *Engine) transcribeVoiceIfNeeded(ctx context.Context, ev channel.Inbound
 	return ev
 }
 
-func (e *Engine) deliverControlReply(ctx context.Context, ev channel.InboundEvent, cmdName, reply string) {
-	if e.IsShadowChat(ev.ChatID) {
-		if e.store != nil {
-			bubblesJSON, _ := json.Marshal([]string{reply})
-			_, _ = e.store.RecordShadow(ctx, store.ShadowRecord{
-				Channel:       ev.Channel,
-				ChatID:        ev.ChatID,
-				SenderID:      ev.SenderID,
-				TriggerReason: "command:" + cmdName,
-				InputSummary:  ev.Text,
-				DraftReply:    reply,
-				BubblesJSON:   string(bubblesJSON),
-				ToolCallsJSON: "[]",
-			})
-		}
-		return
-	}
+func (e *Engine) deliverControlReply(ctx context.Context, ev channel.InboundEvent, reply string) {
 	if e.channels == nil {
 		return
 	}
@@ -565,7 +504,6 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 	chatLock.Lock()
 	defer chatLock.Unlock()
 
-	start := time.Now()
 	cfg := e.cfgFn()
 
 	userText, images := assembleBatchInput(batch)
@@ -658,27 +596,6 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 
 	humanized := Humanize(res.Text, cfg.Pipeline, batch.Profile, e.randFloat)
 
-	// Shadow mode intercepts ALL outbound sends and records full inspection details.
-	if e.IsShadowChat(batch.ChatID) {
-		if e.store != nil {
-			bubblesJSON, _ := json.Marshal(humanized.Bubbles)
-			toolsJSON, _ := json.Marshal(res.ToolCalls)
-			_, _ = e.store.RecordShadow(ctx, store.ShadowRecord{
-				Channel:       batch.Channel,
-				ChatID:        batch.ChatID,
-				SenderID:      batch.SenderID,
-				TriggerReason: batch.TriggerReason,
-				InputSummary:  truncateRunes(userText, 500),
-				DraftReply:    res.Text,
-				BubblesJSON:   string(bubblesJSON),
-				ToolCallsJSON: string(toolsJSON),
-				LatencyMS:     time.Since(start).Milliseconds(),
-				Skipped:       humanized.Skipped,
-			})
-		}
-		return
-	}
-
 	if humanized.Skipped || e.IsPaused() {
 		return
 	}
@@ -692,6 +609,9 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 	}
 
 	for i, bubble := range humanized.Bubbles {
+		if e.IsPaused() {
+			return
+		}
 		if i > 0 && humanized.Delays[i] > 0 {
 			_ = ch.SendTyping(ctx, batch.ChatID, true)
 			timer := time.NewTimer(humanized.Delays[i])
@@ -701,6 +621,9 @@ func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 				return
 			case <-timer.C:
 			}
+		}
+		if e.IsPaused() {
+			return
 		}
 		if _, sendErr := ch.SendText(ctx, mcp.SendTextRequest{
 			ChatID: batch.ChatID,
@@ -829,12 +752,4 @@ func (e *Engine) lockForChat(ch, chatID string) *sync.Mutex {
 		e.chatLocks[key] = m
 	}
 	return m
-}
-
-func truncateRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "..."
 }
