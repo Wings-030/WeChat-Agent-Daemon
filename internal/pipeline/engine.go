@@ -281,6 +281,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:          prefix + prompt,
+		RecoverText:   recoveryText(DebouncedBatch{AccountID: account, IsGroup: isGroup}, nil, nil, cfg.Pipeline, prefix+prompt),
 		MemoryContext: memCtx,
 	}, nil)
 	if err != nil {
@@ -685,8 +686,8 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 
 	promptText := userText
 	var through int64
+	var logs []store.ChatLog
 	if batch.IsGroup {
-		var logs []store.ChatLog
 		if e.store != nil {
 			since := time.Now().Add(-time.Duration(cfg.Pipeline.GroupContextMinutes) * time.Minute)
 			// Fetch room for the trigger and follow-ups without consuming the history limit.
@@ -785,6 +786,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:          promptText,
+		RecoverText:   recoveryText(*batch, lines, logs, cfg.Pipeline, userText),
 		Images:        images,
 		MemoryContext: memCtx,
 	}, nil)

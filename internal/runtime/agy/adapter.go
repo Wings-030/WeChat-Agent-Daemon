@@ -171,7 +171,10 @@ func (a *Adapter) RunTurn(
 				coldLogs = loadedLogs
 			}
 		}
-		if hist := runtime.FormatColdStartHistory(coldLogs); hist != "" {
+		if input.RecoverText != nil {
+			input.Text = input.RecoverText(coldLogs)
+			promptText = runtime.BuildTurnPrompt(input)
+		} else if hist := runtime.FormatColdStartHistory(coldLogs); hist != "" {
 			if promptText != "" {
 				promptText = "[恢复会话历史]\n" + hist + "\n\n" + promptText
 			} else {
