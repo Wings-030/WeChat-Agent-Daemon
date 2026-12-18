@@ -321,8 +321,16 @@
     return data;
   }
 
+  function stateLabel(key) {
+    return ({allowed:"已允许",denied:"已拦截",failed:"失败",partial:"部分完成",unknown:"结果待确认，请先查看微信",queued:"等待处理",running:"正在处理",succeeded:"执行成功",available:"可用",accepted:"渠道已受理",request_received:"等待你通过",request_sent:"等待对方通过"})[key] || key;
+  }
+  function seconds(v) {
+    const units = {h:3600,m:60,s:1,ms:.001,us:1e-6,"µs":1e-6,"μs":1e-6,ns:1e-9};
+    return Array.from(String(v).matchAll(/([\d.]+)([a-zµμ]+)/g)).reduce((n,[,value,unit]) => n+Number(value)*units[unit],0);
+  }
+
   const nativePanel = window.nativePanel({
-    post: adminPost, node, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
+    post: adminPost, node, stateLabel, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
@@ -989,7 +997,7 @@
         const info = node("div");
         info.append(node("h3", row.Name), node("p", row.Detail));
         item.append(node("time", new Date(row.When).toLocaleString("zh-CN")), info,
-          node("code", row.State, row.State === "denied" ? "error" : ""));
+          node("code", stateLabel(row.State), row.State === "denied" ? "error" : ""));
         if (forward) forward(info,row.nativeId);
         list.append(item);
       }
@@ -1546,6 +1554,7 @@
       renderKVEditor(field);
       return;
     }
+    if (field.dataset.unit && typeof v === "string" && /[a-z]/i.test(v)) v = Number((seconds(v)/Number(field.dataset.unit)).toPrecision(12));
     if (field.type === "checkbox") field.checked = String(v) === "true";
     else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
     if (field.id === "cfg-agy-model") syncModelControls();
@@ -1613,7 +1622,7 @@
 
   const notes = {
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
-    "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0s 关闭。",
+    "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0 关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
     "cfg-tts-enabled": "仅 Native 支持出站语音。启用后，待合成的文字会发送到配置的 TTS 服务。",
     "cfg-tts-base-url": "填写 Fish Audio 服务根地址，自动追加 /v1/tts。",
@@ -1833,6 +1842,7 @@
         const obj = path.reduce((o, k) => o[k], data.config);
         if (field.hasAttribute("data-pairs")) obj[key] = readPairs(field);
         else if (field.hasAttribute("data-list")) obj[key] = listItems(field);
+        else if (field.dataset.unit) obj[key] = (field.valueAsNumber * Number(field.dataset.unit)).toFixed(9) + "s";
         else if (field.type === "number") obj[key] = field.valueAsNumber;
         else if (field.hasAttribute("data-duration")) obj[key] = field.value.trim();
         else obj[key] = value(field);
