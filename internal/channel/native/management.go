@@ -77,6 +77,7 @@ var endpoints = map[string]endpoint{
 	"upload_avatar":   {"PUT", "profile/avatar", Admin, false, false, false},
 	"upload_cover":    {"PUT", "profile/cover", Admin, false, false, false},
 	"qr":              {"GET", "profile/qr-code", Admin, false, false, true},
+	"forward":         {"POST", "forwards", Read | Send, true, true, false},
 	"reset_qr":        {"POST", "profile/qr-code/reset", Admin, false, false, true},
 }
 
@@ -315,6 +316,8 @@ func (a *Adapter) pollManagement(ctx context.Context, op store.NativeOperation) 
 
 func (a *Adapter) prepareManagement(ctx context.Context, ep *endpoint, q ManagementRequest) (any, error) {
 	switch q.Action {
+	case "forward":
+		return a.prepareForward(ctx, ep, q)
 	case "contacts", "requests":
 		query := url.Values{"limit": {"100"}}
 		if q.Cursor != "" {
