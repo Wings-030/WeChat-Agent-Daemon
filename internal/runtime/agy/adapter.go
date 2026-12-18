@@ -32,7 +32,6 @@ type managedProc struct {
 	mcpKey       string
 	active       atomic.Pointer[runtime.SessionSpec]
 	client       *acpClient
-	profile      runtime.Profile
 	sessionID    string
 	cwd          string
 	modelID      string
@@ -128,20 +127,12 @@ func (a *Adapter) RunTurn(
 		defer cancel()
 	}
 
-	// A room has one public ACP session. Only the live permission callback
-	// receives the sender's elevated grant, never session storage or CLI flags.
+	// One ACP session per chat. Tool permissions come from the live permission
+	// callback, which only elevates the configured administrator ID.
 	turn := spec
-	if spec.Profile == runtime.ProfileAdminGroup {
-		if spec.Channel != "native" || !strings.HasSuffix(spec.ChatID, "@chatroom") || runtime.DetermineProfile(cfg.Admins, spec.Channel, spec.SenderID, true) != spec.Profile || spec.Valid == nil || !spec.Valid() || a.policy == nil {
-			return runtime.TurnResult{}, runtime.ErrPermissionDenied
-		}
-		spec.Profile = runtime.ProfileChatPublic
-	}
-	cwd := a.resolveCWD(cfg, spec.Profile)
-	if spec.Profile == runtime.ProfileChatPublic {
-		if err := os.MkdirAll(cwd, 0o750); err != nil {
-			return runtime.TurnResult{}, fmt.Errorf("agy: ensure sandbox cwd %q: %w", cwd, err)
-		}
+	cwd := a.resolveCWD(cfg)
+	if err := os.MkdirAll(cwd, 0o750); err != nil {
+		return runtime.TurnResult{}, fmt.Errorf("agy: ensure cwd %q: %w", cwd, err)
 	}
 
 	mp, err := a.ensureProcess(turnCtx, cfg, spec, cwd)
@@ -170,8 +161,8 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
-	if spec.SetOutputDir != nil && spec.Profile == runtime.ProfileChatPublic && isSafeSessionID(mp.sessionID) {
-		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir, "brain", mp.sessionID))
+	if spec.SetOutputDir != nil && isSafeSessionID(mp.sessionID) {
+		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", mp.sessionID))
 	}
 	promptText := runtime.BuildTurnPrompt(input)
 	if recovered {
@@ -268,7 +259,7 @@ func (a *Adapter) RunTurn(
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
 			Engine:         a.Name(),
-			Profile:        string(spec.Profile),
+			Profile:        string(sessionProfile(cfg, spec.Channel, spec.ChatID)),
 			AgentSessionID: mp.sessionID,
 			ModelID:        mp.modelID,
 			PromptHash:     promptDigest(spec.SystemPrompt),
@@ -298,15 +289,11 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 	lock.Lock()
 	defer lock.Unlock()
 
-	var (
-		sessionID string
-		profile   runtime.Profile
-	)
+	var sessionID string
 
 	if a.store != nil {
 		if cs, err := a.store.GetChatSession(ctx, channel, chatID); err == nil {
 			sessionID = cs.AgentSessionID
-			profile = runtime.Profile(cs.Profile)
 		}
 	}
 
@@ -319,9 +306,6 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 	if mp != nil {
 		if sessionID == "" {
 			sessionID = mp.sessionID
-		}
-		if profile == "" {
-			profile = mp.profile
 		}
 		if mp.sessionID != "" && mp.client.IsAlive() {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -338,7 +322,7 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 	}
 
 	if isSafeSessionID(sessionID) {
-		a.cleanSessionCache(cfg, profile, sessionID)
+		a.cleanSessionCache(cfg, sessionID)
 	}
 	return nil
 }
@@ -387,7 +371,7 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 
 	a.procMu.Lock()
 	existing := a.processes[key]
-	reusable := existing != nil && existing.profile == spec.Profile && existing.client.IsAlive() && (existing.mcpKey != "") == (spec.BindMCP != nil)
+	reusable := existing != nil && existing.client.IsAlive() && (existing.mcpKey != "") == (spec.BindMCP != nil)
 	if reusable {
 		existing.busy = true
 	}
@@ -400,20 +384,18 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 		a.evictProcess(spec.Channel, spec.ChatID, existing)
 	}
 
-	args := buildCLIArgs(cfg.Runtime.Agy, spec.Profile)
-	if spec.Profile == runtime.ProfileChatPublic {
-		geminiDataDir := filepath.Join(cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir)
-		_ = os.MkdirAll(geminiDataDir, 0o750)
-	}
+	args := buildCLIArgs(cfg.Runtime.Agy)
+	geminiDataDir := filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir)
+	_ = os.MkdirAll(geminiDataDir, 0o750)
 
-	mp := &managedProc{profile: spec.Profile, cwd: cwd, lastUsed: time.Now().UTC(), busy: true}
+	mp := &managedProc{cwd: cwd, lastUsed: time.Now().UTC(), busy: true}
 	permCallback := func(permCtx context.Context, params PermissionParams) bool {
 		spec := mp.active.Load()
 		if spec == nil || (spec.Valid != nil && !spec.Valid()) {
 			return false
 		}
 		if a.policy == nil {
-			return spec.Profile == runtime.ProfileAdminPrivate
+			return spec.Profile == runtime.ProfileAdmin
 		}
 		dec := a.policy.Evaluate(permCtx, runtime.PermissionRequest{
 			Channel:         spec.Channel,
@@ -460,7 +442,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 
 	if a.store != nil {
 		if cs, getErr := a.store.GetChatSession(ctx, spec.Channel, spec.ChatID); getErr == nil {
-			if cs.Engine == a.Name() && cs.Profile == string(spec.Profile) && strings.TrimSpace(cs.AgentSessionID) != "" {
+			if cs.Engine == a.Name() && cs.Profile == string(sessionProfile(cfg, spec.Channel, spec.ChatID)) && strings.TrimSpace(cs.AgentSessionID) != "" {
 				loadErr := mp.client.SessionLoad(ctx, cs.AgentSessionID, cwd, spec.MCPServers)
 				if loadErr == nil {
 					mp.sessionID = cs.AgentSessionID
@@ -507,7 +489,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
 			Engine:         a.Name(),
-			Profile:        string(spec.Profile),
+			Profile:        string(sessionProfile(cfg, spec.Channel, spec.ChatID)),
 			AgentSessionID: sid,
 			ModelID:        mp.modelID,
 			PromptHash:     promptDigest(spec.SystemPrompt),
@@ -597,65 +579,40 @@ func (a *Adapter) isClosed() bool {
 	return a.closed
 }
 
-func (a *Adapter) resolveCWD(cfg *config.Config, profile runtime.Profile) string {
-	if profile == runtime.ProfileAdminPrivate {
-		if strings.TrimSpace(cfg.Runtime.Agy.AdminCWD) != "" {
-			return cfg.Runtime.Agy.AdminCWD
-		}
-		return "."
+func (a *Adapter) resolveCWD(cfg *config.Config) string {
+	if cwd := strings.TrimSpace(cfg.Runtime.Agy.CWD); cwd != "" {
+		return cwd
 	}
-	return cfg.Runtime.Agy.PublicSandboxCWD
+	return "."
 }
 
-func (a *Adapter) cleanSessionCache(cfg *config.Config, profile runtime.Profile, sessionID string) {
-	type dirPair struct {
-		geminiDir  string
-		appDataDir string
+// cleanSessionCache removes the on-disk cache for one session in the single
+// agy account directory used by every chat.
+func (a *Adapter) cleanSessionCache(cfg *config.Config, sessionID string) {
+	geminiDir := strings.TrimSpace(cfg.Runtime.Agy.GeminiDir)
+	appDataDir := strings.TrimSpace(cfg.Runtime.Agy.AppDataDir)
+	if geminiDir == "" || appDataDir == "" {
+		return
 	}
-	var dirs []dirPair
-	switch profile {
-	case runtime.ProfileAdminPrivate:
-		dirs = append(dirs, dirPair{cfg.Runtime.Agy.AdminGeminiDir, cfg.Runtime.Agy.AdminAppDataDir})
-	case runtime.ProfileChatPublic:
-		dirs = append(dirs, dirPair{cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir})
-	default:
-		dirs = append(dirs,
-			dirPair{cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.PublicAppDataDir},
-			dirPair{cfg.Runtime.Agy.AdminGeminiDir, cfg.Runtime.Agy.AdminAppDataDir},
-		)
+	base := filepath.Join(geminiDir, appDataDir)
+	convDB := filepath.Join(base, "conversations", sessionID+".db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(convDB + suffix)
 	}
-
-	for _, d := range dirs {
-		if strings.TrimSpace(d.geminiDir) == "" || strings.TrimSpace(d.appDataDir) == "" {
-			continue
-		}
-		base := filepath.Join(d.geminiDir, d.appDataDir)
-		convDB := filepath.Join(base, "conversations", sessionID+".db")
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			_ = os.Remove(convDB + suffix)
-		}
-		brainDir := filepath.Join(base, "brain", sessionID)
-		_ = os.RemoveAll(brainDir)
-	}
+	brainDir := filepath.Join(base, "brain", sessionID)
+	_ = os.RemoveAll(brainDir)
 }
 
-func buildCLIArgs(agyCfg config.AgyConfig, profile runtime.Profile) []string {
-	if profile == runtime.ProfileAdminPrivate {
-		return []string{
-			"acp",
-			"--stdio",
-			"--gemini-dir", agyCfg.AdminGeminiDir,
-			"--app-data-dir", agyCfg.AdminAppDataDir,
-			"--include-default-customizations=true",
-			"--dangerously-skip-permissions",
-		}
-	}
+// buildCLIArgs launches agy against the single account directory. Every tool
+// call is gated by the live permission callback (administrator ID = full
+// access, everyone else = restricted), never by separate logins.
+func buildCLIArgs(agyCfg config.AgyConfig) []string {
 	return []string{
 		"acp",
 		"--stdio",
-		"--gemini-dir", agyCfg.PublicGeminiDir,
-		"--app-data-dir", agyCfg.PublicAppDataDir,
-		"--include-default-customizations=false",
+		"--gemini-dir", agyCfg.GeminiDir,
+		"--app-data-dir", agyCfg.AppDataDir,
+		"--include-default-customizations=true",
 	}
 }
 
@@ -688,4 +645,10 @@ func mergeToolCallUpdate(list []runtime.ToolCallSummary, upd runtime.ToolCallSum
 		}
 	}
 	return append(list, upd)
+}
+
+// sessionProfile is the chat-level profile stored with the agy session. Tool
+// permissions for each turn still come from the live sender via mp.active.
+func sessionProfile(cfg *config.Config, channel, chatID string) runtime.Profile {
+	return runtime.DetermineProfile(cfg.Admins, channel, chatID, strings.HasSuffix(chatID, "@chatroom"))
 }

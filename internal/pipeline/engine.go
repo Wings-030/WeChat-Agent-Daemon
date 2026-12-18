@@ -171,7 +171,7 @@ type ProactiveResult struct {
 // admin_private turns. It travels with the user message so profile updates do
 // not change the stable system prompt hash.
 func (e *Engine) adminProfileContext(ctx context.Context, profile runtime.Profile) string {
-	if e.memory == nil || profile != runtime.ProfileAdminPrivate {
+	if e.memory == nil || profile != runtime.ProfileAdmin {
 		return ""
 	}
 	prof, err := e.memory.GetProfile(ctx)
@@ -211,7 +211,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		}
 		id, ok := channelAccount(current, chName)
 		return enabled && ok && id == account && binding.Err() == nil && ctx.Err() == nil &&
-			runtime.DetermineProfile(current.Admins, chName, chatID, isGroup) == profile && (chName != "weixinoc" || profile == runtime.ProfileAdminPrivate)
+			runtime.DetermineProfile(current.Admins, chName, chatID, isGroup) == profile && (chName != "weixinoc" || profile == runtime.ProfileAdmin)
 	}
 	if e.channels == nil || !valid() {
 		return ProactiveResult{}, errors.New("渠道不可用或没有发言权限")
@@ -614,7 +614,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// A probabilistic interjection or always-follow rule is not a management request.
-	if profile == runtime.ProfileAdminGroup {
+	if profile.IsAdmin() && ev.IsGroup {
 		meta.passive = !ev.MentionsSelf && trig.Reason != "group_prefix"
 	}
 	item.Text = trig.CleanText
@@ -726,9 +726,6 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		}
 	}
 	turnProfile := batch.Profile
-	if batch.passive {
-		turnProfile = runtime.ProfileChatPublic
-	}
 	lines, images, audio := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
 	if strings.TrimSpace(userText) == "" && len(images) == 0 && len(audio) == 0 {

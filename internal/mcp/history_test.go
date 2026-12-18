@@ -28,7 +28,7 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	s := NewServer(ServerOptions{State: db, Memory: mem, Config: func() *config.Config { return cfg }})
 	chat := "g@chatroom"
 	a := memory.Audience{Window: memory.Window("native", "a", chat), Group: true, Person: "alice", Source: "gone", Text: "我喜欢抹茶"}
-	b := SessionBinding{Channel: "native", ChatID: chat, SenderID: "alice", Profile: runtime.ProfileChatPublic, Valid: func() bool { return true }, Audience: &a, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{Channel: "native", ChatID: chat, SenderID: "alice", Profile: runtime.ProfilePublic, Valid: func() bool { return true }, Audience: &a, Capabilities: DefaultP0Capabilities()}
 	at := time.Now().Truncate(time.Second)
 	add := func(account, group, text string) {
 		if _, err := db.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: "native", ChatID: group, SenderName: "alice", MessageID: text, Content: text, OccurredAt: at, Direction: "incoming", Recalled: text == "recalled"}); err != nil {

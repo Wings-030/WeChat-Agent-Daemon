@@ -16,15 +16,15 @@ func TestAdminProfileContextOnlyForAdminPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{memory: ms}
-	if got := e.adminProfileContext(t.Context(), runtime.ProfileAdminPrivate); got != "prefers brief replies" {
+	if got := e.adminProfileContext(t.Context(), runtime.ProfileAdmin); got != "prefers brief replies" {
 		t.Fatalf("unexpected admin profile context: %q", got)
 	}
-	for _, profile := range []runtime.Profile{runtime.ProfileChatPublic, runtime.ProfileAdminGroup} {
+	for _, profile := range []runtime.Profile{runtime.ProfilePublic} {
 		if got := e.adminProfileContext(t.Context(), profile); got != "" {
 			t.Fatalf("profile %s leaked admin profile context: %q", profile, got)
 		}
 	}
-	if got := (&Engine{}).adminProfileContext(t.Context(), runtime.ProfileAdminPrivate); got != "" {
+	if got := (&Engine{}).adminProfileContext(t.Context(), runtime.ProfileAdmin); got != "" {
 		t.Fatalf("missing memory store returned %q", got)
 	}
 }

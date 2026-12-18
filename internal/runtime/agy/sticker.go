@@ -19,7 +19,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return item, e
 	}
 	defer os.RemoveAll(cwd)
-	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy, runtime.ProfileChatPublic), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
 	if e != nil {
 		return item, e
 	}
@@ -29,7 +29,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return item, e
 	}
 	if isSafeSessionID(sid) {
-		defer a.cleanSessionCache(cfg, runtime.ProfileChatPublic, sid)
+		defer a.cleanSessionCache(cfg, sid)
 	}
 	defer client.SessionClose(ctx, sid)
 	if model != "" {

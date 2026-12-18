@@ -49,7 +49,7 @@ func run() error {
 	checkConfig := flag.Bool("check-config", false, "validate configuration and exit")
 	showVersion := flag.Bool("version", false, "print build version and exit")
 	smokePrompt := flag.String("smoke-prompt", "", "run a single isolated agy smoke turn and exit")
-	smokeProfile := flag.String("smoke-profile", string(runtime.ProfileChatPublic), "capability profile for -smoke-prompt (chat_public|admin_private)")
+	smokeProfile := flag.String("smoke-profile", string(runtime.ProfilePublic), "capability profile for -smoke-prompt (chat_public|admin_private)")
 	smokeChat := flag.String("smoke-chat", "smoke-test-chat", "chat ID for -smoke-prompt")
 	smokeModel := flag.String("smoke-model", "", "override model ID for -smoke-prompt (defaults to runtime.agy.default_model)")
 	preview := flag.Bool("preview", false, "run isolated WebUI test preview mode with seeded demo data")
@@ -102,7 +102,6 @@ func run() error {
 	for _, dir := range []string{
 		cfg.Daemon.DataDir,
 		cfg.Daemon.MediaSandboxDir,
-		cfg.Runtime.Agy.PublicSandboxCWD,
 	} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("ensure runtime directory %q: %w", dir, err)
@@ -431,9 +430,9 @@ func runSmokeTurn(
 	chatID string,
 	modelOverride string,
 ) error {
-	profile := runtime.ProfileChatPublic
-	if strings.TrimSpace(rawProfile) == string(runtime.ProfileAdminPrivate) {
-		profile = runtime.ProfileAdminPrivate
+	profile := runtime.ProfilePublic
+	if strings.TrimSpace(rawProfile) == string(runtime.ProfileAdmin) {
+		profile = runtime.ProfileAdmin
 	}
 
 	modelID := strings.TrimSpace(modelOverride)
@@ -451,7 +450,7 @@ func runSmokeTurn(
 		return fmt.Errorf("load memory profile: %w", err)
 	}
 	adminProfile := ""
-	if profile == runtime.ProfileAdminPrivate {
+	if profile == runtime.ProfileAdmin {
 		adminProfile = strings.TrimSpace(memProfile.Content)
 	}
 

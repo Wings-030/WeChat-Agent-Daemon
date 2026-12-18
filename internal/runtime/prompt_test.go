@@ -7,7 +7,7 @@ import (
 )
 
 func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
-	for _, profile := range []Profile{ProfileChatPublic, ProfileAdminPrivate} {
+	for _, profile := range []Profile{ProfilePublic, ProfileAdmin} {
 		prompt := BuildSystemPrompt("persona", profile)
 		for _, want := range []string{
 			"[Tool use]",
@@ -32,13 +32,13 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 			}
 		}
 	}
-	if got := BuildSystemPrompt("persona", ProfileAdminPrivate); !strings.Contains(got, "[Session mode: admin_private]") {
+	if got := BuildSystemPrompt("persona", ProfileAdmin); !strings.Contains(got, "[Session mode: admin]") {
 		t.Fatalf("missing admin profile block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", ProfileChatPublic); !strings.Contains(got, "[Session mode: chat_public]") {
+	if got := BuildSystemPrompt("persona", ProfilePublic); !strings.Contains(got, "[Session mode: public]") {
 		t.Fatalf("missing public profile block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", ProfileAdminPrivate); strings.Contains(got, "[Admin profile]") || strings.Contains(got, "[Turn notes]") {
+	if got := BuildSystemPrompt("persona", ProfileAdmin); strings.Contains(got, "[Admin profile]") || strings.Contains(got, "[Turn notes]") {
 		t.Fatalf("dynamic per-turn context leaked into stable system prompt: %s", got)
 	}
 }

@@ -130,12 +130,9 @@ type AgyConfig struct {
 	ChatModels           map[string]string `yaml:"chat_models"`
 	BinaryPath           string            `yaml:"binary_path"`
 	DefaultModel         string            `yaml:"default_model"`
-	PublicGeminiDir      string            `yaml:"public_gemini_dir"`
-	PublicAppDataDir     string            `yaml:"public_app_data_dir"`
-	PublicSandboxCWD     string            `yaml:"public_sandbox_cwd"`
-	AdminGeminiDir       string            `yaml:"admin_gemini_dir"`
-	AdminAppDataDir      string            `yaml:"admin_app_data_dir"`
-	AdminCWD             string            `yaml:"admin_cwd"`
+	GeminiDir            string            `yaml:"gemini_dir"`
+	AppDataDir           string            `yaml:"app_data_dir"`
+	CWD                  string            `yaml:"cwd"`
 	ImageOutputAllowlist []string          `yaml:"image_output_allowlist"`
 }
 
@@ -146,7 +143,6 @@ type PersonaConfig struct {
 
 // SecurityConfig defines rate limits and host-enforced credential denylist patterns.
 type SecurityConfig struct {
-	ScheduleChats             []string `yaml:"schedule_chats"`
 	PublicRateLimitPerMin     int      `yaml:"public_rate_limit_per_min"`
 	ImageGenRateLimitPerHour  int      `yaml:"image_gen_rate_limit_per_hour"`
 	CredentialDenylistPattern []string `yaml:"credential_denylist_patterns"`
@@ -295,12 +291,11 @@ func Default() *Config {
 			IdleProcessTTL:        Duration(15 * time.Minute),
 			ColdStartHistoryLimit: 20,
 			Agy: AgyConfig{
-				BinaryPath:       "/root/.local/bin/agy",
-				DefaultModel:     "gemini-4-neon-high",
-				PublicAppDataDir: "wxagd-public",
-				AdminGeminiDir:   "/root/.gemini",
-				AdminAppDataDir:  "antigravity-cli",
-				AdminCWD:         "/root",
+				BinaryPath:   "/root/.local/bin/agy",
+				DefaultModel: "gemini-4-neon-high",
+				GeminiDir:    "/root/.gemini",
+				AppDataDir:   "antigravity-cli",
+				CWD:          "/root",
 			},
 		},
 		Security: SecurityConfig{
@@ -376,15 +371,9 @@ func (c *Config) ApplyDefaults() {
 	if strings.TrimSpace(c.Daemon.MediaSandboxDir) == "" {
 		c.Daemon.MediaSandboxDir = filepath.Join(dataDir, "media-sandbox")
 	}
-	if strings.TrimSpace(c.Runtime.Agy.PublicGeminiDir) == "" {
-		c.Runtime.Agy.PublicGeminiDir = filepath.Join(dataDir, "agy-public-gemini")
-	}
-	if strings.TrimSpace(c.Runtime.Agy.PublicSandboxCWD) == "" {
-		c.Runtime.Agy.PublicSandboxCWD = filepath.Join(dataDir, "sandbox-empty")
-	}
 	// Resolve paths before the CLI switches into its isolated working directory.
 	agy := &c.Runtime.Agy
-	paths := []*string{&agy.PublicGeminiDir, &agy.AdminGeminiDir, &agy.PublicSandboxCWD, &agy.AdminCWD, &c.Daemon.MediaSandboxDir}
+	paths := []*string{&agy.GeminiDir, &agy.CWD, &c.Daemon.MediaSandboxDir}
 	for i := range agy.ImageOutputAllowlist {
 		paths = append(paths, &agy.ImageOutputAllowlist[i])
 	}
@@ -538,33 +527,11 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(agy.BinaryPath) == "" {
 		errs = append(errs, errors.New("runtime.agy.binary_path must not be empty"))
 	}
-	pubApp := strings.TrimSpace(agy.PublicAppDataDir)
-	admApp := strings.TrimSpace(agy.AdminAppDataDir)
-	pubGem := strings.TrimSpace(agy.PublicGeminiDir)
-	admGem := strings.TrimSpace(agy.AdminGeminiDir)
-	if pubApp == "" {
-		errs = append(errs, errors.New("runtime.agy.public_app_data_dir must not be empty"))
+	if strings.TrimSpace(agy.GeminiDir) == "" {
+		errs = append(errs, errors.New("runtime.agy.gemini_dir must not be empty"))
 	}
-	if admApp == "" {
-		errs = append(errs, errors.New("runtime.agy.admin_app_data_dir must not be empty"))
-	}
-	if pubGem == "" {
-		errs = append(errs, errors.New("runtime.agy.public_gemini_dir must not be empty"))
-	}
-	if admGem == "" {
-		errs = append(errs, errors.New("runtime.agy.admin_gemini_dir must not be empty"))
-	}
-	if strings.TrimSpace(agy.PublicSandboxCWD) == "" {
-		errs = append(errs, errors.New("runtime.agy.public_sandbox_cwd must not be empty"))
-	}
-	if pubApp == "antigravity-cli" {
-		errs = append(errs, errors.New("runtime.agy.public_app_data_dir must not be \"antigravity-cli\" to avoid polluting interactive /resume"))
-	}
-	if pubApp != "" && admApp != "" && pubApp == admApp {
-		errs = append(errs, errors.New("runtime.agy.public_app_data_dir and admin_app_data_dir must be distinct"))
-	}
-	if pubGem != "" && admGem != "" && filepath.Clean(pubGem) == filepath.Clean(admGem) {
-		errs = append(errs, errors.New("runtime.agy.public_gemini_dir and admin_gemini_dir must be distinct"))
+	if strings.TrimSpace(agy.AppDataDir) == "" {
+		errs = append(errs, errors.New("runtime.agy.app_data_dir must not be empty"))
 	}
 
 	switch c.Access.DMMode {

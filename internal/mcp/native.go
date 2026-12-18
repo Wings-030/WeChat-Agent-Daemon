@@ -33,7 +33,7 @@ func nativeTools(b SessionBinding) []toolDefinition {
 		tools = append(tools, sendTools(b)...)
 	}
 	if b.Capabilities.ReadMessages {
-		admin := b.Profile == runtime.ProfileAdminPrivate
+		admin := b.Profile == runtime.ProfileAdmin
 		add := func(name, desc, key string) {
 			props := map[string]any{}
 			var required []string

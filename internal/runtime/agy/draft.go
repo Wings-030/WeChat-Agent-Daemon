@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 // Draft never binds a chat session, MCP server or outbound delivery hooks.
@@ -16,7 +15,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 		return "", e
 	}
 	defer os.RemoveAll(cwd)
-	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy, runtime.ProfileChatPublic), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
 	if e != nil {
 		return "", e
 	}
@@ -26,7 +25,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 		return "", e
 	}
 	if isSafeSessionID(sid) {
-		defer a.cleanSessionCache(cfg, runtime.ProfileChatPublic, sid)
+		defer a.cleanSessionCache(cfg, sid)
 	}
 	defer client.SessionClose(ctx, sid)
 	if model != "" {

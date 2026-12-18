@@ -121,27 +121,27 @@ func TestHumanizePipelineRules(t *testing.T) {
 	cfg.StripTrailingPeriod = true
 
 	// 1. [SKIP] silence
-	if out := Humanize(" [SKIP] ", cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 }); !out.Skipped || len(out.Bubbles) != 0 {
+	if out := Humanize(" [SKIP] ", cfg, runtime.ProfilePublic, func() float64 { return 0.5 }); !out.Skipped || len(out.Bubbles) != 0 {
 		t.Fatalf("expected [SKIP] skipped, got %+v", out)
 	}
 
 	// 2. >250 char exemption
 	longText := strings.Repeat("今天天气真不错", 40) // 280 runes
-	longOut := Humanize(longText, cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 })
+	longOut := Humanize(longText, cfg, runtime.ProfilePublic, func() float64 { return 0.5 })
 	if len(longOut.Bubbles) != 1 || longOut.Bubbles[0] != longText {
 		t.Fatalf("expected long text sent as single intact bubble, got %d bubbles", len(longOut.Bubbles))
 	}
 
 	// 3. Admin technical output exemption preserves markdown code fence
 	tech := "巡检结果如下：\n```bash\ndf -h\n```"
-	techOut := Humanize(tech, cfg, runtime.ProfileAdminPrivate, func() float64 { return 0.5 })
+	techOut := Humanize(tech, cfg, runtime.ProfileAdmin, func() float64 { return 0.5 })
 	if len(techOut.Bubbles) != 1 || !strings.Contains(techOut.Bubbles[0], "```bash") {
 		t.Fatalf("expected admin technical output preserved intact, got %+v", techOut)
 	}
 
 	// 4. Markdown strip + max bubble cap (4) + trailing period strip + logarithmic delay bounds
 	raw := "## 标题\n**第一句**。`第二句`！- 第三句？第四句！第五句。第六句。"
-	out := Humanize(raw, cfg, runtime.ProfileChatPublic, func() float64 { return 0.5 })
+	out := Humanize(raw, cfg, runtime.ProfilePublic, func() float64 { return 0.5 })
 	if out.Skipped || len(out.Bubbles) != 4 {
 		t.Fatalf("expected 4 capped bubbles, got %+v", out)
 	}
@@ -486,28 +486,28 @@ func TestACLProbabilityReplyAndCooldown(t *testing.T) {
 	}
 
 	// First roll 0.1 < 0.3 triggers probability reply.
-	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); !res.Allowed || res.Reason != "group_probability" {
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfilePublic); !res.Allowed || res.Reason != "group_probability" {
 		t.Fatalf("expected group_probability hit, got %+v", res)
 	}
 	// Second roll within 3m cooldown must be skipped even with low roll.
 	now = now.Add(1 * time.Minute)
-	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); res.Allowed {
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfilePublic); res.Allowed {
 		t.Fatalf("expected cooldown to suppress probability reply, got %+v", res)
 	}
 	// After cooldown expires, roll 0.5 >= 0.3 skips; roll 0.2 < 0.3 triggers again.
 	now = now.Add(3 * time.Minute)
 	roll = 0.5
-	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); res.Allowed {
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfilePublic); res.Allowed {
 		t.Fatalf("expected roll >= probability to skip, got %+v", res)
 	}
 	roll = 0.2
-	if res := acl.CheckAdmission(cfg, ev, runtime.ProfileChatPublic); !res.Allowed || res.Reason != "group_probability" {
+	if res := acl.CheckAdmission(cfg, ev, runtime.ProfilePublic); !res.Allowed || res.Reason != "group_probability" {
 		t.Fatalf("expected probability hit after cooldown, got %+v", res)
 	}
 	// Group outside allowed_groups never triggers probability reply.
 	evOther := ev
 	evOther.ChatID = "other@chatroom"
-	if res := acl.CheckAdmission(cfg, evOther, runtime.ProfileChatPublic); res.Allowed {
+	if res := acl.CheckAdmission(cfg, evOther, runtime.ProfilePublic); res.Allowed {
 		t.Fatalf("expected unlisted group denied probability reply, got %+v", res)
 	}
 }
@@ -630,7 +630,7 @@ func TestQueuedAccessChangesAndReset(t *testing.T) {
 			for _, p := range e.debouncer.pending {
 				b = p.batch
 			}
-			if len(b.Items) != 1 || b.Profile != runtime.ProfileAdminPrivate {
+			if len(b.Items) != 1 || b.Profile != runtime.ProfileAdmin {
 				t.Fatal("no admin batch")
 			}
 			switch op {

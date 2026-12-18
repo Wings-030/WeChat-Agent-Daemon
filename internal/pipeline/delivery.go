@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
 	}
-	if spec.Channel == "native" && d.ch != nil && spec.Profile != runtime.ProfileAdminGroup {
+	if spec.Channel == "native" && d.ch != nil {
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
 			p, _, err := e.store.StickerPolicy(ctx, account, d.chat)
@@ -189,7 +190,7 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 
 func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, profile runtime.Profile) (HumanizedOutput, error) {
 	d.seal()
-	if profile == runtime.ProfileAdminGroup {
+	if profile.IsAdmin() && strings.HasSuffix(d.chat, "@chatroom") {
 		redacted := logging.NewSecretRegistry(d.e.cfgFn().Secrets()...).Redact(res.Text)
 		if redacted != res.Text || !memory.SafeInput(res.Text) {
 			res.Text = "结果含敏感信息，已隐藏。请通过管理员私聊查询详情。"
