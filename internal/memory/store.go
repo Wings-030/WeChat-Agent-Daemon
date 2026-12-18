@@ -171,6 +171,10 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS identities(channel TEXT,account TEXT,user TEXT,chat TEXT,alias TEXT,person TEXT,seen INTEGER,PRIMARY KEY(channel,account,user,chat,alias))`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := s.loadVectorCache(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

@@ -387,6 +387,12 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		return
 	}
 	if !ev.Logged {
+		if e.memory != nil {
+			i := memory.Identity{Channel: ev.Channel, Account: ev.AccountID, User: ev.SenderID}
+			if err := e.memory.Observe(ctx, i, person(cfg, i), ev.ChatID, ev.SenderName); err != nil {
+				e.logger.Warn("identity observation failed", "error", err)
+			}
+		}
 		if !e.IsPaused() && e.channels != nil {
 			if ch, ok := e.channels.Get(ev.Channel); ok {
 				if resolver, ok := ch.(channel.MediaResolver); ok {
