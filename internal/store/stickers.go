@@ -100,6 +100,32 @@ func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) 
 		return err
 	}
 	defer tx.Rollback()
+	// Compare IDs with the previous snapshot before marking missing rows.
+	// A first empty snapshot has no saved rows to serve as a baseline.
+	if len(items) == 0 {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO sticker_settings(account,settings) VALUES(?,'{"Synced":true}')
+ ON CONFLICT(account) DO UPDATE SET settings=json_set(settings,'$.Synced',1)`, account); err != nil {
+			return err
+		}
+	} else {
+		ids := make([]string, len(items))
+		for i, item := range items {
+			ids[i] = item.ID
+		}
+		data, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_jobs(account,id,kind,state)
+ SELECT p.account,j.value,'describe','waiting'
+ FROM sticker_settings p JOIN json_each(?) j
+ LEFT JOIN saved_stickers s ON s.account=p.account AND s.id=j.value
+ WHERE p.account=? AND json_extract(p.settings,'$.AutoAnalyze')=1
+ AND (json_extract(p.settings,'$.Synced')=1 OR EXISTS(SELECT 1 FROM saved_stickers WHERE account=p.account))
+ AND (s.id IS NULL OR s.removed=1) AND COALESCE(json_extract(s.annotation,'$.Description'),'')=''`, string(data), account); err != nil {
+			return err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, "UPDATE saved_stickers SET removed=1 WHERE account=?", account); err != nil {
 		return err
 	}
@@ -116,11 +142,6 @@ func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) 
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM sticker_vectors WHERE account=? AND id IN(SELECT id FROM saved_stickers WHERE account=? AND removed=1)`, account, account); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_jobs(account,id,kind,state)
- SELECT s.account,s.id,'describe','waiting' FROM saved_stickers s JOIN sticker_settings p USING(account)
- WHERE s.account=? AND s.removed=0 AND json_extract(p.settings,'$.AutoAnalyze')=1 AND COALESCE(json_extract(s.annotation,'$.Description'),'')=''`, account); err != nil {
 		return err
 	}
 	return tx.Commit()
