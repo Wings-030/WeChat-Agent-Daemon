@@ -29,7 +29,7 @@ WeChat Agent Daemon 是一款可在 Linux 上自行部署的微信 AI 助手，�
 - **Antigravity CLI**（`agy`）负责运行 AI 助手。请确认可以在终端直接运行 `agy`。
 - **Agent WeChat**（`wx`）通过 Native 渠道接入微信好友和群聊。请按照[上游安装指南](https://thisnick.github.io/agent-wechat/start/install/)安装。如果服务已经运行，保持现状即可。首次使用可执行 `wx daemon install` 启动服务。
 
-还需要 Git、Go 1.27.4 或更高版本、`flock` 和 systemd 用户服务。
+还需要 Git、Go 1.27.4 或更高版本（只在编译机器上需要）、`flock` 和 systemd 用户服务。
 
 ## 在 Linux 上安装
 
@@ -40,6 +40,109 @@ cd WeChat-Agent-Daemon
 ```
 
 安装脚本会编译程序、根据[配置模板](configs/config.example.yaml)生成配置，并启动用户服务。脚本会为当前用户启用 linger，让服务随系统启动，退出终端后也能继续运行。首次安装时两个微信渠道均关闭。
+
+如果服务器没有 Go 工具链，或者你想在别的机器上编译好再上传，请改用[手动部署预编译二进制](#手动部署预编译二进制)。
+
+## 手动部署预编译二进制
+
+如果服务器没有 Go 工具链，或者你想在别的机器上编译一次再复制过去，可以按下面的步骤操作。示例以 x86-64 Linux 服务器和普通部署用户为例，请把 `user@SERVER` 和 `/home/user` 换成实际值。
+
+### 1. 编译二进制
+
+在有 Go 1.27.4 或更高版本的机器上，于仓库根目录执行：
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -ldflags "-s -w -X main.version=prebuilt -X main.commit=$(git rev-parse --short HEAD) -X main.buildTime=$(date -u +%FT%TZ)" \
+  -o dist/wxagd-linux-amd64 ./cmd/wxagd
+```
+
+在 Windows PowerShell 中可以直接使用仓库里的脚本，它会设置目标平台和构建信息：
+
+```powershell
+./scripts/build-linux.ps1 -Output dist/wxagd-linux-amd64
+```
+
+产物是关闭 CGO 的静态二进制。记录它的 SHA-256，上传后核对：`sha256sum dist/wxagd-linux-amd64`（PowerShell：`Get-FileHash dist/wxagd-linux-amd64 -Algorithm SHA256`）。
+
+### 2. 上传文件
+
+先在服务器上创建安装目录：
+
+```bash
+ssh user@SERVER 'mkdir -p ~/.local/share/wxagd/current/data ~/.config/systemd/user'
+```
+
+从编译机上传二进制、配置模板和用户服务单元：
+
+```bash
+scp dist/wxagd-linux-amd64 user@SERVER:/home/user/.local/share/wxagd/current/wxagd
+scp configs/config.example.yaml user@SERVER:/home/user/.local/share/wxagd/current/config.yaml
+scp scripts/wxagd.service user@SERVER:/home/user/.config/systemd/user/wxagd.service
+```
+
+然后在服务器上设置权限：
+
+```bash
+chmod 755 ~/.local/share/wxagd/current/wxagd
+chmod 600 ~/.local/share/wxagd/current/config.yaml ~/.config/systemd/user/wxagd.service
+```
+
+安装目录是 `~/.local/share/wxagd/current`，SQLite 数据库和媒体文件放在其中的 `data/`。运行服务不需要仓库源码，仓库只在编译和更新时使用。
+
+### 3. 配置
+
+编辑 `~/.local/share/wxagd/current/config.yaml`（模板见 [configs/config.example.yaml](configs/config.example.yaml)）。至少确认以下项目：
+
+- `runtime.agy.binary_path`：部署用户能执行的 `agy` 绝对路径（例如 `/home/user/.local/bin/agy`）；同时设置 `runtime.agy.default_model`。
+- `webui.listen_addr`：默认 `127.0.0.1:8765`。保持只监听本机，通过 SSH 隧道访问。
+- `channels.native.enabled` 与 `channels.native.account_id`：Agent WeChat 已登录时可以启用并填写账号；也可以先保持关闭，首次连接时在控制台启用。`base_url` 默认 `http://127.0.0.1:6174`。
+- `admins.native_ids`：管理员本人的微信 ID；`access.dm_whitelist`、`access.group_whitelist` 和 `access.group_mode` 控制哪些私聊和群聊会收到回复。
+
+Native 凭据：当 `channels.native.token` 为空且 `base_url` 是 `http://127.0.0.1:6174` 时，wxagd 会读取部署用户的 `<data dir>/api-token`：设置了 `$AGENT_WECHAT_DATA_DIR` 就用 `$AGENT_WECHAT_DATA_DIR/api-token`，否则用 `$XDG_DATA_HOME/agent-wechat/api-token`（默认 `~/.local/share/agent-wechat/api-token`）。如果 Agent WeChat 使用了自定义数据目录或 token 位置（例如容器把 token 挂载到了别处），可以把 token 填到 `channels.native.token`，或者在用户服务单元里加一行环境变量：
+
+```ini
+[Service]
+Environment="AGENT_WECHAT_DATA_DIR=/absolute/path/to/agent-wechat-data"
+```
+
+这个目录里需要有名为 `api-token` 的文件；如果 token 文件叫别的名字或放在别处，请改用 `channels.native.token`。配置文件和单元文件只应让部署用户可读。
+
+### 4. 校验并启动
+
+在服务器上以部署用户执行：
+
+```bash
+cd ~/.local/share/wxagd/current
+./wxagd -version
+./wxagd -check-config -config config.yaml
+loginctl enable-linger "$USER"   # 可能需要 sudo；让用户服务随系统启动
+systemctl --user daemon-reload
+systemctl --user enable --now wxagd.service
+systemctl --user status wxagd.service --no-pager
+journalctl --user -u wxagd.service -n 50 --no-pager
+```
+
+看到 `config OK` 后再启动服务。服务默认监听 `127.0.0.1:8765`（WebUI）和 `127.0.0.1:8766`（MCP）。在本机检查控制台：`curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/` 应输出 `200`。之后按[首次使用](#首次使用)登录 agy、接入微信并设置管理员。
+
+### 5. 更新与回滚
+
+有新版本时重新编译，只替换二进制，保留 `config.yaml` 和 `data/`：
+
+```bash
+systemctl --user stop wxagd.service
+cp ~/.local/share/wxagd/current/wxagd ~/.local/share/wxagd/current/wxagd.previous
+# 把新的二进制上传到 ~/.local/share/wxagd/current/wxagd
+cd ~/.local/share/wxagd/current && ./wxagd -check-config -config config.yaml
+systemctl --user start wxagd.service
+systemctl --user is-active wxagd.service
+```
+
+如果启动或健康检查失败，用 `wxagd.previous` 恢复后重新启动。升级前请备份 `current/`（至少 `current/data` 和 `config.yaml`）。如果服务器上有仓库源码，也可以直接运行 `./update.sh`，它会自动编译、备份、执行启动检查并在失败时回滚。
+
+### 无桌面环境的 agy 登录注意
+
+两个 `agy` 配置都要分别登录（见[首次使用](#首次使用)）。`agy` 检测到 SSH 会话时会把 token 存在文件里；systemd 用户服务既没有 SSH 会话，也没有桌面 keyring。登录后请确认每个 profile 的 app-data 目录里都有当前格式的 `antigravity-oauth-token`。如果只在服务里出现模型刷新或额度显示“未登录”，而 SSH 里 `agy models` 正常，请对这个 profile 重新执行登录命令（或把同一账号刚登录生成的 `antigravity-oauth-token` 放进该 app-data 目录）；旧版 `antigravity-oauth-token-unified` 可能不会被读取。
 
 ## 首次使用
 

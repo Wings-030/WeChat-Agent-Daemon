@@ -29,7 +29,7 @@ Install both tools yourself before running the installer. Use the same regular L
 - **Antigravity CLI** (`agy`) runs the AI assistant. Make sure `agy` is on your PATH.
 - **Agent WeChat** (`wx`) provides the Native connection for friends and groups. Follow the [Linux installation guide](https://thisnick.github.io/agent-wechat/start/install/). If the daemon is already running, keep it running. Otherwise, start it with `wx daemon install`.
 
-You also need Git, Go 1.27.4 or later, `flock` and a systemd user session.
+You also need Git, Go 1.27.4 or later (only on the machine that builds), `flock` and a systemd user session.
 
 ## Install on Linux
 
@@ -40,6 +40,109 @@ cd WeChat-Agent-Daemon
 ```
 
 The installer builds the app, creates a [configuration](configs/config.example.yaml) and starts a user service. It enables lingering so the service starts at boot and keeps running after logout. Both WeChat connections start disabled.
+
+If the server has no Go toolchain, or you prefer to build on another machine, use [Deploy a prebuilt binary](#deploy-a-prebuilt-binary) instead.
+
+## Deploy a prebuilt binary
+
+Use this route when the server has no Go toolchain or you want to build once and copy the result. The examples assume an x86-64 Linux server and a regular deployment user; replace `user@SERVER` and `/home/user` with your own values.
+
+### 1. Build the binary
+
+On a machine with Go 1.27.4 or later, run this from the repository root:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -ldflags "-s -w -X main.version=prebuilt -X main.commit=$(git rev-parse --short HEAD) -X main.buildTime=$(date -u +%FT%TZ)" \
+  -o dist/wxagd-linux-amd64 ./cmd/wxagd
+```
+
+On Windows PowerShell, the included script sets the target platform and build metadata for you:
+
+```powershell
+./scripts/build-linux.ps1 -Output dist/wxagd-linux-amd64
+```
+
+The result is a static binary with CGO disabled. Record its SHA-256 so you can compare it after upload: `sha256sum dist/wxagd-linux-amd64` (PowerShell: `Get-FileHash dist/wxagd-linux-amd64 -Algorithm SHA256`).
+
+### 2. Upload the files
+
+Create the installation directories on the server:
+
+```bash
+ssh user@SERVER 'mkdir -p ~/.local/share/wxagd/current/data ~/.config/systemd/user'
+```
+
+Copy the binary, the configuration template and the user unit from the build machine:
+
+```bash
+scp dist/wxagd-linux-amd64 user@SERVER:/home/user/.local/share/wxagd/current/wxagd
+scp configs/config.example.yaml user@SERVER:/home/user/.local/share/wxagd/current/config.yaml
+scp scripts/wxagd.service user@SERVER:/home/user/.config/systemd/user/wxagd.service
+```
+
+Then set permissions on the server:
+
+```bash
+chmod 755 ~/.local/share/wxagd/current/wxagd
+chmod 600 ~/.local/share/wxagd/current/config.yaml ~/.config/systemd/user/wxagd.service
+```
+
+The installation lives in `~/.local/share/wxagd/current`; its `data/` directory holds the SQLite databases and media files. Running the service does not need the repository checkout, which is only used for building and updating.
+
+### 3. Configure
+
+Edit `~/.local/share/wxagd/current/config.yaml` (template: [configs/config.example.yaml](configs/config.example.yaml)). Check at least these settings:
+
+- `runtime.agy.binary_path`: the absolute path of `agy` that the deployment user can run (for example `/home/user/.local/bin/agy`); also set `runtime.agy.default_model`.
+- `webui.listen_addr`: defaults to `127.0.0.1:8765`. Keep it on loopback and access it through an SSH tunnel.
+- `channels.native.enabled` and `channels.native.account_id`: enable and set the account once Agent WeChat is signed in, or leave the channel disabled and enable it from the console during the first connection. `base_url` defaults to `http://127.0.0.1:6174`.
+- `admins.native_ids`: the administrator's own WeChat ID; `access.dm_whitelist`, `access.group_whitelist` and `access.group_mode` control which private chats and groups get replies.
+
+Native credentials: when `channels.native.token` is empty and `base_url` is `http://127.0.0.1:6174`, wxagd reads `<data dir>/api-token` for the deployment user: `$AGENT_WECHAT_DATA_DIR/api-token` if set, otherwise `$XDG_DATA_HOME/agent-wechat/api-token` (default `~/.local/share/agent-wechat/api-token`). If Agent WeChat uses a custom data directory or token location (for example a container that mounts the token elsewhere), either put the token in `channels.native.token`, or add an environment line to the user unit:
+
+```ini
+[Service]
+Environment="AGENT_WECHAT_DATA_DIR=/absolute/path/to/agent-wechat-data"
+```
+
+That directory must contain a file named `api-token`. If the token file has another name or lives elsewhere, set `channels.native.token` instead. Keep the configuration file and the unit readable only by the deployment user.
+
+### 4. Validate and start
+
+Run these commands on the server as the deployment user:
+
+```bash
+cd ~/.local/share/wxagd/current
+./wxagd -version
+./wxagd -check-config -config config.yaml
+loginctl enable-linger "$USER"   # may require sudo; starts the user manager at boot
+systemctl --user daemon-reload
+systemctl --user enable --now wxagd.service
+systemctl --user status wxagd.service --no-pager
+journalctl --user -u wxagd.service -n 50 --no-pager
+```
+
+Wait for `config OK` before starting the service. The service listens on `127.0.0.1:8765` (WebUI) and `127.0.0.1:8766` (MCP). Check the console locally: `curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/` should print `200`. Then complete [First connection](#first-connection) to sign in to agy, connect WeChat and set the administrator.
+
+### 5. Update and roll back
+
+When a new version is ready, build it again and replace only the binary; keep `config.yaml` and `data/` in place:
+
+```bash
+systemctl --user stop wxagd.service
+cp ~/.local/share/wxagd/current/wxagd ~/.local/share/wxagd/current/wxagd.previous
+# upload the new binary to ~/.local/share/wxagd/current/wxagd
+cd ~/.local/share/wxagd/current && ./wxagd -check-config -config config.yaml
+systemctl --user start wxagd.service
+systemctl --user is-active wxagd.service
+```
+
+If startup or the health check fails, restore `wxagd.previous` and start the service again. Back up `current/` (at least `current/data` and `config.yaml`) before changing versions. If the repository is checked out on the server, `./update.sh` performs the build, backup, startup check and automatic rollback for you.
+
+### agy login on a headless server
+
+Both `agy` profiles must be signed in separately (see [First connection](#first-connection)). `agy` stores its token in a file when it detects an SSH session; a systemd user service has neither an SSH session nor a desktop keyring. After signing in, make sure each profile's app-data directory contains the current `antigravity-oauth-token` file. If model refresh or quota reports "not logged in" only inside the service while `agy models` works in your SSH shell, run the login command again for that profile (or copy the current `antigravity-oauth-token` generated by a fresh login of the same account into that app-data directory); the older `antigravity-oauth-token-unified` file may not be read.
 
 ## First connection
 
