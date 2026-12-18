@@ -53,6 +53,7 @@ type Memory struct {
 
 // SaveRequest specifies parameters for saving an atomic memory.
 type SaveRequest struct {
+	Evidence   *Evidence
 	Scope      string
 	Category   string
 	Content    string
@@ -456,7 +457,22 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if e := req.Evidence; e != nil {
+		if e.Source != "" {
+			var blocked bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM forgotten WHERE window=? AND source_id=?)`, e.Window, e.Source).Scan(&blocked); err != nil {
+				return Memory{}, err
+			}
+			if blocked {
+				return Memory{}, ErrScopeForbidden
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, e.Person, e.Window, e.Source, e.Level, e.Kind, e.Other, e.Confidence, e.Previous, e.Expires, e.Pinned); err != nil {
+			return Memory{}, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
+
 INSERT INTO memories (
 	id, scope, category, content, search_tokens, importance,
 	embedding, embedding_model, embedding_dim, source, created_at_ms, updated_at_ms
