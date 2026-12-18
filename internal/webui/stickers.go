@@ -11,7 +11,7 @@ import (
 
 type frequentStickerView struct {
 	ID, Caption, Category string
-	Total, MaxChat, Chats int
+	Total                 int
 }
 
 func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q native.ManagementRequest) {
@@ -98,7 +98,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 			}
 			frequent = append(frequent, frequentStickerView{
 				ID: item.ID, Caption: item.Caption, Category: item.Category,
-				Total: f.Total, MaxChat: f.MaxChat, Chats: f.Chats,
+				Total: f.Total,
 			})
 		}
 		embeddingReady := cfg.Enabled && strings.TrimSpace(cfg.BaseURL) != "" &&

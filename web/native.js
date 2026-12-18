@@ -75,7 +75,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
         const wall=node("div","","frequent-wall");
         for (const x of frequent||[]) {
           const card=node("div","","frequent-card"), thumb=node("div","","frequent-thumb"), caption=x.Caption||x.Category||"未命名表情";
-          card.title=[caption,"最近 "+settings.Days+" 天出现 "+x.Total+" 次",x.MaxChat>1?"单聊天最多 "+x.MaxChat+" 次":""].filter(Boolean).join(" · ");
+          card.title=caption+" · 最近 "+settings.Days+" 天累计出现 "+x.Total+" 次";
           card.append(thumb,node("strong",caption),node("small","最近 "+settings.Days+" 天 "+x.Total+" 次"));
           call("sticker_preview",{id:x.ID}).then(img=>{
             if (thumb.isConnected) thumb.replaceChildren(img);
@@ -106,7 +106,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
         const fields={}, advanced=node("details","","sticker-advanced");
         advanced.append(node("summary","高级规则"));
         if (preview) advanced.append(node("p","本地预览：只展示示例数据，后台任务不会运行。","sticker-advanced-note"));
-        for (const [k,title] of Object.entries({AutoSave:"启用自动收藏",Days:"统计最近几天",Global:"所有聊天合计达到几次",PerChat:"同一个聊天里达到几次",Daily:"每天最多自动收藏几个",Exclude:"永不自动收藏的表情（内容哈希，逗号分隔）",AutoAnalyze:"收藏后自动让 AI 写描述并生成检索数据",Paused:"暂停 AI 分析",Model:"识图模型",Concurrency:"同时分析几个表情（1–3）"})) {
+        for (const [k,title] of Object.entries({AutoSave:"启用自动收藏",Days:"统计最近几天",Global:"累计出现多少次自动收藏（私聊和群聊合计）",Daily:"每天最多自动收藏几个",Exclude:"永不自动收藏的表情（内容哈希，逗号分隔）",AutoAnalyze:"收藏后自动让 AI 写描述并生成检索数据",Paused:"暂停 AI 分析",Model:"识图模型",Concurrency:"同时分析几个表情（1–3）"})) {
           if (k==="Model" && typeof modelPicker==="function") {
             const el=node("input"); el.type="hidden";
             const picker=modelPicker(settings[k]||"",id=>{el.value=id;});
