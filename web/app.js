@@ -1607,9 +1607,18 @@
   for (const btn of categories) btn.onclick = () => selectGroup(Number(btn.dataset.group));
   search.oninput = displayGroups;
 
+  const intervals = [$("cfg-delay-min"), $("cfg-delay-max")];
+  $("speed").onchange = () => {
+    const values = $("speed").value.split(",");
+    intervals.forEach((f,i) => { f.value = values[i]; validate(f); });
+    updateForm();
+  };
   function updateForm() {
     const changed = dirty();
     const locked = saving || reading || !baseline.size;
+    const times = intervals.map(f => Number(f.value)).join(",");
+    $("speed").value = [...$("speed").options].some(o => o.value === times) ? times : "";
+    $("speed").disabled = locked;
     for (const f of fields) {
       f.closest(".row").classList.toggle("changed", changed.includes(f));
       f.disabled = locked;
