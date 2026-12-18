@@ -67,9 +67,6 @@ func FormatColdStartHistory(logs []store.ChatLog) string {
 func BuildTurnPrompt(input PromptInput) string {
 	var sections []string
 
-	if inc := strings.TrimSpace(input.IncrementalContext); inc != "" {
-		sections = append(sections, "[近期未回复群聊上下文]\n"+inc)
-	}
 	if mem := strings.TrimSpace(input.MemoryContext); mem != "" {
 		sections = append(sections, "[相关长期记忆]\n"+mem)
 	}

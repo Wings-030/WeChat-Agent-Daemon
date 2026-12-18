@@ -86,10 +86,9 @@ type SessionSpec struct {
 
 // PromptInput provides the user turn text, attachments, and injected contexts.
 type PromptInput struct {
-	Text               string
-	Images             []ImageInput
-	IncrementalContext string
-	MemoryContext      string
+	Text          string
+	Images        []ImageInput
+	MemoryContext string
 }
 
 // ToolCallSummary captures tool execution and policy decision details for audit.

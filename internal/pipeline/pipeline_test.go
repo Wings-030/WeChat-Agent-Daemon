@@ -318,7 +318,7 @@ func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 	}
 
 	turns := rt.Turns()
-	if len(turns) != 1 || !strings.Contains(turns[0].IncrementalContext, "小明: 今晚去吃拉面吗") {
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "小明: 今晚去吃拉面吗") {
 		t.Fatalf("expected incremental group context injected, got %+v", turns)
 	}
 	if got := ch.Sent(); len(got) != 2 || got[0].QuoteMessageID != "g2" || got[1].QuoteMessageID != "" || !strings.Contains(got[1].Text, "你们聊啥呢") {

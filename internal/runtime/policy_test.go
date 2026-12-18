@@ -222,11 +222,10 @@ func TestPromptHelpersOmitEmptySections(t *testing.T) {
 		t.Fatalf("expected no empty context blocks, got %q", turn)
 	}
 	fullTurn := BuildTurnPrompt(PromptInput{
-		IncrementalContext: "Bob: check",
-		MemoryContext:      "- [global/fact] likes tea",
-		Text:               "reply",
+		MemoryContext: "- [global/fact] likes tea",
+		Text:          "reply",
 	})
-	if !strings.Contains(fullTurn, "[近期未回复群聊上下文]") || !strings.Contains(fullTurn, "[相关长期记忆]") {
+	if !strings.Contains(fullTurn, "reply") || !strings.Contains(fullTurn, "[相关长期记忆]") {
 		t.Fatalf("expected both context headers, got %q", fullTurn)
 	}
 }
