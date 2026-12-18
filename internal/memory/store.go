@@ -850,6 +850,29 @@ LIMIT ?`, limit)
 	return out, nil
 }
 
+// Count returns the total number of atomic memories stored.
+func (s *Store) Count(ctx context.Context) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM memories`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("memory: count: %w", err)
+	}
+	return n, nil
+}
+
+// Exists reports whether a memory with exact scope and content already exists.
+func (s *Store) Exists(ctx context.Context, scope, content string) (bool, error) {
+	var exists int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM memories WHERE scope = ? AND content = ? LIMIT 1`,
+		scope, strings.TrimSpace(content)).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("memory: check exists: %w", err)
+	}
+	return true, nil
+}
+
 // FormatContextBlock formats retrieved memories for prompt injection.
 // Returns an empty string when hits is empty (no empty placeholder block).
 func FormatContextBlock(hits []SearchHit) string {

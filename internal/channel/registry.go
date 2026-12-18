@@ -49,6 +49,13 @@ func (r *Registry) Register(ch Channel) {
 	r.mu.Unlock()
 }
 
+// Unregister removes a Channel adapter by name.
+func (r *Registry) Unregister(name string) {
+	r.mu.Lock()
+	delete(r.channels, name)
+	r.mu.Unlock()
+}
+
 // Get returns a registered Channel by name.
 func (r *Registry) Get(name string) (Channel, bool) {
 	r.mu.RLock()

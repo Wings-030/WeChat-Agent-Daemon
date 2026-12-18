@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/runtime/agy"
 	"wechat-agent-daemon/internal/store"
+	"wechat-agent-daemon/internal/webui"
 )
 
 var (
@@ -52,6 +54,8 @@ func run() error {
 		fmt.Printf("wxagd %s (commit %s, built %s)\n", version, commit, buildTime)
 		return nil
 	}
+
+	startedAt := time.Now().UTC()
 
 	cfgMgr, err := config.NewManager(*configPath)
 	if err != nil {
@@ -123,24 +127,32 @@ func run() error {
 		AutoCleanup:        true,
 	})
 
-	chRegistry := channel.NewRegistry()
-	isSmoke := strings.TrimSpace(*smokePrompt) != ""
+	var (
+		chMu       sync.Mutex
+		nativeCh   *native.Adapter
+		weixinocCh *weixinoc.Adapter
+		chRegistry = channel.NewRegistry()
+		isSmoke    = strings.TrimSpace(*smokePrompt) != ""
+	)
+
 	if !isSmoke {
 		if cfg.Channels.Native.Enabled {
-			chRegistry.Register(native.New(native.Options{
+			nativeCh = native.New(native.Options{
 				Config:  cfg.Channels.Native,
 				Store:   coreStore,
 				Sandbox: sandbox,
 				Logger:  logger.With("component", "channel.native"),
-			}))
+			})
+			chRegistry.Register(nativeCh)
 		}
 		if cfg.Channels.WeixinOC.Enabled {
-			chRegistry.Register(weixinoc.New(weixinoc.Options{
+			weixinocCh = weixinoc.New(weixinoc.Options{
 				Config:  cfg.Channels.WeixinOC,
 				Store:   coreStore,
 				Sandbox: sandbox,
 				Logger:  logger.With("component", "channel.weixinoc"),
-			}))
+			})
+			chRegistry.Register(weixinocCh)
 		}
 	}
 
@@ -213,11 +225,92 @@ func run() error {
 		if startErr := ch.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
 			return fmt.Errorf("start channel %s: %w", ch.Name(), startErr)
 		}
-		defer func(c channel.Channel) {
-			if closeErr := c.Close(); closeErr != nil {
-				logger.Error("close channel failed", "channel", c.Name(), "error", closeErr)
+	}
+	defer func() {
+		chMu.Lock()
+		n, oc := nativeCh, weixinocCh
+		chMu.Unlock()
+		if n != nil {
+			_ = n.Close()
+		}
+		if oc != nil {
+			_ = oc.Close()
+		}
+	}()
+
+	toggleWeixinOC := func(_ context.Context, enabled bool) error {
+		next := *cfgMgr.Get()
+		next.Channels.WeixinOC.Enabled = enabled
+		saved, saveErr := cfgMgr.SaveAndReload(&next)
+		if saveErr != nil {
+			return saveErr
+		}
+
+		chMu.Lock()
+		defer chMu.Unlock()
+		if !enabled {
+			if weixinocCh != nil {
+				_ = weixinocCh.Close()
+				weixinocCh = nil
 			}
-		}(ch)
+			chRegistry.Unregister("weixinoc")
+			return nil
+		}
+		if weixinocCh != nil {
+			_ = weixinocCh.Close()
+		}
+		oc := weixinoc.New(weixinoc.Options{
+			Config:  saved.Channels.WeixinOC,
+			Store:   coreStore,
+			Sandbox: sandbox,
+			Logger:  logger.With("component", "channel.weixinoc"),
+		})
+		if startErr := oc.Start(ctx, pipeEngine.HandleEvent); startErr != nil {
+			return startErr
+		}
+		weixinocCh = oc
+		chRegistry.Register(oc)
+		return nil
+	}
+
+	var webSrv *webui.Server
+	if cfg.WebUI.Enabled {
+		webSrv = webui.NewServer(webui.Options{
+			ListenAddr:    cfg.WebUI.ListenAddr,
+			AdminToken:    cfg.WebUI.AdminToken,
+			Version:       version,
+			StartedAt:     startedAt,
+			ConfigManager: cfgMgr,
+			Store:         coreStore,
+			Memory:        memStore,
+			Pipeline:      pipeEngine,
+			Channels:      chRegistry,
+			NativeAdapter: func() *native.Adapter {
+				chMu.Lock()
+				defer chMu.Unlock()
+				return nativeCh
+			},
+			WeixinOCGetter: func() *weixinoc.Adapter {
+				chMu.Lock()
+				defer chMu.Unlock()
+				return weixinocCh
+			},
+			ToggleWeixinOC: toggleWeixinOC,
+			Logger:         logger.With("component", "webui"),
+		})
+		if err := webSrv.Start(ctx); err != nil {
+			return fmt.Errorf("start webui server: %w", err)
+		}
+		defer func() {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if closeErr := webSrv.Close(shutCtx); closeErr != nil {
+				logger.Error("close webui server failed", "error", closeErr)
+			}
+		}()
+		if webSrv.TokenWasGenerated() {
+			logger.Warn("webui.admin_token is empty; generated an ephemeral session secret — configure webui.admin_token in config.yaml to sign in")
+		}
 	}
 
 	go sandbox.StartCleanupLoop(ctx, 30*time.Minute, 24*time.Hour)
@@ -236,14 +329,23 @@ func run() error {
 			next.Security.EffectiveCredentialDenylist(),
 			next.Security.ImageGenRateLimitPerHour,
 		)
+		if webSrv != nil {
+			webSrv.UpdateAdminToken(next.WebUI.AdminToken)
+		}
 	})
 
 	go cfgMgr.Watch(ctx, 5*time.Second, logger)
+
+	webuiURL := ""
+	if webSrv != nil {
+		webuiURL = webSrv.BaseURL()
+	}
 
 	logger.Info("wxagd daemon started",
 		"version", version,
 		"engine", agyAdapter.Name(),
 		"mcp_url", mcpSrv.BaseURL(),
+		"webui_url", webuiURL,
 		"channels", len(chRegistry.All()),
 		"shadow", cfg.Shadow.Enabled,
 		"paused", pipeEngine.IsPaused(),

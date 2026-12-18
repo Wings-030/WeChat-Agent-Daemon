@@ -141,6 +141,199 @@ func (e *Engine) IsShadowChat(chatID string) bool {
 	return containsTrimmed(cfg.Shadow.ChatIDs, chatID)
 }
 
+// ProactiveRequest configures a manual WebUI-triggered proactive turn.
+type ProactiveRequest struct {
+	Channel      string `json:"channel"`
+	ChatID       string `json:"chatId"`
+	Prompt       string `json:"prompt"`
+	BypassShadow bool   `json:"bypassShadow"`
+}
+
+// ProactiveResult summarizes the outcome of a manual proactive turn.
+type ProactiveResult struct {
+	SessionID         string   `json:"sessionId"`
+	DraftReply        string   `json:"draftReply"`
+	Bubbles           []string `json:"bubbles"`
+	Skipped           bool     `json:"skipped"`
+	ShadowIntercepted bool     `json:"shadowIntercepted"`
+	LatencyMS         int64    `json:"latencyMs"`
+}
+
+// TriggerProactive executes a single manual proactive generation turn from WebUI
+// for the target channel and chat, applying humanization and Shadow rules.
+func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
+	if e.rt == nil {
+		return ProactiveResult{}, fmt.Errorf("pipeline: runtime is not configured")
+	}
+	chName := strings.TrimSpace(req.Channel)
+	chatID := strings.TrimSpace(req.ChatID)
+	prompt := strings.TrimSpace(req.Prompt)
+	if chName == "" || chatID == "" || prompt == "" {
+		return ProactiveResult{}, fmt.Errorf("pipeline: channel, chatId, and prompt are required")
+	}
+
+	select {
+	case e.sem <- struct{}{}:
+		defer func() { <-e.sem }()
+	case <-ctx.Done():
+		return ProactiveResult{}, ctx.Err()
+	}
+
+	chatLock := e.lockForChat(chName, chatID)
+	chatLock.Lock()
+	defer chatLock.Unlock()
+
+	start := time.Now()
+	cfg := e.cfgFn()
+	isGroup := strings.HasSuffix(chatID, "@chatroom")
+	profile := runtime.DetermineProfile(cfg.Admins, chName, chatID, isGroup)
+
+	var (
+		memProfile memory.Profile
+		memCtx     string
+	)
+	if e.memory != nil {
+		if p, err := e.memory.GetProfile(ctx); err == nil {
+			memProfile = p
+		}
+		access := memory.PublicChatAccess(chatID)
+		if profile == runtime.ProfileAdminPrivate {
+			access = memory.AdminPrivateAccess(chatID)
+		}
+		if resp, err := e.memory.Search(ctx, access, memory.SearchRequest{Query: prompt, Limit: 5}); err == nil {
+			memCtx = memory.FormatContextBlock(resp.Hits)
+		}
+	}
+
+	sandboxDir := ""
+	if e.sandbox != nil {
+		if d, err := e.sandbox.ChatDir(chName, chatID); err == nil {
+			sandboxDir = d
+		}
+	}
+
+	var mcpServers []runtime.MCPServerSpec
+	if e.mcpSrv != nil {
+		caps := mcp.DefaultP0Capabilities()
+		if e.channels != nil {
+			if _, ok := e.channels.Get(chName); ok {
+				caps = e.channels.Capabilities(chName)
+			}
+		}
+		tok, mcpURL, err := e.mcpSrv.RegisterSession(mcp.SessionBinding{
+			Channel:         chName,
+			ChatID:          chatID,
+			SenderID:        "webui_admin",
+			Profile:         profile,
+			MediaSandboxDir: sandboxDir,
+			Capabilities:    caps,
+		})
+		if err == nil {
+			defer e.mcpSrv.UnregisterSession(tok)
+			mcpServers = append(mcpServers, runtime.MCPServerSpec{
+				Name: "wxagd",
+				URL:  mcpURL,
+			})
+		}
+	}
+
+	spec := runtime.SessionSpec{
+		Channel:         chName,
+		ChatID:          chatID,
+		SenderID:        "webui_admin",
+		Profile:         profile,
+		ModelID:         cfg.Runtime.Agy.DefaultModel,
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
+		MediaSandboxDir: sandboxDir,
+		MCPServers:      mcpServers,
+	}
+
+	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
+		Text:          "[管理员手动主动发言指令]\n" + prompt,
+		MemoryContext: memCtx,
+	}, nil)
+	if err != nil {
+		return ProactiveResult{}, err
+	}
+
+	humanized := Humanize(res.Text, cfg.Pipeline, profile, e.randFloat)
+	latencyMS := time.Since(start).Milliseconds()
+
+	if !req.BypassShadow && e.IsShadowChat(chatID) {
+		if e.store != nil {
+			bubblesJSON, _ := json.Marshal(humanized.Bubbles)
+			toolsJSON, _ := json.Marshal(res.ToolCalls)
+			_, _ = e.store.RecordShadow(ctx, store.ShadowRecord{
+				Channel:       chName,
+				ChatID:        chatID,
+				SenderID:      "webui_admin",
+				TriggerReason: "proactive_manual",
+				InputSummary:  truncateRunes(prompt, 500),
+				DraftReply:    res.Text,
+				BubblesJSON:   string(bubblesJSON),
+				ToolCallsJSON: string(toolsJSON),
+				LatencyMS:     latencyMS,
+				Skipped:       humanized.Skipped,
+			})
+		}
+		return ProactiveResult{
+			SessionID:         res.SessionID,
+			DraftReply:        res.Text,
+			Bubbles:           humanized.Bubbles,
+			Skipped:           humanized.Skipped,
+			ShadowIntercepted: true,
+			LatencyMS:         latencyMS,
+		}, nil
+	}
+
+	if !humanized.Skipped {
+		if e.channels == nil {
+			return ProactiveResult{}, fmt.Errorf("pipeline: channel registry unavailable")
+		}
+		ch, ok := e.channels.Get(chName)
+		if !ok {
+			return ProactiveResult{}, fmt.Errorf("pipeline: channel %q is not enabled", chName)
+		}
+		for i, bubble := range humanized.Bubbles {
+			if i > 0 && humanized.Delays[i] > 0 {
+				timer := time.NewTimer(humanized.Delays[i])
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ProactiveResult{}, ctx.Err()
+				case <-timer.C:
+				}
+			}
+			if _, sendErr := ch.SendText(ctx, mcp.SendTextRequest{
+				ChatID: chatID,
+				Text:   bubble,
+			}); sendErr != nil {
+				return ProactiveResult{}, fmt.Errorf("send proactive bubble #%d: %w", i+1, sendErr)
+			}
+			if e.store != nil {
+				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{
+					Channel:    chName,
+					ChatID:     chatID,
+					SenderID:   "assistant",
+					SenderName: "Assistant",
+					Direction:  "outgoing",
+					MsgType:    "text",
+					Content:    bubble,
+					OccurredAt: time.Now().UTC(),
+				})
+			}
+		}
+	}
+
+	return ProactiveResult{
+		SessionID:  res.SessionID,
+		DraftReply: res.Text,
+		Bubbles:    humanized.Bubbles,
+		Skipped:    humanized.Skipped,
+		LatencyMS:  latencyMS,
+	}, nil
+}
+
 // Close cancels pending debounce batches and waits for active turns to exit.
 func (e *Engine) Close() {
 	e.debouncer.Close()

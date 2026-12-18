@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WeChat-Agent-Daemon 控制台</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- 登录视图 -->
+  <main id="login-view" class="login-shell">
+    <section class="login-card">
+      <div class="brand-mark">wxagd</div>
+      <h1>微信 Agent 管理后台</h1>
+      <p class="muted">请输入配置文件中的管理员访问令牌（<code>webui.admin_token</code>）登录。</p>
+      <form id="login-form">
+        <label class="field">
+          <span>管理员令牌</span>
+          <input id="login-token" type="password" autocomplete="current-password" placeholder="输入管理员令牌" required>
+        </label>
+        <p id="login-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">登录控制台</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- 主控制台 -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-pill">wxagd</span>
+        <strong>WeChat-Agent-Daemon</strong>
+        <span id="badge-status" class="badge badge-ok">运行中</span>
+        <span id="badge-shadow" class="badge badge-warn hidden">Shadow 影子模式</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-toggle-pause" class="btn btn-danger-outline" type="button">紧急暂停</button>
+        <button id="btn-logout" class="btn btn-ghost" type="button">退出</button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="主导航">
+      <button class="tab active" data-tab="overview" type="button">总览与扫码</button>
+      <button class="tab" data-tab="shadow" type="button">试运行检视</button>
+      <button class="tab" data-tab="proactive" type="button">主动发言</button>
+      <button class="tab" data-tab="config" type="button">核心配置</button>
+    </nav>
+
+    <main class="container">
+      <!-- Tab 1: 总览与扫码 -->
+      <section id="tab-overview" class="tab-panel active">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">运行引擎</div>
+            <div id="stat-engine" class="stat-value">-</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">活跃会话映射</div>
+            <div id="stat-sessions" class="stat-value">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">长期记忆条数</div>
+            <div id="stat-memories" class="stat-value">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">运行时长</div>
+            <div id="stat-uptime" class="stat-value">-</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <!-- agent-wechat-native -->
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>主渠道：agent-wechat-native</h2>
+                <p class="muted">本地 127.0.0.1:6174 微信原生守护进程</p>
+              </div>
+              <span id="native-status-badge" class="badge">未启用</span>
+            </div>
+            <p id="native-status-detail" class="status-detail muted">状态加载中…</p>
+            <div class="btn-row">
+              <button id="btn-native-connect" class="btn btn-secondary" type="button">尝试重连</button>
+              <button id="btn-native-qr" class="btn btn-primary" type="button">获取扫码二维码</button>
+            </div>
+            <div id="native-qr-box" class="qr-box hidden">
+              <img id="native-qr-img" alt="微信扫码登录二维码">
+              <p id="native-qr-state" class="muted"></p>
+            </div>
+          </article>
+
+          <!-- weixin_oc -->
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>第二渠道：weixin_oc (ilinkai)</h2>
+                <p class="muted">启用前请确认没有另一个客户端轮询同一账号，防止 sync_buf 抢拉冲突</p>
+              </div>
+              <span id="weixinoc-status-badge" class="badge">未启用</span>
+            </div>
+            <p id="weixinoc-status-detail" class="status-detail muted">状态加载中…</p>
+            <div class="btn-row">
+              <button id="btn-weixinoc-toggle" class="btn btn-secondary" type="button">启用 weixin_oc</button>
+              <button id="btn-weixinoc-qr" class="btn btn-primary" type="button">获取扫码链接</button>
+            </div>
+            <div id="weixinoc-qr-box" class="qr-box hidden">
+              <p class="muted">请使用微信扫描或打开以下二维码内容：</p>
+              <code id="weixinoc-qr-url" class="code-block"></code>
+              <p id="weixinoc-qr-state" class="muted"></p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Tab 2: 试运行检视 -->
+      <section id="tab-shadow" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="shadow-filter-chat" type="text" placeholder="按会话 ID 筛选（留空查看全部）">
+            <label class="checkbox-inline">
+              <input id="shadow-auto-refresh" type="checkbox" checked>
+              <span>每 5 秒自动刷新</span>
+            </label>
+            <button id="btn-shadow-refresh" class="btn btn-secondary" type="button">立即刷新</button>
+          </div>
+          <div id="shadow-list" class="shadow-list">
+            <p class="muted">暂无 Shadow 拦截记录。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: 主动发言 -->
+      <section id="tab-proactive" class="tab-panel hidden">
+        <article class="card">
+          <h2>手动触发主动发言</h2>
+          <p class="muted">选择目标渠道与会话，下发提示词立即触发一轮 Agent 推理并经拟人化管线输出。</p>
+          <form id="proactive-form" class="form-stack">
+            <div class="two-col">
+              <label class="field">
+                <span>目标渠道</span>
+                <select id="proactive-channel">
+                  <option value="native">agent-wechat-native (native)</option>
+                  <option value="weixinoc">weixin_oc (weixinoc)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>快速选择已有会话</span>
+                <select id="proactive-chat-select">
+                  <option value="">-- 手动输入或从列表选择 --</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>目标会话 ID（私聊 wxid / 群聊 xxx@chatroom）</span>
+              <input id="proactive-chat-id" type="text" placeholder="例如：wxid_xxx 或 123456@chatroom" required>
+            </label>
+            <div class="preset-row">
+              <span class="muted">快捷模板：</span>
+              <button type="button" class="chip" data-preset="自然地打个早安招呼，关心一下今天的状态。">早安问候</button>
+              <button type="button" class="chip" data-preset="结合最近聊过的话题，用轻松自然的口吻主动搭句话。">日常暖场</button>
+              <button type="button" class="chip" data-preset="提醒对方注意休息喝水，语气简短自然。">贴心提醒</button>
+            </div>
+            <label class="field">
+              <span>触发提示词</span>
+              <textarea id="proactive-prompt" rows="4" placeholder="输入希望 Agent 围绕什么主题主动发言…" required></textarea>
+            </label>
+            <label class="checkbox-inline">
+              <input id="proactive-bypass-shadow" type="checkbox">
+              <span>本次绕过 Shadow 拦截直接外发（请谨慎勾选）</span>
+            </label>
+            <div class="btn-row">
+              <button id="btn-proactive-send" type="submit" class="btn btn-primary">立即触发</button>
+            </div>
+          </form>
+          <div id="proactive-result" class="result-box hidden"></div>
+        </article>
+      </section>
+
+      <!-- Tab 4: 核心配置热管理 -->
+      <section id="tab-config" class="tab-panel hidden">
+        <form id="config-form" class="form-stack">
+          <article class="card">
+            <h2>单一 Gemini 人格</h2>
+            <label class="field">
+              <span>全局人格系统提示词（实时热生效）</span>
+              <textarea id="cfg-persona-prompt" rows="6" placeholder="输入单一 Gemini 人格设定…"></textarea>
+            </label>
+          </article>
+
+          <article class="card">
+            <h2>Shadow 灰度与管理员身份</h2>
+            <div class="form-grid">
+              <label class="checkbox-inline">
+                <input id="cfg-shadow-enabled" type="checkbox">
+                <span>启用全局 Shadow 影子模式（拦截一切外发，仅记录拟回复）</span>
+              </label>
+              <label class="field">
+                <span>按会话开启 Shadow（逗号或换行分隔）</span>
+                <input id="cfg-shadow-chats" type="text" placeholder="wxid_test, 123@chatroom">
+              </label>
+              <label class="field">
+                <span>native 管理员 ID（每行或逗号分隔）</span>
+                <input id="cfg-admin-native" type="text" placeholder="wxid_admin">
+              </label>
+              <label class="field">
+                <span>weixin_oc 管理员 ID（每行或逗号分隔）</span>
+                <input id="cfg-admin-weixinoc" type="text" placeholder="oc_admin_id">
+              </label>
+            </div>
+          </article>
+
+          <article class="card">
+            <h2>私聊白名单与群唤醒 / 概率插话</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>私聊准入模式</span>
+                <select id="cfg-dm-mode">
+                  <option value="whitelist">whitelist（仅白名单 + 管理员）</option>
+                  <option value="open">open（全部开放）</option>
+                  <option value="disabled">disabled（仅管理员）</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>私聊白名单 ID</span>
+                <input id="cfg-dm-whitelist" type="text" placeholder="wxid_a, wxid_b">
+              </label>
+              <label class="field">
+                <span>群聊触发模式</span>
+                <select id="cfg-group-mode">
+                  <option value="mention_or_prefix">mention_or_prefix（@ 或前缀唤醒）</option>
+                  <option value="probability">probability（含概率插话）</option>
+                  <option value="disabled">disabled（关闭群聊响应）</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>群白名单 ID（留空表示不限群）</span>
+                <input id="cfg-group-whitelist" type="text" placeholder="12345@chatroom">
+              </label>
+              <label class="field">
+                <span>唤醒前缀（逗号分隔）</span>
+                <input id="cfg-wake-prefixes" type="text" placeholder="小助手, gemini">
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-prob-enabled" type="checkbox">
+                <span>启用概率插话（配合 [SKIP] 静默退路）</span>
+              </label>
+              <label class="field">
+                <span>插话概率（0.0 ~ 1.0）</span>
+                <input id="cfg-prob-value" type="number" min="0" max="1" step="0.05">
+              </label>
+              <label class="field">
+                <span>概率插话冷却（如 3m）</span>
+                <input id="cfg-prob-cooldown" type="text" placeholder="3m">
+              </label>
+              <label class="field">
+                <span>概率插话适用群（留空表示跟随群白名单）</span>
+                <input id="cfg-prob-groups" type="text" placeholder="12345@chatroom">
+              </label>
+            </div>
+          </article>
+
+          <article class="card">
+            <h2>防抖与拟人化输出管线</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>防抖时间窗（如 3s）</span>
+                <input id="cfg-debounce" type="text" placeholder="3s">
+              </label>
+              <label class="field">
+                <span>单轮最大拆条数</span>
+                <input id="cfg-max-bubbles" type="number" min="1" max="12">
+              </label>
+              <label class="field">
+                <span>长文整段豁免阈值（字数）</span>
+                <input id="cfg-long-threshold" type="number" min="20" max="5000">
+              </label>
+              <label class="field">
+                <span>延迟对数底数（> 1.0）</span>
+                <input id="cfg-delay-base" type="number" min="1.1" step="0.1">
+              </label>
+              <label class="field">
+                <span>最小气泡间隔（如 400ms）</span>
+                <input id="cfg-delay-min" type="text" placeholder="400ms">
+              </label>
+              <label class="field">
+                <span>最大气泡间隔（如 3500ms）</span>
+                <input id="cfg-delay-max" type="text" placeholder="3500ms">
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-strip-md" type="checkbox">
+                <span>普通聊天剥离残留 Markdown 标记</span>
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-strip-period" type="checkbox">
+                <span>清理气泡末尾中文句号</span>
+              </label>
+            </div>
+          </article>
+
+          <article class="card">
+            <h2>运行时、安全限流与外设开关</h2>
+            <div class="form-grid">
+              <label class="field">
+                <span>agy 默认模型档位</span>
+                <input id="cfg-agy-model" type="text" placeholder="gemini-4-hydrogen-low">
+              </label>
+              <label class="field">
+                <span>全局并发上限</span>
+                <input id="cfg-concurrency" type="number" min="1" max="32">
+              </label>
+              <label class="field">
+                <span>chat_public 每分钟限频</span>
+                <input id="cfg-public-rpm" type="number" min="0">
+              </label>
+              <label class="field">
+                <span>chat_public 生图每小时限频</span>
+                <input id="cfg-image-rph" type="number" min="0">
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-stt-enabled" type="checkbox">
+                <span>启用入站语音转写 STT（SenseVoiceSmall）</span>
+              </label>
+              <label class="field">
+                <span>STT API Key（留空保持原值）</span>
+                <input id="cfg-stt-key" type="password" placeholder="已配置时可留空">
+              </label>
+              <label class="checkbox-inline">
+                <input id="cfg-emb-enabled" type="checkbox">
+                <span>启用记忆向量化 Embedding（DashScope）</span>
+              </label>
+              <label class="field">
+                <span>Embedding API Key（留空保持原值）</span>
+                <input id="cfg-emb-key" type="password" placeholder="已配置时可留空">
+              </label>
+            </div>
+          </article>
+
+          <div class="save-bar">
+            <span class="muted">提交前自动执行强校验，校验通过后原子写入并即时热生效。</span>
+            <button type="submit" class="btn btn-primary">校验并热保存配置</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

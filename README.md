@@ -4,7 +4,7 @@
 
 ## 文档
 
-- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.2 修订版）
+- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.3 修订版）
 - 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
 - 外部协议契约：[docs/contracts.md](docs/contracts.md)
 
@@ -14,19 +14,19 @@
 - **阶段 1（已完成）**：已完成脱敏日志（`internal/logging`）、配置校验与热重载（`internal/config`）、核心 SQLite 存储（`internal/store`）、作用域隔离混合记忆库（`internal/memory`）、守护进程入口（`cmd/wxagd`）、配置模板与 Linux 静态编译脚本。
 - **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
 - **阶段 3（已完成，待实流 试运行验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与 试运行拦截网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化/试运行管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
-- **阶段 4（下一步）**：实现内嵌中文管理 WebUI（`internal/webui` + `web/`）与记忆数据导入工具（`cmd/memory-import`），随后在 `sgroot` 开启 试运行验证并灰度发布。
+- **阶段 4（代码已完成，待 `sgroot` 实际流量试运行验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存、试运行检视与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
+- **阶段 5（下一步）**：实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
 
 ## 目录规划
 
 ```text
 WeChat-Agent-Daemon/
 ├── cmd/
-│   ├── wxagd/                  # 主守护进程入口
-│   └── memory-import/         # 记忆数据离线清洗与导入工具
+│   └── wxagd/                  # 主守护进程入口
 ├── configs/
 │   └── config.example.yaml     # 主配置模板
 ├── docs/
-│   ├── requirements.md         # 需求规格方案（v1.2 修订版）
+│   ├── requirements.md         # 需求规格方案（v1.3 修订版）
 │   ├── roadmap.md              # 阶段开发路线图
 │   └── contracts.md            # 外部协议契约（阶段 0 定案）
 ├── internal/
@@ -64,5 +64,5 @@ go run ./cmd/wxagd -check-config -config configs/config.example.yaml
 .\scripts\build-linux.ps1
 
 # 在目标 Linux 主机上运行单轮隔离 agy 冒烟测试（不连接微信渠道）
-./wxagd-linux-amd64 -config configs/config.yaml -smoke-prompt "你好" -smoke-profile chat_public
+./wxagd-linux-amd64 -config configs/config.yaml -smoke-prompt "你好" -smoke-profile chat_public -smoke-model gemini-4-hydrogen-low
 ```
