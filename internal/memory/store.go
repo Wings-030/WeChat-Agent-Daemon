@@ -175,6 +175,10 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.migrateAudience(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := s.loadVectorCache(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
