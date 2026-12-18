@@ -551,7 +551,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	)
 
 	switch toolName {
-	case "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_prepare_sticker":
+	case "wechat_send_video", "wechat_send_media_batch", "wechat_send_contact_card", "wechat_send_share", "wechat_group_note", "wechat_pat", "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_prepare_sticker":
 		payload, errCode, err = s.callNative(ctx, b, toolName, args)
 	case "schedule_create", "schedule_list", "schedule_delete":
 		payload, errCode, err = s.callSchedule(ctx, b, toolName, args)

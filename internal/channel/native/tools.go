@@ -19,6 +19,14 @@ func (a *Adapter) NativeAction(ctx context.Context, r mcp.NativeRequest) (any, e
 	base := "/v1/accounts/" + url.PathEscape(a.cfg.AccountID) + "/"
 	path := "custom-stickers"
 	switch r.Tool {
+	case "wechat_send_video", "wechat_send_media_batch":
+		return a.sendAlbum(ctx, r)
+	case "wechat_send_share", "wechat_send_contact_card", "wechat_group_note", "wechat_pat":
+		body := map[string]any{}
+		for k, v := range r.Body {
+			body[k] = v
+		}
+		return a.submitSend(ctx, body, r.Body["kind"])
 	case "wechat_list_sticker_packs":
 		path = "sticker-packs?membership=added"
 	case "wechat_list_stickers":
@@ -80,4 +88,36 @@ func (a *Adapter) prepareSticker(ctx context.Context, path string, r mcp.NativeR
 		out["prepared_id"] = id
 	}
 	return out, nil
+}
+
+func (a *Adapter) sendAlbum(ctx context.Context, r mcp.NativeRequest) (mcp.SendResult, error) {
+	var items []map[string]string
+	submitted := false
+	defer func() {
+		if !submitted {
+			for _, item := range items {
+				a.deleteUploadBestEffort(item["sourceId"])
+			}
+		}
+	}()
+	for _, src := range r.Media {
+		if !r.Valid() {
+			return mcp.SendResult{}, context.Canceled
+		}
+		id, err := a.uploadFile(ctx, src.Path, filepath.Base(src.Path))
+		if err != nil {
+			return mcp.SendResult{}, err
+		}
+		items = append(items, map[string]string{"kind": src.Kind, "sourceId": id})
+	}
+	if len(items) == 0 || !r.Valid() {
+		return mcp.SendResult{}, context.Canceled
+	}
+	body := map[string]any{"threadId": r.Chat, "kind": "media_batch", "items": items, "asSet": true}
+	if len(items) == 1 {
+		body = map[string]any{"threadId": r.Chat, "kind": "video", "sourceId": items[0]["sourceId"]}
+	}
+	res, err := a.submitSend(ctx, body, "media")
+	submitted = res.Status != "failed" && res.Status != "cancelled"
+	return res, err
 }
