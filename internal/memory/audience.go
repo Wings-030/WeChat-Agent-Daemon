@@ -78,12 +78,12 @@ func (s *Store) Remember(ctx context.Context, a Audience, content string) (Memor
 
 type Evidence struct {
 	Audience
-	Level                 int
-	Kind, Other, Previous string
-	Confidence            float64
-	Pinned                bool
-	Expires               int64
-	Parents               []string
+	Level                             int
+	Kind, Other, Previous, SourceText string
+	Confidence                        float64
+	Pinned                            bool
+	Expires                           int64
+	Parents                           []string
 }
 
 // Record preserves attribution even for claims about other people. A relationship
@@ -138,4 +138,93 @@ func (s *Store) Correct(ctx context.Context, a Audience, id, content string) (Me
 	}
 	ev := &Evidence{Audience: a, Level: level, Previous: id, Confidence: 1, Pinned: strings.Contains(a.Text, "永久记住")}
 	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Evidence: ev})
+}
+
+// Fact is a memory proposed by the background classifier. The classifier only
+// suggests wording, kind, importance and confidence; the Go host still decides
+// the privacy level, the audience and whether each source is legitimate.
+type Fact struct {
+	Kind, Content, Other   string
+	Importance, Confidence float64
+}
+
+// FactSource is one original message backing a Fact. Text keeps the verbatim
+// original so a stored fact can always be traced back to what was said.
+type FactSource struct {
+	MessageID, Text, Person string
+}
+
+// RecordFact stores a proposed fact together with its original messages. Every
+// source becomes one evidence row carrying the verbatim text.
+func (s *Store) RecordFact(ctx context.Context, a Audience, fact Fact, sources []FactSource) (Memory, error) {
+	switch fact.Kind {
+	case "person", "event", "relationship", "group", "self":
+	case "admin_private":
+		if !a.Admin {
+			return Memory{}, ErrScopeForbidden
+		}
+	default:
+		return Memory{}, ErrScopeForbidden
+	}
+	if fact.Kind == "group" && !a.Group {
+		return Memory{}, ErrScopeForbidden
+	}
+	if fact.Kind == "relationship" && (fact.Other == "" || fact.Other == a.Person) {
+		return Memory{}, ErrScopeForbidden
+	}
+	content := strings.TrimSpace(fact.Content)
+	if content == "" || len(content) > 1000 || !SafeInput(content) {
+		return Memory{}, ErrScopeForbidden
+	}
+	if len(sources) == 0 || len(sources) > 16 {
+		return Memory{}, ErrScopeForbidden
+	}
+	texts := make([]string, 0, len(sources))
+	for _, src := range sources {
+		if src.MessageID == "" || src.Text == "" || len(src.Text) > 4096 || !SafeInput(src.Text) {
+			return Memory{}, ErrScopeForbidden
+		}
+		texts = append(texts, src.Text)
+	}
+	a.Text = strings.Join(texts, "\n")
+	level, err := a.Level(content)
+	if err != nil {
+		return Memory{}, err
+	}
+	if fact.Kind != "person" && level == 1 {
+		return Memory{}, ErrScopeForbidden
+	}
+	confidence := fact.Confidence
+	if confidence <= 0 || confidence > 1 {
+		confidence = 0.7
+	}
+	pinned := strings.Contains(a.Text, "永久记住")
+	evs := make([]Evidence, 0, len(sources))
+	for _, src := range sources {
+		person := src.Person
+		if person == "" {
+			person = a.Person
+		}
+		evs = append(evs, Evidence{
+			Audience:   Audience{Person: person, Window: a.Window, Source: src.MessageID, Text: src.Text, Group: a.Group, Admin: a.Admin},
+			Level:      level,
+			Kind:       fact.Kind,
+			Other:      fact.Other,
+			Confidence: confidence,
+			Pinned:     pinned,
+			SourceText: src.Text,
+		})
+	}
+	access := a.Access()
+	if level == 1 {
+		access.writeScopes[a.scope(level)] = struct{}{}
+	}
+	return s.Save(ctx, access, SaveRequest{
+		Scope:        a.scope(level),
+		Category:     fact.Kind,
+		Content:      content,
+		Importance:   fact.Importance,
+		Actor:        a.Person,
+		EvidenceList: evs,
+	})
 }

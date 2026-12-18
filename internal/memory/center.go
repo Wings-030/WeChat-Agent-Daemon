@@ -74,7 +74,7 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 	rows, err = tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.scope,m.created_at_ms,
  coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),coalesce(e.person,''),
  coalesce(e.level,0),coalesce(e.expires,0),coalesce(e.pinned,0),EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
- FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id
+ FROM memories m LEFT JOIN evidence_primary e ON e.memory_id=m.id
  WHERE (?='' OR instr(lower(m.content),lower(?))>0 OR instr(lower(coalesce(e.person,'')),lower(?))>0 OR EXISTS(SELECT 1 FROM identities i WHERE i.person=e.person AND instr(lower(i.alias),lower(?))>0))
  ORDER BY m.created_at_ms DESC,m.id LIMIT 31 OFFSET ?`, query, query, query, query, offset)
 	if err != nil {
@@ -182,7 +182,7 @@ type ExportEntry struct {
 // and omits raw source IDs and historical/disputed entries.
 func (s *Store) Export(ctx context.Context, owner string) ([]ExportEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT m.content,coalesce((SELECT i.alias FROM identities i WHERE i.person=e.person AND i.alias<>'' ORDER BY i.seen DESC,i.alias LIMIT 1),''),coalesce(e.level,0),coalesce(e.pinned,0),m.created_at_ms,coalesce(e.expires,0)
- FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id
+ FROM memories m LEFT JOIN evidence_primary e ON e.memory_id=m.id
  WHERE 1=1`+versionFilter(false)+` ORDER BY m.created_at_ms,m.id`, time.Now().UnixMilli())
 	if err != nil {
 		return nil, err

@@ -55,13 +55,25 @@ type Memory struct {
 
 // SaveRequest specifies parameters for saving an atomic memory.
 type SaveRequest struct {
-	Evidence   *Evidence
-	Scope      string
-	Category   string
-	Content    string
-	Importance float64
-	Source     string
-	Actor      string
+	Evidence     *Evidence
+	EvidenceList []Evidence
+	Scope        string
+	Category     string
+	Content      string
+	Importance   float64
+	Source       string
+	Actor        string
+}
+
+// evidenceRows normalizes the single-evidence and multi-evidence forms.
+func (r SaveRequest) evidenceRows() []Evidence {
+	if len(r.EvidenceList) > 0 {
+		return r.EvidenceList
+	}
+	if r.Evidence != nil {
+		return []Evidence{*r.Evidence}
+	}
+	return nil
 }
 
 // SearchRequest specifies parameters for scoped memory retrieval.
@@ -297,6 +309,61 @@ CREATE INDEX IF NOT EXISTS idx_memory_audit_created
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("memory: commit migration: %w", err)
 	}
+
+	var version int
+	if err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM schema_migrations").Scan(&version); err != nil {
+		return fmt.Errorf("memory: read migration version: %w", err)
+	}
+	if version < 2 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("memory: begin migration v2: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE evidence ADD COLUMN source_text TEXT NOT NULL DEFAULT ''"); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: apply migration v2: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at_ms) VALUES (2, ?)`,
+			time.Now().UTC().UnixMilli()); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: record migration v2: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("memory: commit migration v2: %w", err)
+		}
+	}
+	if version < 3 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("memory: begin migration v3: %w", err)
+		}
+		// One fact may cite several original messages, so evidence allows
+		// multiple rows per memory. evidence_primary keeps the single-row view
+		// for listings that show one row per memory.
+		if _, err := tx.ExecContext(ctx, `
+CREATE TABLE evidence_rebuilt(memory_id TEXT NOT NULL,person TEXT,window TEXT,source_id TEXT,level INTEGER,kind TEXT,other TEXT,confidence REAL,previous TEXT,expires INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0,source_text TEXT NOT NULL DEFAULT '');
+INSERT INTO evidence_rebuilt(memory_id,person,window,source_id,level,kind,other,confidence,previous,expires,pinned,source_text)
+ SELECT memory_id,person,window,source_id,level,kind,other,confidence,previous,expires,pinned,source_text FROM evidence;
+DROP TABLE evidence;
+ALTER TABLE evidence_rebuilt RENAME TO evidence;
+CREATE INDEX evidence_memory ON evidence(memory_id);
+CREATE INDEX evidence_source ON evidence(window,source_id);
+CREATE VIEW evidence_primary AS
+ SELECT memory_id,min(rowid) AS rowid,person,window,source_id,level,kind,other,confidence,previous,expires,pinned,source_text
+ FROM evidence GROUP BY memory_id;
+`); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: apply migration v3: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at_ms) VALUES (3, ?)`,
+			time.Now().UTC().UnixMilli()); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: record migration v3: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("memory: commit migration v3: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -471,14 +538,16 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if e := req.Evidence; e != nil {
-		if e.Previous != "" {
-			if access.person == "" || access.person != e.Person || e.Source == "" {
+	evidenceRows := req.evidenceRows()
+	if len(evidenceRows) > 0 {
+		primary := &evidenceRows[0]
+		if primary.Previous != "" {
+			if access.person == "" || access.person != primary.Person || primary.Source == "" {
 				return Memory{}, ErrScopeForbidden
 			}
 			// Compare and close in one write. Stale edits cannot fork the chain.
 			var pinned bool
-			err := tx.QueryRowContext(ctx, "SELECT expires FROM evidence WHERE memory_id=?", e.Previous).Scan(&e.Expires)
+			err := tx.QueryRowContext(ctx, "SELECT expires FROM evidence WHERE memory_id=?", primary.Previous).Scan(&primary.Expires)
 			if errors.Is(err, sql.ErrNoRows) {
 				return Memory{}, ErrScopeForbidden
 			}
@@ -488,18 +557,22 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 			err = tx.QueryRowContext(ctx, `UPDATE evidence SET expires=?
     WHERE memory_id=? AND person=? AND level=? AND (expires=0 OR expires>?1)
     AND memory_id IN (SELECT id FROM memories WHERE scope=?)
-    RETURNING kind,other,pinned`, nowMS, e.Previous, e.Person, e.Level, req.Scope).Scan(&e.Kind, &e.Other, &pinned)
+    RETURNING kind,other,pinned`, nowMS, primary.Previous, primary.Person, primary.Level, req.Scope).Scan(&primary.Kind, &primary.Other, &pinned)
 			if errors.Is(err, sql.ErrNoRows) {
 				return Memory{}, ErrScopeForbidden
 			}
 			if err != nil {
 				return Memory{}, fmt.Errorf("memory: close prior version: %w", err)
 			}
-			e.Pinned = e.Pinned || pinned
-			category = e.Kind
+			primary.Pinned = primary.Pinned || pinned
+			category = primary.Kind
 			searchTokens = TokenizeForIndex(content + " " + category)
 		}
-		if e.Source != "" {
+		for i := range evidenceRows {
+			e := &evidenceRows[i]
+			if e.Source == "" {
+				continue
+			}
 			res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO processed VALUES(?)", key(e.Window, e.Source, req.Content))
 			if err != nil {
 				return Memory{}, err
@@ -514,7 +587,9 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 			if blocked {
 				return Memory{}, ErrScopeForbidden
 			}
-			target, err := checkPreference(ctx, tx, e, req.Scope, content)
+		}
+		if primary.Source != "" {
+			target, err := checkPreference(ctx, tx, primary, req.Scope, content)
 			if err != nil {
 				return Memory{}, err
 			}
@@ -525,8 +600,11 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 				return Memory{ID: target}, ErrPendingConfirmation
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, e.Person, e.Window, e.Source, e.Level, e.Kind, e.Other, e.Confidence, e.Previous, e.Expires, e.Pinned); err != nil {
-			return Memory{}, err
+		for i := range evidenceRows {
+			e := &evidenceRows[i]
+			if _, err := tx.ExecContext(ctx, `INSERT INTO evidence(memory_id,person,window,source_id,level,kind,other,confidence,previous,expires,pinned,source_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, e.Person, e.Window, e.Source, e.Level, e.Kind, e.Other, e.Confidence, e.Previous, e.Expires, e.Pinned, e.SourceText); err != nil {
+				return Memory{}, err
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
