@@ -49,6 +49,8 @@ type Memory struct {
 	Source         string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	pinned         bool
+	reads          int64
 }
 
 // SaveRequest specifies parameters for saving an atomic memory.
@@ -204,6 +206,7 @@ func (s *Store) getEmbedder() Embedder {
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS recall_counts(memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE, reads INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS derivations(
  parent TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  child TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
@@ -475,8 +478,15 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 			}
 			// Compare and close in one write. Stale edits cannot fork the chain.
 			var pinned bool
-			err := tx.QueryRowContext(ctx, `UPDATE evidence SET expires=?
-    WHERE memory_id=? AND person=? AND level=? AND expires=0
+			err := tx.QueryRowContext(ctx, "SELECT expires FROM evidence WHERE memory_id=?", e.Previous).Scan(&e.Expires)
+			if errors.Is(err, sql.ErrNoRows) {
+				return Memory{}, ErrScopeForbidden
+			}
+			if err != nil {
+				return Memory{}, err
+			}
+			err = tx.QueryRowContext(ctx, `UPDATE evidence SET expires=?
+    WHERE memory_id=? AND person=? AND level=? AND (expires=0 OR expires>?1)
     AND memory_id IN (SELECT id FROM memories WHERE scope=?)
     RETURNING kind,other,pinned`, nowMS, e.Previous, e.Person, e.Level, req.Scope).Scan(&e.Kind, &e.Other, &pinned)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -791,6 +801,9 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		} else {
 			score = 0.95*c.ftsScore + 0.05*c.mem.Importance
 		}
+		if !req.HistoryOnly {
+			score *= c.mem.retention(time.Now())
+		}
 		hits = append(hits, SearchHit{
 			Memory:      c.mem,
 			Score:       score,
@@ -817,6 +830,19 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		Mode: mode,
 	}, nil
 }
+
+// Recalls and importance stretch the half-life. Old facts keep a relevance floor.
+func (m Memory) retention(now time.Time) float64 {
+	if m.pinned {
+		return 1
+	}
+	days := math.Max(0, now.Sub(m.UpdatedAt).Hours()/24)
+	halfLife := 30 + 90*m.Importance + 15*math.Log2(1+float64(m.reads))
+	return 0.25 + 0.75*math.Exp2(-days/halfLife)
+}
+
+const recallFields = `coalesce((SELECT pinned FROM evidence WHERE memory_id=m.id),0),
+ coalesce((SELECT reads FROM recall_counts WHERE memory_id=m.id),0)`
 
 // Apply validity before ranking and limiting, including vector-only candidates.
 func versionFilter(history bool) string {
@@ -846,7 +872,7 @@ func (s *Store) queryFTS(ctx context.Context, ftsQuery string, allowedScopes []s
 	sqlBuf.WriteString(`
 SELECT m.id, m.scope, m.category, m.content, m.importance, m.embedding_model,
        m.embedding_dim, m.source, m.created_at_ms, m.updated_at_ms,
-       bm25(memories_fts) AS rank_score
+       ` + recallFields + `, bm25(memories_fts) AS rank_score
 FROM memories_fts
 JOIN memories m ON m.id = memories_fts.memory_id
 WHERE memories_fts MATCH ?`)
@@ -881,7 +907,7 @@ WHERE memories_fts MATCH ?`)
 		if err := rows.Scan(
 			&m.ID, &m.Scope, &m.Category, &m.Content, &m.Importance,
 			&m.EmbeddingModel, &m.EmbeddingDim, &m.Source, &createdMS, &updatedMS,
-			&rawBM25Score,
+			&m.pinned, &m.reads, &rawBM25Score,
 		); err != nil {
 			return nil, fmt.Errorf("memory: scan fts hit: %w", err)
 		}
@@ -912,7 +938,7 @@ func (s *Store) loadMemoriesByIDs(ctx context.Context, ids, allowedScopes []stri
 	var sqlBuf strings.Builder
 	sqlBuf.WriteString(`
 SELECT id, scope, category, content, importance, embedding_model,
-       embedding_dim, source, created_at_ms, updated_at_ms
+       embedding_dim, source, created_at_ms, updated_at_ms, ` + recallFields + `
 FROM memories m
 WHERE id IN (` + strings.Join(idPlaceholders, ",") + `)`)
 	sqlBuf.WriteString(versionFilter(history))
@@ -942,7 +968,7 @@ WHERE id IN (` + strings.Join(idPlaceholders, ",") + `)`)
 		)
 		if err := rows.Scan(
 			&m.ID, &m.Scope, &m.Category, &m.Content, &m.Importance,
-			&m.EmbeddingModel, &m.EmbeddingDim, &m.Source, &createdMS, &updatedMS,
+			&m.EmbeddingModel, &m.EmbeddingDim, &m.Source, &createdMS, &updatedMS, &m.pinned, &m.reads,
 		); err != nil {
 			return nil, fmt.Errorf("memory: scan memory by id: %w", err)
 		}

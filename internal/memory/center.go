@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"strings"
+	"time"
 )
 
 type CenterEntry struct {
@@ -74,7 +75,11 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 	return result, tx.Commit()
 }
 
-type CenterChange struct{ Action, ID, Content, Confirm string }
+type CenterChange struct {
+	Action, ID, Content, Confirm string
+	Expires                      int64
+	Pinned                       bool
+}
 
 // ChangePrivate never grants global or group write privileges to the console.
 func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange) error {
@@ -108,7 +113,12 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 		return ErrScopeForbidden
 	}
 	if action == "create" && c.ID == "" {
-		_, err = s.Remember(ctx, a, a.Text)
+		pinned := c.Pinned || strings.Contains(a.Text, "永久记住")
+		if c.Expires != 0 && (c.Expires <= time.Now().UnixMilli() || pinned) {
+			return ErrScopeForbidden
+		}
+		ev := &Evidence{Audience: a, Level: level, Kind: "person", Confidence: 1, Expires: c.Expires, Pinned: pinned}
+		_, err = s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Content: a.Text, Actor: owner, Category: "person", Evidence: ev})
 	} else if action == "correct" && c.ID != "" {
 		_, err = s.Correct(ctx, a, c.ID, a.Text)
 	} else {

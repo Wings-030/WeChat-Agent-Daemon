@@ -1,6 +1,9 @@
 package memory
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestInspectOwner(t *testing.T) {
 	ctx := t.Context()
@@ -67,5 +70,50 @@ func TestChangePrivate(t *testing.T) {
 	c, err = s.Inspect(ctx, "a", "", 0)
 	if err != nil || len(c.Entries) != 0 || c.PendingResets != 0 {
 		t.Fatal(c, err)
+	}
+}
+
+func TestExpiryAndDecay(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now()
+	m := Memory{UpdatedAt: now.AddDate(0, -6, 0), Importance: 0.5}
+	base := m.retention(now)
+	m.reads = 8
+	if base >= m.retention(now) || m.retention(now) >= 1 {
+		t.Fatal("frequency")
+	}
+	m.pinned = true
+	if m.retention(now) != 1 {
+		t.Fatal("pinned")
+	}
+	c := CenterChange{Action: "create", Content: "临时计划", Expires: now.Add(time.Hour).UnixMilli()}
+	if err = s.ChangePrivate(ctx, "a", c); err != nil {
+		t.Fatal(err)
+	}
+	a := Audience{Person: "a", Window: "dm", Admin: true}
+	r, err := s.Search(ctx, a.Access(), SearchRequest{Query: "计划"})
+	if err != nil || len(r.Hits) != 1 {
+		t.Fatal(r, err)
+	}
+	if err = s.ChangePrivate(ctx, "a", CenterChange{Action: "correct", ID: r.Hits[0].Memory.ID, Content: "新计划"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Inspect(ctx, "a", "新计划", 0)
+	if err != nil || len(result.Entries) != 1 || result.Entries[0].Expires != c.Expires {
+		t.Fatal(result, err)
+	}
+	if _, err = s.db.ExecContext(ctx, "UPDATE evidence SET expires=1"); err != nil {
+		t.Fatal(err)
+	}
+	for history, n := range map[bool]int{true: 2, false: 0} {
+		r, err = s.Search(ctx, a.Access(), SearchRequest{Query: "计划", HistoryOnly: history})
+		if err != nil || len(r.Hits) != n {
+			t.Fatal(r, err)
+		}
 	}
 }

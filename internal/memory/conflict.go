@@ -17,7 +17,7 @@ func (s *Store) FlagConflict(ctx context.Context, a Audience, id, claim string) 
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO disputes(memory_id,window,source_id,claim,created_ms)
  SELECT m.id,?1,?2,?3,unixepoch('subsec')*1000 FROM memories m JOIN evidence e ON e.memory_id=m.id
- WHERE m.id=?4 AND m.scope=?5 AND e.person=?6 AND e.expires=0
+ WHERE m.id=?4 AND m.scope=?5 AND e.person=?6 AND (e.expires=0 OR e.expires>unixepoch('subsec')*1000)
  AND NOT EXISTS(SELECT 1 FROM forgotten WHERE window=?1 AND source_id=?2)
  AND NOT EXISTS(SELECT 1 FROM evidence WHERE window=?1 AND source_id=?2)`, a.Window, a.Source, claim, id, a.scope(level), a.Person)
 	if err != nil {
@@ -60,7 +60,7 @@ func checkPreference(ctx context.Context, tx *sql.Tx, e *Evidence, scope, conten
 	}
 	var target string
 	err := tx.QueryRowContext(ctx, `SELECT m.id FROM memories m JOIN evidence e ON e.memory_id=m.id
- WHERE m.scope=? AND e.person=? AND e.kind='person' AND e.expires=0
+ WHERE m.scope=? AND e.person=? AND e.kind='person' AND (e.expires=0 OR e.expires>unixepoch('subsec')*1000)
  AND rtrim(m.content,'。！!')=? ORDER BY m.created_at_ms DESC LIMIT 1`, scope, e.Person, opposite).Scan(&target)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
