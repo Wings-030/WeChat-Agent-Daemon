@@ -343,6 +343,21 @@
       detail.textContent = value;
       find("dl").append(term, detail);
     }
+    const shareable = entry.Level === 4 && entry.Window.startsWith("webui:") &&
+      /^(我)?(喜欢|爱喝|不喜欢|偏好)[一-龥a-zA-Z ]{1,16}$/.test(entry.Content);
+    if (bound && !entry.Previous && !expired && !entry.Disputed && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
+      const button = node("button", shareable ? "授权社交使用" : "收回至私聊");
+      button.onclick = async () => {
+        if (!confirm(shareable ? "允许在你参与的群聊中使用这条偏好？" : "将这条偏好收回至管理员私聊，并清理相关窗口的旧上下文？")) return;
+        const request = memoryRequest;
+        try {
+          await api("/api/memory/change", {method:"POST", headers:{"X-Wxagd-Action":"memory","Content-Type":"application/json"},
+            body: JSON.stringify({action:shareable ? "share" : "restrict", id:entry.ID, confirm:entry.ID})});
+          if (request === memoryRequest) loadMemory(memoryOffset, memoryQuery);
+        } catch (err) { showToast(err.message,true); }
+      };
+      find(".actions").append(button);
+    }
     if (bound && entry.Level === 4) {
       for (const [action, label] of [["correct", "更正"], ["forget", "遗忘"]]) {
         if (action === "correct" && expired) continue;

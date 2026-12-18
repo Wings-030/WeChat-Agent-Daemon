@@ -158,3 +158,51 @@ func TestIdleArchive(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerAudience(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, body := range []string{"我喜欢红茶", "我喜欢保密"} {
+		if err = s.ChangePrivate(ctx, "a", CenterChange{Action: "create", Content: body}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := s.Inspect(ctx, "a", body, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := data.Entries[0].ID
+		q := CenterChange{Action: "share", ID: id, Confirm: id}
+		if s.ChangePrivate(ctx, "b", q) == nil {
+			t.Fatal("wrong owner")
+		}
+		err = s.ChangePrivate(ctx, "a", q)
+		if body == "我喜欢保密" {
+			if err == nil {
+				t.Fatal("private content")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := Audience{Person: "a", Group: true, Window: "room"}
+		find := func() int {
+			r, err := s.Search(ctx, a.Access(), SearchRequest{Query: "红茶"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(r.Hits)
+		}
+		if find() != 1 {
+			t.Fatal("missing shared preference")
+		}
+		q.Action = "restrict"
+		if err = s.ChangePrivate(ctx, "a", q); err != nil || find() != 0 {
+			t.Fatal("still shared", err)
+		}
+	}
+}
