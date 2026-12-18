@@ -310,6 +310,96 @@ func TestStickerOriginalBytes(t *testing.T) {
 	}
 }
 
+func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
+	ctx := context.Background()
+	cfg := newTestConfig(t.TempDir())
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	newAdapter := func() *Adapter {
+		return NewAdapter(Options{
+			Config:         func() *config.Config { return cfg },
+			Store:          st,
+			Policy:         runtime.NewPolicyEngine(cfg.Security, st),
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			CommandFactory: fakeCommandFactory("stable_sid", ""),
+		})
+	}
+	spec := runtime.SessionSpec{
+		Channel:      "native",
+		ChatID:       "hashchat",
+		SenderID:     "u",
+		Profile:      runtime.ProfileChatPublic,
+		SystemPrompt: "persona",
+	}
+
+	a1 := newAdapter()
+	if _, err := a1.RunTurn(ctx, spec, runtime.PromptInput{Text: "one"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = a1.Close()
+
+	a2 := newAdapter()
+	res, err := a2.RunTurn(ctx, spec, runtime.PromptInput{Text: "two"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Text, "[Updated system prompt]") || strings.Contains(res.Text, "persona") ||
+		!strings.Contains(res.Text, "loaded=true") || !strings.Contains(res.Text, "text=two") {
+		t.Fatalf("unchanged prompt should not be re-injected on load: %+v", res)
+	}
+
+	spec.SystemPrompt = "fresh persona"
+	res, err = a2.RunTurn(ctx, spec, runtime.PromptInput{Text: "three"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "[Updated system prompt]") || !strings.Contains(res.Text, "fresh persona") {
+		t.Fatalf("changed prompt must be injected once: %+v", res)
+	}
+	_ = a2.Close()
+
+	a3 := newAdapter()
+	res, err = a3.RunTurn(ctx, spec, runtime.PromptInput{Text: "four"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Text, "[Updated system prompt]") || strings.Contains(res.Text, "fresh persona") ||
+		!strings.Contains(res.Text, "loaded=true") || !strings.Contains(res.Text, "text=four") {
+		t.Fatalf("persisted prompt hash should skip injection after reload: %+v", res)
+	}
+	_ = a3.Close()
+	cs, err := st.GetChatSession(ctx, "native", "hashchat")
+	if err != nil || cs.PromptHash != promptDigest("fresh persona") {
+		t.Fatalf("unexpected persisted prompt hash: %+v err=%v", cs, err)
+	}
+
+	// A session saved before the prompt_hash migration has an empty hash and
+	// receives the full prompt once; the new hash is then persisted.
+	if err := st.UpsertChatSession(ctx, store.ChatSession{
+		Channel: "native", ChatID: "oldchat", Engine: "agy",
+		Profile: string(runtime.ProfileChatPublic), AgentSessionID: "stable-sid-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldSpec := spec
+	oldSpec.ChatID = "oldchat"
+	a4 := newAdapter()
+	res, err = a4.RunTurn(ctx, oldSpec, runtime.PromptInput{Text: "old"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "[Updated system prompt]") || !strings.Contains(res.Text, "fresh persona") {
+		t.Fatalf("pre-migration session must receive prompt once: %+v", res)
+	}
+	_ = a4.Close()
+	if cs, err := st.GetChatSession(ctx, "native", "oldchat"); err != nil || cs.PromptHash != promptDigest("fresh persona") {
+		t.Fatalf("expected migrated session hash to persist, got %+v err=%v", cs, err)
+	}
+}
+
 func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -393,8 +483,12 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	if len(previousKeys) != 3 || previousKeys[0] != "" || previousKeys[1] != "test-key" || previousKeys[2] != "" || releases != 3 {
 		t.Fatalf("incorrect MCP lifecycle: %v, releases=%d", previousKeys, releases)
 	}
-	if !strings.Contains(res3.Text, spec.SystemPrompt) || !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
+	if strings.Contains(res3.Text, spec.SystemPrompt) || strings.Contains(res3.Text, "[Updated system prompt]") ||
+		!strings.Contains(res3.Text, "text=resumed") || !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
 		t.Fatalf("expected session/load recovery, got %+v", res3)
+	}
+	if cs, err := st.GetChatSession(ctx, "native", "friend1"); err != nil || cs.PromptHash != promptDigest(spec.SystemPrompt) {
+		t.Fatalf("expected persisted prompt hash, got %+v err=%v", cs, err)
 	}
 
 	// 4. Create fake session cache files and verify ResetSession deletes them & DB row.

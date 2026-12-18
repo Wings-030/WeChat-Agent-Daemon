@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -270,6 +271,7 @@ func (a *Adapter) RunTurn(
 			Profile:        string(spec.Profile),
 			AgentSessionID: mp.sessionID,
 			ModelID:        mp.modelID,
+			PromptHash:     promptDigest(spec.SystemPrompt),
 			LastActiveAt:   now,
 		})
 	}
@@ -463,6 +465,9 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 				if loadErr == nil {
 					mp.sessionID = cs.AgentSessionID
 					mp.modelID = cs.ModelID
+					if cs.PromptHash == promptDigest(spec.SystemPrompt) {
+						mp.systemPrompt = spec.SystemPrompt
+					}
 					if desiredModel != "" && desiredModel != mp.modelID {
 						if setErr := mp.client.SessionSetModel(ctx, mp.sessionID, desiredModel); setErr != nil {
 							return false, fmt.Errorf("agy: set model %q: %w", desiredModel, setErr)
@@ -505,6 +510,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 			Profile:        string(spec.Profile),
 			AgentSessionID: sid,
 			ModelID:        mp.modelID,
+			PromptHash:     promptDigest(spec.SystemPrompt),
 			LastActiveAt:   now,
 		})
 	}
@@ -522,6 +528,10 @@ func (a *Adapter) evictProcess(channel, chatID string, target *managedProc) {
 	if target != nil {
 		_ = target.client.Close()
 	}
+}
+
+func promptDigest(prompt string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(prompt)))
 }
 
 func (a *Adapter) setBusy(mp *managedProc, busy bool) {
