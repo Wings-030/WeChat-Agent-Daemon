@@ -887,10 +887,12 @@
     activityRequest++;
     $("activity-chat").replaceChildren();
     $("activity-rows").replaceChildren();
+    $("forward-controls").replaceChildren();
     $("activity-hint").textContent = "";
   }
   async function loadActivity(refresh = false, contact) {
     const id = ++activityRequest;
+    $("forward-controls").replaceChildren();
     const view = $("activity-view").value, chat = $("activity-chat");
     const hint = $("activity-hint"), list = $("activity-rows");
     chat.hidden = view !== "messages";
@@ -912,15 +914,17 @@
         params.set("channel", channel);
         params.set("chat", target);
       }
-      const {rows} = await api("/api/activity?" + params);
+      const {rows,account} = await api("/api/activity?" + params);
       if (id !== activityRequest) return;
       hint.textContent = !rows?.length ? "暂无记录" : chat.hidden ? "最近 " + rows.length + " 条记录" : "仅展示当前管理员私聊的脱敏正文，其他会话仅显示收发信息。";
+      const forward = params.get("channel")==="native" ? nativePanel.forward(account,params.get("chat"),$("forward-controls")) : null;
       for (const row of rows || []) {
         const item = node("article", "", "ops-row");
         const info = node("div");
         info.append(node("h3", row.Name), node("p", row.Detail));
         item.append(node("time", new Date(row.When).toLocaleString("zh-CN")), info,
           node("code", row.State, row.State === "denied" ? "error" : ""));
+        if (forward) forward(info,row.nativeId);
         list.append(item);
       }
     } catch (err) { if (id === activityRequest) hint.textContent = err.message; }

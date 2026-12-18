@@ -211,5 +211,35 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
   }
   section.onchange=load;
   document.getElementById("native-refresh").onclick=load;
-  return {load,clear,key};
+  function forward(account,sourceThreadId,host) {
+    const destination=input("目标会话 ID"), title=input("合并标题（可选）"), note=input("尾注（可选）"), mode=node("select");
+    mode.add(new Option("逐条转发","separate")); mode.add(new Option("合并聊天记录","combine"));
+    title.hidden=true;
+    mode.onchange=()=>title.hidden=mode.value!=="combine";
+    const selected=new Map(), summary=node("p");
+    const send=button("确认转发",async()=>{
+      const messageIds=[...selected.keys()];
+      const data={sourceThreadId,destination:destination.value.trim(),mode:mode.value,messageIds,note:note.value};
+      if (!data.destination || !messageIds.length || messageIds.length>100) throw Error("请填写目标 ID 并选择 1 至 100 条消息");
+      if (mode.value==="combine" && title.value) data.title=title.value;
+      if (!confirm(account+" · "+sourceThreadId+" → "+data.destination+"，"+messageIds.length+" 条，"+mode.selectedOptions[0].text+"，按以下顺序发送？\n"+messageIds.join("\n"))) return;
+      send.remove();
+      summary.textContent="提交中，结果不明时请查看微信管理中的操作记录";
+      const {operation}=await post("native",{action:"forward",requestId:key(),id:data.destination,account,data});
+      summary.textContent="转发状态 "+operation.state+" · "+operation.requestId+"，可在微信管理中查询";
+    });
+    host.append(row(destination,mode,title,note,send),summary);
+    return (box,id)=>{
+      if (!id) return box.append(node("small","缺少当前账号原消息 · 不可转发"));
+      const select=button("选入转发",()=>{
+        if (selected.has(id)) selected.delete(id); else selected.set(id,select);
+        select.textContent="选入转发";
+        let i=0;
+        for (const btn of selected.values()) btn.textContent="取消选择 · "+(++i);
+        summary.textContent="已选 "+i+" 条，按点击顺序转发";
+      });
+      box.append(select);
+    };
+  }
+  return {load,clear,key,forward};
 };

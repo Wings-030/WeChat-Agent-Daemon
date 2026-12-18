@@ -130,6 +130,9 @@ CREATE TABLE native_operations (
  PRIMARY KEY(account,request_id)
 );
 CREATE INDEX native_operations_recent ON native_operations(account,created_ms DESC);
+`}, {version: 7, sql: `
+ALTER TABLE chat_logs ADD COLUMN account_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX chat_log_origin ON chat_logs(channel,account_id,chat_id,message_id);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

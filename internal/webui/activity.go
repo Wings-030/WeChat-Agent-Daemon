@@ -12,6 +12,7 @@ import (
 type activityRow struct {
 	When                time.Time
 	Name, Detail, State string
+	NativeID            string `json:"nativeId,omitempty"`
 }
 
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +35,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 404, "未找到会话")
 			return
 		}
-		logs, err := s.store.ListRecentChatLogs(ctx, ch, chat, 50)
+		logs, err := s.store.ListRecentChatLogs(ctx, ch, chat, 100)
 		if err != nil {
 			fail()
 			return
@@ -46,7 +47,11 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			if private && memory.SafeInput(l.Content) {
 				body = filter.Redact(l.Content)
 			}
-			rows = append(rows, activityRow{l.OccurredAt, l.MsgType, body, l.Direction})
+			id := ""
+			if ch == "native" && l.AccountID != "" && l.AccountID == cfg.Channels.Native.AccountID && !l.Recalled {
+				id = l.MessageID
+			}
+			rows = append(rows, activityRow{l.OccurredAt, l.MsgType, body, l.Direction, id})
 		}
 	case "memory":
 		if s.memory == nil {
@@ -59,7 +64,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, e := range entries {
-			rows = append(rows, activityRow{e.CreatedAt, e.Action, "记忆操作", e.MemoryID})
+			rows = append(rows, activityRow{e.CreatedAt, e.Action, "记忆操作", e.MemoryID, ""})
 		}
 	case "tools", "denied":
 		decision := ""
@@ -72,7 +77,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, e := range entries {
-			rows = append(rows, activityRow{e.CreatedAt, filter.Redact(e.ToolName), filter.Redact(e.Channel + " · " + e.ChatID + " · " + e.Reason + " · " + (time.Duration(e.DurationMS) * time.Millisecond).String()), e.Decision})
+			rows = append(rows, activityRow{e.CreatedAt, filter.Redact(e.ToolName), filter.Redact(e.Channel + " · " + e.ChatID + " · " + e.Reason + " · " + (time.Duration(e.DurationMS) * time.Millisecond).String()), e.Decision, ""})
 		}
 	default:
 		writeJSONError(w, 400, "无效视图")
@@ -82,7 +87,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	writeJSON(w, 200, map[string]any{"rows": rows})
+	writeJSON(w, 200, map[string]any{"rows": rows, "account": cfg.Channels.Native.AccountID})
 }
 
 func (s *Server) exportMemory(w http.ResponseWriter, r *http.Request) {

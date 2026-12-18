@@ -27,7 +27,7 @@ func (s *Store) ResetHistory(ctx context.Context, ch, chat string, receipt int64
 // distinguishes simultaneous arrivals and is independent of the sender's clock.
 func (s *Store) MissedMessages(ctx context.Context, ch, chat string) ([]ChatLog, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
- SELECT l.id,l.channel,l.chat_id,l.message_id,l.sender_id,l.sender_name,l.direction,
+ SELECT l.account_id,l.id,l.channel,l.chat_id,l.message_id,l.sender_id,l.sender_name,l.direction,
  l.msg_type,l.content,l.recalled,l.occurred_at_ms,l.created_at_ms
  FROM chat_logs l LEFT JOIN chat_progress p USING(channel,chat_id)
  WHERE l.channel=? AND l.chat_id=? AND l.recalled=0 AND l.direction='incoming'
