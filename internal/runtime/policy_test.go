@@ -25,8 +25,8 @@ func TestDetermineProfile(t *testing.T) {
 	if got := DetermineProfile(admins, "weixinoc", "oc_admin_1", false); got != ProfileAdminPrivate {
 		t.Fatalf("expected admin_private for weixinoc admin DM, got %s", got)
 	}
-	if got := DetermineProfile(admins, "native", "wxid_admin_1", true); got != ProfileChatPublic {
-		t.Fatalf("expected chat_public for admin inside group chat, got %s", got)
+	if got := DetermineProfile(admins, "native", "wxid_admin_1", true); got != ProfileAdminGroup {
+		t.Fatalf("expected admin_group for admin inside group chat, got %s", got)
 	}
 	if got := DetermineProfile(admins, "native", "wxid_friend", false); got != ProfileChatPublic {
 		t.Fatalf("expected chat_public for non-admin DM, got %s", got)

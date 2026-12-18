@@ -149,7 +149,7 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 
 // CheckRateLimit enforces per-chat invocation limits for chat_public sessions.
 func (a *ACL) CheckRateLimit(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) bool {
-	if profile == runtime.ProfileAdminPrivate {
+	if profile.IsAdmin() {
 		return true
 	}
 	limit := cfg.Security.PublicRateLimitPerMin

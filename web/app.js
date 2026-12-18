@@ -1961,7 +1961,7 @@
       return;
     }
     if (changes.includes($("cfg-agy-model")) && !liveModels.some(m=>(m.ID||m.id)===$("cfg-agy-model").value)) return showToast("请刷新后选择可用模型",true);
-    if (changes.includes($("cfg-admin-native")) && !confirm("管理员可通过私聊使用高权限功能。移除后将失去该权限。确认保存管理员名单？")) return;
+    if (changes.includes($("cfg-admin-native")) && !confirm("管理员可在私聊和已允许的群聊中执行服务器命令。移除后将失去该权限。确认保存管理员名单？")) return;
     if (changes.some(f=>f.dataset.path.startsWith("access.")) && !confirm($("scope-summary").textContent + "。确认修改回复规则？")) return;
     saving = true;
     updateForm();

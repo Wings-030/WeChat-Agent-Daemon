@@ -37,14 +37,10 @@ type PermissionDecision struct {
 	Reason  string
 }
 
-// DetermineProfile assigns admin_private only to configured administrators in
-// direct messages; group chats always resolve to chat_public.
+// DetermineProfile uses the channel's sender identity, never the room ID or nickname.
 func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGroup bool) Profile {
-	if isGroup {
-		return ProfileChatPublic
-	}
 	sender := strings.TrimSpace(senderID)
-	if sender == "" {
+	if sender == "" || strings.HasSuffix(sender, "@chatroom") {
 		return ProfileChatPublic
 	}
 
@@ -54,7 +50,7 @@ func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGr
 		list = admins.NativeIDs
 	case "weixinoc", "weixin_oc":
 		// QR login binds one private owner. Never elevate a missing or ambiguous identity.
-		if len(admins.WeixinOCIDs) != 1 || strings.HasSuffix(sender, "@chatroom") {
+		if isGroup || len(admins.WeixinOCIDs) != 1 {
 			return ProfileChatPublic
 		}
 		list = admins.WeixinOCIDs
@@ -64,6 +60,9 @@ func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGr
 
 	for _, id := range list {
 		if strings.TrimSpace(id) == sender {
+			if isGroup {
+				return ProfileAdminGroup
+			}
 			return ProfileAdminPrivate
 		}
 	}
@@ -226,7 +225,7 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		return PermissionDecision{Allowed: false, Reason: "hard_denylist_forbidden_tool"}
 	}
 
-	if req.Profile == ProfileChatPublic {
+	if req.Profile != ProfileAdminPrivate {
 		for _, val := range extractArgStrings(req.Args) {
 			if IsCredentialPath(val, patterns) {
 				return PermissionDecision{Allowed: false, Reason: "hard_denylist_credential_path"}
@@ -234,6 +233,20 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		}
 	}
 
+	// Group administrators retain the credential boundary even for shell arguments.
+	if req.Profile == ProfileAdminGroup {
+		if req.Channel != "native" || !strings.HasSuffix(req.ChatID, "@chatroom") || req.SenderID == "" || strings.HasSuffix(req.SenderID, "@chatroom") {
+			return PermissionDecision{Reason: "invalid_group_identity"}
+		}
+		for _, arg := range extractArgStrings(req.Args) {
+			for _, part := range strings.Fields(arg) {
+				if IsCredentialPath(strings.Trim(part, "'\";"), patterns) {
+					return PermissionDecision{Reason: "hard_denylist_credential_path"}
+				}
+			}
+		}
+		return PermissionDecision{Allowed: true, Reason: "admin_group_allow"}
+	}
 	// 2. admin_private allows all non-denylisted Antigravity capabilities directly.
 	if req.Profile == ProfileAdminPrivate {
 		return PermissionDecision{Allowed: true, Reason: "admin_private_allow"}

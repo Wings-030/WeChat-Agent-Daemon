@@ -34,3 +34,15 @@ func TestAdminToolBoundary(t *testing.T) {
 		t.Fatal("public")
 	}
 }
+
+func TestGroupAdminBoundTools(t *testing.T) {
+	s := NewServer(ServerOptions{})
+	b := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "owner", Profile: runtime.ProfileAdminGroup, Hooks: TurnHooks{Admin: &AdminTurn{Write: "wechat_accept_friend", Valid: func() bool { return true }}}}
+	if !s.isToolPermitted(b, "wechat_accept_friend") || s.isToolPermitted(b, "wechat_forward") || s.isToolPermitted(b, "wechat_list_chats") {
+		t.Fatal("wrong grant")
+	}
+	b.Profile = runtime.ProfileChatPublic
+	if s.isToolPermitted(b, "wechat_accept_friend") {
+		t.Fatal("grant leaked")
+	}
+}

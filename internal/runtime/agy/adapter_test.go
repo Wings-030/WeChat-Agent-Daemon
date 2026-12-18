@@ -571,3 +571,40 @@ func TestBlockedACPWriteHonorsDeadline(t *testing.T) {
 		t.Fatalf("blocked write: %v (%s)", err, time.Since(start))
 	}
 }
+
+func TestGroupPermissionChangesWithoutChangingSession(t *testing.T) {
+	dir := t.TempDir()
+	cfg := newTestConfig(dir)
+	cfg.Admins.NativeIDs = []string{"owner"}
+	db, err := store.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: db, Policy: runtime.NewPolicyEngine(cfg.Security, db), CommandFactory: fakeCommandFactory("permission_check", "")})
+	defer a.Close()
+	var sid string
+	var process *managedProc
+	for _, sender := range []string{"friend", "owner", "other", "owner"} {
+		spec := runtime.SessionSpec{Channel: "native", ChatID: "room@chatroom", SenderID: sender, Profile: runtime.DetermineProfile(cfg.Admins, "native", sender, true), Valid: func() bool { return true }}
+		result, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{Text: "check"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(result.Text, "deny-once") != (sender != "owner") {
+			t.Fatal(sender, result.Text)
+		}
+		stored, err := db.GetChatSession(t.Context(), spec.Channel, spec.ChatID)
+		if err != nil || stored.Profile != string(runtime.ProfileChatPublic) {
+			t.Fatal(stored, err)
+		}
+		mp := a.processes[chatKey(spec.Channel, spec.ChatID)]
+		if sid == "" {
+			sid = result.SessionID
+			process = mp
+		}
+		if sid == "" || result.SessionID != sid || stored.AgentSessionID != sid || mp != process || mp.active.Load() != nil || len(a.processes) != 1 {
+			t.Fatal("group session was replaced or retained authority")
+		}
+	}
+}
