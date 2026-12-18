@@ -507,6 +507,9 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			if content == "" && len(ev.Attachments) > 0 {
 				content = fmt.Sprintf("[%s]", ev.Attachments[0].Kind)
 			}
+			if content == "" && ev.Kind == channel.KindSticker {
+				content = "[表情包]"
+			}
 			payload, err := json.Marshal(ev)
 			if err == nil {
 				err = e.store.LogReceipt(ctx, ev.ReceiptID, payload, store.ChatLog{
@@ -914,6 +917,9 @@ func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput) {
 
 	for i, it := range batch.Items {
 		var parts []string
+		if it.Kind == channel.KindSticker {
+			parts = append(parts, "[表情包]")
+		}
 		if q := it.Quote; q != nil && !q.Recalled && q.ImagePath != "" {
 			if data, err := os.ReadFile(q.ImagePath); err == nil && len(data) > 0 {
 				images = append(images, runtime.ImageInput{MimeType: http.DetectContentType(data), Data: data})

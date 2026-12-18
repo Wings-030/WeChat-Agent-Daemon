@@ -255,6 +255,66 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 	}
 }
 
+func TestStickerMessageTriggersAdminReplyAndLogs(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "acc"
+	cfg.Admins.NativeIDs = []string{"owner"}
+	cfg.Pipeline.DebounceWindow = 0
+	cfg.Pipeline.DelayMin = 0
+	cfg.Pipeline.DelayMax = 0
+	reg := channel.NewRegistry()
+	reg.Register(&stubChannel{name: "native"})
+	done := make(chan struct{}, 1)
+	rt := &stubRuntime{replyFn: func(runtime.SessionSpec, runtime.PromptInput) (string, error) {
+		done <- struct{}{}
+		return "收到表情包啦", nil
+	}}
+	eng := NewEngine(Options{
+		Config:   func() *config.Config { return cfg },
+		Store:    st,
+		Runtime:  rt,
+		Channels: reg,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer eng.Close()
+
+	eng.HandleEvent(ctx, channel.InboundEvent{
+		Type: channel.EventMessage, Channel: "native", AccountID: "acc",
+		EventID: "stk-1", MessageID: "stk-1", ChatID: "owner", SenderID: "owner",
+		Kind: channel.KindSticker, OccurredAt: time.Now().UTC(),
+	})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sticker message did not trigger a reply turn")
+	}
+	turns := rt.Turns()
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "[表情包]") {
+		t.Fatalf("expected sticker placeholder in prompt, got %+v", turns)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		logs, err := st.ListRecentChatLogs(ctx, "native", "owner", 10)
+		if err == nil && len(logs) >= 2 {
+			if logs[len(logs)-1].Content != "[表情包]" && logs[len(logs)-2].Content != "[表情包]" {
+				t.Fatalf("sticker placeholder missing from chat logs: %+v", logs)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sticker chat log not persisted: %+v err=%v", logs, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
