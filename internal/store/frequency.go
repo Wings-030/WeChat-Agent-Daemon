@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 )
 
@@ -27,6 +28,72 @@ func (s *Store) StickerSettings(ctx context.Context, a string) (StickerSettings,
 	}
 	return settings, err
 }
+
+type StickerFrequency struct {
+	Hash, Content         string
+	Total, MaxChat, Chats int
+	LastSeen              int64
+}
+
+// FrequentStickers returns the stickers that reached the account-wide or
+// single-chat threshold inside the current rolling window.
+func (s *Store) FrequentStickers(ctx context.Context, account string, p StickerSettings, limit int) ([]StickerFrequency, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	since := time.Now().AddDate(0, 0, -p.Days).Unix()
+	rows, err := s.db.QueryContext(ctx, `SELECT hash,MAX(content),chat,COUNT(*),MAX(at) FROM sticker_hits
+ WHERE account=? AND at>=? GROUP BY hash,chat`, account, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byHash := map[string]*StickerFrequency{}
+	for rows.Next() {
+		var hash, content, chat string
+		var count int
+		var last int64
+		if err = rows.Scan(&hash, &content, &chat, &count, &last); err != nil {
+			return nil, err
+		}
+		item := byHash[hash]
+		if item == nil {
+			item = &StickerFrequency{Hash: hash}
+			byHash[hash] = item
+		}
+		item.Total += count
+		item.Chats++
+		if count > item.MaxChat {
+			item.MaxChat = count
+		}
+		if last > item.LastSeen {
+			item.LastSeen, item.Content = last, content
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]StickerFrequency, 0, len(byHash))
+	for _, item := range byHash {
+		if item.Total >= p.Global || item.MaxChat >= p.PerChat {
+			out = append(out, *item)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Total != out[j].Total {
+			return out[i].Total > out[j].Total
+		}
+		if out[i].LastSeen != out[j].LastSeen {
+			return out[i].LastSeen > out[j].LastSeen
+		}
+		return out[i].Hash < out[j].Hash
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Store) SetStickerSettings(ctx context.Context, a string, p StickerSettings) error {
 	if p.Days < 1 || p.Days > 365 || p.Global < 1 || p.PerChat < 1 || p.Daily < 1 || p.Daily > 100 || p.Concurrency < 1 || p.Concurrency > 3 || len(p.Model) > 128 {
 		return errors.New("invalid sticker settings")
