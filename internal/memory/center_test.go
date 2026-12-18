@@ -17,6 +17,12 @@ func TestInspectOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for owner, n := range map[string]int{"owner": 1, "": 0} {
+		data, err := s.Export(ctx, owner)
+		if err != nil || len(data) != n || n > 0 && data[0].Content != "记录dm" {
+			t.Fatal(data, err)
+		}
+	}
 	c, err := s.Inspect(ctx, "owner", "记录", 0)
 	if err != nil || len(c.Entries) != 1 || c.Entries[0].Content != "记录dm" || c.Entries[0].Level != 4 {
 		t.Fatal(c, err)

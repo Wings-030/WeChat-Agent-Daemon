@@ -283,6 +283,19 @@
     $("memory-dialog").showModal();
     (removing ? $("memory-cancel") : field).focus();
   }
+  $("memory-export").onclick = async () => {
+    if (!confirm("下载全部可见的有效记忆？文件可能含私密正文，请妥善保管。历史、争议和疑似凭据内容会跳过。")) return;
+    const request = memoryRequest;
+    try {
+      const data = await adminPost("memory/export", {});
+      if (request !== memoryRequest) return;
+      const link = node("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"}));
+      link.download = "wxagd-memory.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (err) { showToast(err.message); }
+  };
   $("memory-add").onclick = () => editMemory("create");
   $("memory-cancel").onclick = () => $("memory-dialog").close();
 
