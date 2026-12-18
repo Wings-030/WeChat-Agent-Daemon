@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Manager holds the active Config and coordinates atomic hot-reloads.
@@ -41,6 +44,58 @@ func NewManager(path string) (*Manager, error) {
 // Get returns the active configuration snapshot.
 func (m *Manager) Get() *Config {
 	return m.current.Load()
+}
+
+// Path returns the managed configuration file path.
+func (m *Manager) Path() string {
+	return m.path
+}
+
+// SaveAndReload validates next, atomically persists it to disk, swaps the
+// active snapshot, and notifies all OnChange callbacks.
+func (m *Manager) SaveAndReload(next *Config) (*Config, error) {
+	if next == nil {
+		return nil, fmt.Errorf("config must not be nil")
+	}
+	encoded, err := yaml.Marshal(next)
+	if err != nil {
+		return nil, fmt.Errorf("marshal config yaml: %w", err)
+	}
+	// Re-parse to guarantee identical defaults and validation invariants.
+	validated, err := Parse(encoded)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	dir := filepath.Dir(m.path)
+	if dir != "" && dir != "." {
+		if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("create config directory: %w", mkErr)
+		}
+	}
+	tmpPath := m.path + ".tmp"
+	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("write temp config: %w", err)
+	}
+	if err := os.Rename(tmpPath, m.path); err != nil {
+		_ = os.Remove(tmpPath)
+		m.mu.Unlock()
+		return nil, fmt.Errorf("replace config file: %w", err)
+	}
+
+	prev := m.current.Swap(validated)
+	m.lastHash = sha256.Sum256(encoded)
+	callbacks := make([]func(oldCfg, newCfg *Config), len(m.callbacks))
+	copy(callbacks, m.callbacks)
+	m.mu.Unlock()
+
+	for _, fn := range callbacks {
+		fn(prev, validated)
+	}
+	return validated, nil
 }
 
 // OnChange registers a callback invoked after a successful configuration reload.

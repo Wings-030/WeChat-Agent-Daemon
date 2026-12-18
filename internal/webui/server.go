@@ -1,0 +1,820 @@
+package webui
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/channel/native"
+	"wechat-agent-daemon/internal/channel/weixinoc"
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/pipeline"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+	"wechat-agent-daemon/web"
+)
+
+const (
+	sessionCookieName = "wxagd_session"
+	sessionTTL        = 24 * time.Hour
+)
+
+// Options wires daemon components into the embedded Chinese WebUI server.
+type Options struct {
+	ListenAddr     string
+	AdminToken     string
+	Version        string
+	StartedAt      time.Time
+	ConfigManager  *config.Manager
+	Store          *store.Store
+	Memory         *memory.Store
+	Pipeline       *pipeline.Engine
+	Channels       *channel.Registry
+	NativeAdapter  func() *native.Adapter
+	WeixinOCGetter func() *weixinoc.Adapter
+	ToggleWeixinOC func(ctx context.Context, enabled bool) error
+	Logger         *slog.Logger
+}
+
+type adminSession struct {
+	expiresAt time.Time
+}
+
+// Server hosts the embedded P0 Chinese WebUI and authenticated admin REST API.
+type Server struct {
+	listenAddr string
+	version    string
+	startedAt  time.Time
+	cfgMgr     *config.Manager
+	store      *store.Store
+	memory     *memory.Store
+	pipeline   *pipeline.Engine
+	channels   *channel.Registry
+	nativeFn   func() *native.Adapter
+	weixinocFn func() *weixinoc.Adapter
+	toggleOC   func(ctx context.Context, enabled bool) error
+	logger     *slog.Logger
+
+	tokenMu        sync.RWMutex
+	adminToken     string
+	generatedToken bool
+
+	sessMu       sync.Mutex
+	sessions     map[string]adminSession
+	loginLimiter *runtime.SlidingWindowLimiter
+
+	srvMu   sync.RWMutex
+	httpSrv *http.Server
+	baseURL string
+}
+
+// NewServer constructs a WebUI Server. When AdminToken is empty, an ephemeral
+// random token is generated so endpoints are never exposed unauthenticated.
+func NewServer(opts Options) *Server {
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	addr := strings.TrimSpace(opts.ListenAddr)
+	if addr == "" {
+		addr = "127.0.0.1:8765"
+	}
+	started := opts.StartedAt
+	if started.IsZero() {
+		started = time.Now().UTC()
+	}
+	tok := strings.TrimSpace(opts.AdminToken)
+	generated := false
+	if tok == "" {
+		tok = randomHex(24)
+		generated = true
+	}
+
+	return &Server{
+		listenAddr:     addr,
+		version:        opts.Version,
+		startedAt:      started,
+		cfgMgr:         opts.ConfigManager,
+		store:          opts.Store,
+		memory:         opts.Memory,
+		pipeline:       opts.Pipeline,
+		channels:       opts.Channels,
+		nativeFn:       opts.NativeAdapter,
+		weixinocFn:     opts.WeixinOCGetter,
+		toggleOC:       opts.ToggleWeixinOC,
+		logger:         logger,
+		adminToken:     tok,
+		generatedToken: generated,
+		sessions:       make(map[string]adminSession),
+		loginLimiter:   runtime.NewSlidingWindowLimiter(),
+	}
+}
+
+// UpdateAdminToken updates the accepted admin token on config hot-reload.
+func (s *Server) UpdateAdminToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	s.tokenMu.Lock()
+	s.adminToken = token
+	s.generatedToken = false
+	s.tokenMu.Unlock()
+}
+
+// TokenWasGenerated reports whether an ephemeral fallback token was generated
+// because webui.admin_token was not configured.
+func (s *Server) TokenWasGenerated() bool {
+	s.tokenMu.RLock()
+	defer s.tokenMu.RUnlock()
+	return s.generatedToken
+}
+
+// BaseURL returns the active HTTP listen URL (e.g. "http://127.0.0.1:8765").
+func (s *Server) BaseURL() string {
+	s.srvMu.RLock()
+	defer s.srvMu.RUnlock()
+	return s.baseURL
+}
+
+// Start binds the HTTP listener and begins serving the embedded WebUI.
+func (s *Server) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.listenAddr)
+	if err != nil {
+		return fmt.Errorf("webui: listen %q: %w", s.listenAddr, err)
+	}
+
+	srv := &http.Server{
+		Handler:           s.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	s.srvMu.Lock()
+	s.httpSrv = srv
+	s.baseURL = "http://" + ln.Addr().String()
+	s.srvMu.Unlock()
+
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			s.logger.Error("webui http server exited with error", "error", serveErr)
+		}
+	}()
+
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.Close(shutCtx)
+	}()
+
+	return nil
+}
+
+// Close gracefully shuts down the WebUI HTTP server.
+func (s *Server) Close(ctx context.Context) error {
+	s.srvMu.RLock()
+	srv := s.httpSrv
+	s.srvMu.RUnlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(ctx)
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+
+	// Auth endpoints
+	mux.HandleFunc("/api/auth/login", s.handleLogin)
+	mux.HandleFunc("/api/auth/logout", s.handleLogout)
+	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
+
+	// Overview & controls
+	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
+	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
+	mux.HandleFunc("/api/control/resume", s.requireAuth(s.handlePause(false)))
+
+	// Config hot management
+	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
+
+	// Shadow & proactive
+	mux.HandleFunc("/api/shadow", s.requireAuth(s.handleShadow))
+	mux.HandleFunc("/api/chats", s.requireAuth(s.handleChats))
+	mux.HandleFunc("/api/proactive/send", s.requireAuth(s.handleProactiveSend))
+
+	// Channel login / connect / toggle
+	mux.HandleFunc("/api/channels/native/connect", s.requireAuth(s.handleNativeConnect))
+	mux.HandleFunc("/api/channels/native/qr", s.requireAuth(s.handleNativeQRStart))
+	mux.HandleFunc("/api/channels/native/qr/", s.requireAuth(s.handleNativeQRPoll))
+	mux.HandleFunc("/api/channels/weixinoc/qr", s.requireAuth(s.handleWeixinOCQRStart))
+	mux.HandleFunc("/api/channels/weixinoc/qr/", s.requireAuth(s.handleWeixinOCQRPoll))
+	mux.HandleFunc("/api/channels/weixinoc/toggle", s.requireAuth(s.handleWeixinOCToggle))
+
+	// Embedded static WebUI assets
+	staticFS, err := fs.Sub(web.Assets, ".")
+	if err != nil {
+		staticFS = web.Assets
+	}
+	fileSrv := http.FileServer(http.FS(staticFS))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeJSONError(w, http.StatusNotFound, "api route not found")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		fileSrv.ServeHTTP(w, r)
+	}))
+
+	return mux
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if !s.loginLimiter.Allow("login:"+host, 10, time.Minute, time.Now()) {
+		writeJSONError(w, http.StatusTooManyRequests, "登录尝试过于频繁，请 1 分钟后再试")
+		return
+	}
+
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "无效的登录请求")
+		return
+	}
+	if !s.verifyToken(req.Token) {
+		writeJSONError(w, http.StatusUnauthorized, "管理员令牌错误")
+		return
+	}
+
+	sid := randomHex(32)
+	s.sessMu.Lock()
+	s.sessions[sid] = adminSession{expiresAt: time.Now().UTC().Add(sessionTTL)}
+	s.sessMu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    sid,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   int(sessionTTL.Seconds()),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		s.sessMu.Lock()
+		delete(s.sessions, c.Value)
+		s.sessMu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isAuthenticated(r) {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) isAuthenticated(r *http.Request) bool {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		if s.verifyToken(strings.TrimSpace(auth[7:])) {
+			return true
+		}
+	}
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	sess, ok := s.sessions[c.Value]
+	if !ok {
+		return false
+	}
+	if now.After(sess.expiresAt) {
+		delete(s.sessions, c.Value)
+		return false
+	}
+	return true
+}
+
+func (s *Server) verifyToken(candidate string) bool {
+	s.tokenMu.RLock()
+	expected := s.adminToken
+	s.tokenMu.RUnlock()
+	if expected == "" || candidate == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	cfg := s.cfgMgr.Get()
+	paused := cfg.Daemon.Paused
+	if s.pipeline != nil {
+		paused = s.pipeline.IsPaused()
+	}
+
+	activeSessions := 0
+	if s.store != nil {
+		if list, err := s.store.ListChatSessions(r.Context()); err == nil {
+			activeSessions = len(list)
+		}
+	}
+	memoryCount := 0
+	if s.memory != nil {
+		if n, err := s.memory.Count(r.Context()); err == nil {
+			memoryCount = n
+		}
+	}
+	var chStatuses []channel.HealthStatus
+	if s.channels != nil {
+		chStatuses = s.channels.Statuses()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":         s.version,
+		"engine":          cfg.Runtime.DefaultEngine,
+		"paused":          paused,
+		"shadowEnabled":   cfg.Shadow.Enabled,
+		"nativeEnabled":   cfg.Channels.Native.Enabled,
+		"weixinocEnabled": cfg.Channels.WeixinOC.Enabled,
+		"activeSessions":  activeSessions,
+		"memoryCount":     memoryCount,
+		"uptimeSeconds":   int64(time.Since(s.startedAt).Seconds()),
+		"channels":        chStatuses,
+	})
+}
+
+func (s *Server) handlePause(paused bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if s.pipeline != nil {
+			s.pipeline.SetPaused(paused)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"paused": paused})
+	}
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		cfg := s.cfgMgr.Get()
+		masked, flags := maskConfigSecrets(cfg)
+		yamlBytes, err := yaml.Marshal(masked)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		var generic map[string]any
+		if err := yaml.Unmarshal(yamlBytes, &generic); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config":  generic,
+			"secrets": flags,
+		})
+
+	case http.MethodPut:
+		var body struct {
+			Config map[string]any `json:"config"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil || body.Config == nil {
+			writeJSONError(w, http.StatusBadRequest, "无效的配置 JSON 请求")
+			return
+		}
+		yamlBytes, err := yaml.Marshal(body.Config)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置序列化失败: %v", err))
+			return
+		}
+
+		next := config.Default()
+		dec := yaml.NewDecoder(bytes.NewReader(yamlBytes))
+		dec.KnownFields(true)
+		if err := dec.Decode(next); err != nil && !errors.Is(err, io.EOF) {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置字段解析失败: %v", err))
+			return
+		}
+
+		restoreBlankSecrets(next, s.cfgMgr.Get())
+
+		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"saved": true})
+
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (s *Server) handleShadow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		_, _ = fmt.Sscanf(raw, "%d", &limit)
+	}
+	chatFilter := strings.TrimSpace(r.URL.Query().Get("chat_id"))
+
+	type shadowItem struct {
+		ID            int64     `json:"id"`
+		Channel       string    `json:"channel"`
+		ChatID        string    `json:"chatId"`
+		SenderID      string    `json:"senderId"`
+		TriggerReason string    `json:"triggerReason"`
+		InputSummary  string    `json:"inputSummary"`
+		DraftReply    string    `json:"draftReply"`
+		BubblesJSON   string    `json:"bubblesJson"`
+		ToolCallsJSON string    `json:"toolCallsJson"`
+		LatencyMS     int64     `json:"latencyMs"`
+		Skipped       bool      `json:"skipped"`
+		CreatedAt     time.Time `json:"createdAt"`
+	}
+
+	var items []shadowItem
+	if s.store != nil {
+		recs, err := s.store.ListShadowRecords(r.Context(), limit, chatFilter)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = make([]shadowItem, 0, len(recs))
+		for _, rec := range recs {
+			items = append(items, shadowItem{
+				ID:            rec.ID,
+				Channel:       rec.Channel,
+				ChatID:        rec.ChatID,
+				SenderID:      rec.SenderID,
+				TriggerReason: rec.TriggerReason,
+				InputSummary:  rec.InputSummary,
+				DraftReply:    rec.DraftReply,
+				BubblesJSON:   rec.BubblesJSON,
+				ToolCallsJSON: rec.ToolCallsJSON,
+				LatencyMS:     rec.LatencyMS,
+				Skipped:       rec.Skipped,
+				CreatedAt:     rec.CreatedAt,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	type chatOpt struct {
+		Channel string `json:"channel"`
+		ChatID  string `json:"chatId"`
+		Name    string `json:"name"`
+	}
+	seen := make(map[string]struct{})
+	var chats []chatOpt
+
+	if s.store != nil {
+		if sessions, err := s.store.ListChatSessions(r.Context()); err == nil {
+			for _, cs := range sessions {
+				key := cs.Channel + "\x00" + cs.ChatID
+				if _, ok := seen[key]; !ok {
+					seen[key] = struct{}{}
+					chats = append(chats, chatOpt{Channel: cs.Channel, ChatID: cs.ChatID})
+				}
+			}
+		}
+	}
+	if s.channels != nil {
+		for _, ch := range s.channels.All() {
+			if !ch.Capabilities().ListChats {
+				continue
+			}
+			if list, err := ch.ListChats(r.Context(), 50); err == nil {
+				for _, item := range list {
+					key := ch.Name() + "\x00" + item.ChatID
+					if _, ok := seen[key]; !ok {
+						seen[key] = struct{}{}
+						chats = append(chats, chatOpt{Channel: ch.Name(), ChatID: item.ChatID, Name: item.Name})
+					}
+				}
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"chats": chats})
+}
+
+func (s *Server) handleProactiveSend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if s.pipeline == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "消息管线未初始化")
+		return
+	}
+	var req pipeline.ProactiveRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "无效的请求体")
+		return
+	}
+	res, err := s.pipeline.TriggerProactive(r.Context(), req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleNativeConnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	na := s.getNativeAdapter()
+	if na == nil {
+		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
+		return
+	}
+	if err := na.Connect(r.Context()); err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleNativeQRStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	na := s.getNativeAdapter()
+	if na == nil {
+		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
+		return
+	}
+	sess, err := na.StartQRLogin(r.Context(), true)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleNativeQRPoll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	na := s.getNativeAdapter()
+	if na == nil {
+		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
+		return
+	}
+	opID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/channels/native/qr/"))
+	if opID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing operation id")
+		return
+	}
+	st, err := na.PollAccountOperation(r.Context(), opID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	resp := map[string]any{"status": st}
+	if st == "awaiting_scan" {
+		if pngBytes, qrErr := na.GetLoginQR(r.Context(), opID); qrErr == nil && len(pngBytes) > 0 {
+			resp["qrPngBase64"] = base64.StdEncoding.EncodeToString(pngBytes)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleWeixinOCQRStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	oc := s.getWeixinOCAdapter()
+	if oc == nil {
+		// Create temporary client using current config for QR retrieval.
+		oc = weixinoc.New(weixinoc.Options{Config: s.cfgMgr.Get().Channels.WeixinOC, Logger: s.logger})
+	}
+	sess, err := oc.GetLoginQRCode(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleWeixinOCQRPoll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	qrCode := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/channels/weixinoc/qr/"))
+	if qrCode == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing qrcode")
+		return
+	}
+	oc := s.getWeixinOCAdapter()
+	if oc == nil {
+		oc = weixinoc.New(weixinoc.Options{Config: s.cfgMgr.Get().Channels.WeixinOC, Logger: s.logger})
+	}
+	st, botTok, botID, _, baseURL, err := oc.PollQRCodeStatus(r.Context(), qrCode)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	// If confirmed, persist new credentials safely via SaveAndReload without exposing token back to browser.
+	if st == "confirmed" && botTok != "" && s.cfgMgr != nil {
+		next := cloneConfig(s.cfgMgr.Get())
+		next.Channels.WeixinOC.BotToken = botTok
+		if botID != "" {
+			next.Channels.WeixinOC.BotID = botID
+		}
+		if baseURL != "" {
+			next.Channels.WeixinOC.BaseURL = baseURL
+		}
+		_, _ = s.cfgMgr.SaveAndReload(next)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": st,
+		"botId":  botID,
+	})
+}
+
+func (s *Server) handleWeixinOCToggle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if s.toggleOC != nil {
+		if err := s.toggleOC(r.Context(), req.Enabled); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else if s.cfgMgr != nil {
+		next := cloneConfig(s.cfgMgr.Get())
+		next.Channels.WeixinOC.Enabled = req.Enabled
+		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": req.Enabled})
+}
+
+func (s *Server) getNativeAdapter() *native.Adapter {
+	if s.nativeFn == nil {
+		return nil
+	}
+	return s.nativeFn()
+}
+
+func (s *Server) getWeixinOCAdapter() *weixinoc.Adapter {
+	if s.weixinocFn == nil {
+		return nil
+	}
+	return s.weixinocFn()
+}
+
+func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
+	cp := cloneConfig(src)
+	flags := map[string]bool{
+		"native_token":       strings.TrimSpace(cp.Channels.Native.Token) != "",
+		"weixinoc_bot_token": strings.TrimSpace(cp.Channels.WeixinOC.BotToken) != "",
+		"stt_api_key":        strings.TrimSpace(cp.Peripherals.STT.APIKey) != "",
+		"embedding_api_key":  strings.TrimSpace(cp.Peripherals.Embedding.APIKey) != "",
+		"tts_api_key":        strings.TrimSpace(cp.Peripherals.TTS.APIKey) != "",
+		"webui_admin_token":  strings.TrimSpace(cp.WebUI.AdminToken) != "",
+	}
+	cp.Channels.Native.Token = ""
+	cp.Channels.WeixinOC.BotToken = ""
+	cp.Peripherals.STT.APIKey = ""
+	cp.Peripherals.Embedding.APIKey = ""
+	cp.Peripherals.TTS.APIKey = ""
+	cp.WebUI.AdminToken = ""
+	return cp, flags
+}
+
+func restoreBlankSecrets(dst, cur *config.Config) {
+	if dst == nil || cur == nil {
+		return
+	}
+	if strings.TrimSpace(dst.Channels.Native.Token) == "" {
+		dst.Channels.Native.Token = cur.Channels.Native.Token
+	}
+	if strings.TrimSpace(dst.Channels.WeixinOC.BotToken) == "" {
+		dst.Channels.WeixinOC.BotToken = cur.Channels.WeixinOC.BotToken
+	}
+	if strings.TrimSpace(dst.Peripherals.STT.APIKey) == "" {
+		dst.Peripherals.STT.APIKey = cur.Peripherals.STT.APIKey
+	}
+	if strings.TrimSpace(dst.Peripherals.Embedding.APIKey) == "" {
+		dst.Peripherals.Embedding.APIKey = cur.Peripherals.Embedding.APIKey
+	}
+	if strings.TrimSpace(dst.Peripherals.TTS.APIKey) == "" {
+		dst.Peripherals.TTS.APIKey = cur.Peripherals.TTS.APIKey
+	}
+	if strings.TrimSpace(dst.WebUI.AdminToken) == "" {
+		dst.WebUI.AdminToken = cur.WebUI.AdminToken
+	}
+}
+
+func cloneConfig(src *config.Config) *config.Config {
+	raw, _ := yaml.Marshal(src)
+	cp, err := config.Parse(raw)
+	if err != nil {
+		c := *src
+		return &c
+	}
+	return cp
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
