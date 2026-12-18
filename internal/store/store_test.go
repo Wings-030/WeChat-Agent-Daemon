@@ -292,7 +292,7 @@ func TestGroupSnapshotAtIdenticalTimestamps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	logs, err := s.MissedMessages(ctx, "native", "g")
+	logs, err := s.MissedMessages(ctx, "native", "", "g", time.Now().Add(-time.Hour), 30)
 	if err != nil || len(logs) != 30 || logs[0].ID != 3 || logs[29].ID != 32 {
 		t.Fatalf("wrong snapshot: %d %v", len(logs), err)
 	}
@@ -302,8 +302,33 @@ func TestGroupSnapshotAtIdenticalTimestamps(t *testing.T) {
 	if err = s.RecordReply(ctx, "native", "g", logs[29].ID); err != nil {
 		t.Fatal(err)
 	}
-	logs, err = s.MissedMessages(ctx, "native", "g")
+	logs, err = s.MissedMessages(ctx, "native", "", "g", time.Now().Add(-time.Hour), 30)
 	if err != nil || len(logs) != 1 || logs[0].ID != 33 {
 		t.Fatal("lost arrival", err)
+	}
+}
+
+func TestGroupWindowAfterReply(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.RecordReply(ctx, "native", "g", 1); err != nil {
+		t.Fatal(err)
+	}
+	for i, account := range []string{"a", "a", "b", "a"} {
+		at := time.Now()
+		if i == 1 {
+			at = at.Add(-time.Hour)
+		}
+		if _, err = s.AppendChatLog(ctx, ChatLog{Channel: "native", AccountID: account, ChatID: "g", OccurredAt: at, Direction: "incoming"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs, err := s.MissedMessages(ctx, "native", "a", "g", time.Now().Add(-30*time.Minute), 30)
+	if err != nil || len(logs) != 1 || logs[0].ID != 4 {
+		t.Fatal(logs, err)
 	}
 }

@@ -195,23 +195,26 @@ type ProbabilityReplyConfig struct {
 
 // PipelineConfig controls debounce and humanization output settings.
 type PipelineConfig struct {
-	Commands            map[string]string `yaml:"commands"`
-	Presets             map[string]string `yaml:"presets"`
-	MergeAlbum          bool              `yaml:"merge_album"`
-	ReadReceipt         string            `yaml:"read_receipt"`
-	Typing              bool              `yaml:"typing"`
-	IdleReview          Duration          `yaml:"idle_review"`
-	MemoryDMRounds      int               `yaml:"memory_dm_rounds"`
-	MemoryGroupMessages int               `yaml:"memory_group_messages"`
-	DebounceWindow      Duration          `yaml:"debounce_window"`
-	MaxBubbles          int               `yaml:"max_bubbles"`
-	LongTextThreshold   int               `yaml:"long_text_threshold"`
-	StripMarkdown       bool              `yaml:"strip_markdown"`
-	StripTrailingPeriod bool              `yaml:"strip_trailing_period"`
-	DelayLogBase        float64           `yaml:"delay_log_base"`
-	DelayMin            Duration          `yaml:"delay_min"`
-	DelayMax            Duration          `yaml:"delay_max"`
-	DelayJitterRatio    float64           `yaml:"delay_jitter_ratio"`
+	Commands             map[string]string `yaml:"commands"`
+	Presets              map[string]string `yaml:"presets"`
+	MergeAlbum           bool              `yaml:"merge_album"`
+	ReadReceipt          string            `yaml:"read_receipt"`
+	Typing               bool              `yaml:"typing"`
+	IdleReview           Duration          `yaml:"idle_review"`
+	MemoryDMRounds       int               `yaml:"memory_dm_rounds"`
+	MemoryGroupMessages  int               `yaml:"memory_group_messages"`
+	GroupContextMinutes  int               `yaml:"group_context_minutes"`
+	GroupContextLimit    int               `yaml:"group_context_limit"`
+	GroupContextMaxChars int               `yaml:"group_context_max_chars"`
+	DebounceWindow       Duration          `yaml:"debounce_window"`
+	MaxBubbles           int               `yaml:"max_bubbles"`
+	LongTextThreshold    int               `yaml:"long_text_threshold"`
+	StripMarkdown        bool              `yaml:"strip_markdown"`
+	StripTrailingPeriod  bool              `yaml:"strip_trailing_period"`
+	DelayLogBase         float64           `yaml:"delay_log_base"`
+	DelayMin             Duration          `yaml:"delay_min"`
+	DelayMax             Duration          `yaml:"delay_max"`
+	DelayJitterRatio     float64           `yaml:"delay_jitter_ratio"`
 }
 
 // PeripheralsConfig configures optional external HTTP helper services.
@@ -308,14 +311,17 @@ func Default() *Config {
 		},
 		Pipeline: PipelineConfig{
 			MergeAlbum: true, ReadReceipt: "never", Typing: true,
-			DebounceWindow:    Duration(3 * time.Second),
-			MaxBubbles:        4,
-			LongTextThreshold: 250,
-			StripMarkdown:     true,
-			DelayLogBase:      2.0,
-			DelayMin:          Duration(400 * time.Millisecond),
-			DelayMax:          Duration(3500 * time.Millisecond),
-			DelayJitterRatio:  0.2,
+			GroupContextMinutes:  30,
+			GroupContextLimit:    30,
+			GroupContextMaxChars: 4000,
+			DebounceWindow:       Duration(3 * time.Second),
+			MaxBubbles:           4,
+			LongTextThreshold:    250,
+			StripMarkdown:        true,
+			DelayLogBase:         2.0,
+			DelayMin:             Duration(400 * time.Millisecond),
+			DelayMax:             Duration(3500 * time.Millisecond),
+			DelayJitterRatio:     0.2,
 		},
 		Peripherals: PeripheralsConfig{
 			STT: PeripheralHTTPConfig{
@@ -588,6 +594,15 @@ func (c *Config) Validate() error {
 		if !strings.HasSuffix(group, "@chatroom") || len(users) == 0 {
 			errs = append(errs, errors.New("access.chase_bot requires a group and sender IDs"))
 		}
+	}
+	if v := c.Pipeline.GroupContextMinutes; v < 1 || v > 10080 {
+		errs = append(errs, errors.New("群聊回看时间应为 1 至 10080 分钟"))
+	}
+	if v := c.Pipeline.GroupContextLimit; v < 1 || v > 200 {
+		errs = append(errs, errors.New("群聊回看条数应为 1 至 200 条"))
+	}
+	if v := c.Pipeline.GroupContextMaxChars; v < 1 || v > 50000 {
+		errs = append(errs, errors.New("群聊背景总字数应为 1 至 50000 字符"))
 	}
 	if c.Pipeline.DebounceWindow < 0 {
 		errs = append(errs, errors.New("pipeline.debounce_window must be >= 0"))

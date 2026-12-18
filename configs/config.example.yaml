@@ -95,6 +95,9 @@ pipeline:
   typing: true
   memory_dm_rounds: 10
   memory_group_messages: 50
+  group_context_minutes: 30
+  group_context_limit: 30
+  group_context_max_chars: 4000
   debounce_window: 3s
   max_bubbles: 4
   long_text_threshold: 250

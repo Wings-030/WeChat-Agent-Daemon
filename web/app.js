@@ -1536,7 +1536,7 @@
       let count = 0;
       for (const row of group.querySelectorAll(".row")) {
         const field = row.querySelector("[data-path]");
-        const matches = [name, row.querySelector("label").textContent, field.dataset.path].join(" ").toLowerCase().includes(query);
+        const matches = [name, row.closest("fieldset")?.querySelector("legend")?.textContent, row.querySelector("label").textContent, field.dataset.path].join(" ").toLowerCase().includes(query);
         row.hidden = query ? !matches : visible[field.id] === false && field.validity.valid;
         if (!row.hidden) count++;
       }
