@@ -240,7 +240,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 	var exists int
 	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = 1`).Scan(&exists); err == nil {
-		return nil
+		return s.migrateIncremental(ctx)
 	}
 
 	const ddl = `
@@ -309,7 +309,11 @@ CREATE INDEX IF NOT EXISTS idx_memory_audit_created
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("memory: commit migration: %w", err)
 	}
+	return s.migrateIncremental(ctx)
+}
 
+// migrateIncremental applies the migrations added after the initial schema.
+func (s *Store) migrateIncremental(ctx context.Context) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM schema_migrations").Scan(&version); err != nil {
 		return fmt.Errorf("memory: read migration version: %w", err)
