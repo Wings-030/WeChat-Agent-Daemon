@@ -462,7 +462,11 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		return
 	}
 	// Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
-	if cmd, ok := parseLocalCommand(ev); ok {
+	if cmd, ok := parseLocalCommand(ev, cfg.Pipeline.Commands); ok {
+		if _, custom := cfg.Pipeline.Commands[cmd.Name]; custom && !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, profile) {
+			e.finish(ctx, ids)
+			return
+		}
 		if err := e.reserve(ctx, ids); err != nil {
 			e.logger.Warn("cannot reserve local command", "error", err)
 			return

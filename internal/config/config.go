@@ -191,20 +191,22 @@ type ProbabilityReplyConfig struct {
 
 // PipelineConfig controls debounce and humanization output settings.
 type PipelineConfig struct {
-	MergeAlbum          bool     `yaml:"merge_album"`
-	ReadReceipt         string   `yaml:"read_receipt"`
-	Typing              bool     `yaml:"typing"`
-	MemoryDMRounds      int      `yaml:"memory_dm_rounds"`
-	MemoryGroupMessages int      `yaml:"memory_group_messages"`
-	DebounceWindow      Duration `yaml:"debounce_window"`
-	MaxBubbles          int      `yaml:"max_bubbles"`
-	LongTextThreshold   int      `yaml:"long_text_threshold"`
-	StripMarkdown       bool     `yaml:"strip_markdown"`
-	StripTrailingPeriod bool     `yaml:"strip_trailing_period"`
-	DelayLogBase        float64  `yaml:"delay_log_base"`
-	DelayMin            Duration `yaml:"delay_min"`
-	DelayMax            Duration `yaml:"delay_max"`
-	DelayJitterRatio    float64  `yaml:"delay_jitter_ratio"`
+	Commands            map[string]string `yaml:"commands"`
+	Presets             map[string]string `yaml:"presets"`
+	MergeAlbum          bool              `yaml:"merge_album"`
+	ReadReceipt         string            `yaml:"read_receipt"`
+	Typing              bool              `yaml:"typing"`
+	MemoryDMRounds      int               `yaml:"memory_dm_rounds"`
+	MemoryGroupMessages int               `yaml:"memory_group_messages"`
+	DebounceWindow      Duration          `yaml:"debounce_window"`
+	MaxBubbles          int               `yaml:"max_bubbles"`
+	LongTextThreshold   int               `yaml:"long_text_threshold"`
+	StripMarkdown       bool              `yaml:"strip_markdown"`
+	StripTrailingPeriod bool              `yaml:"strip_trailing_period"`
+	DelayLogBase        float64           `yaml:"delay_log_base"`
+	DelayMin            Duration          `yaml:"delay_min"`
+	DelayMax            Duration          `yaml:"delay_max"`
+	DelayJitterRatio    float64           `yaml:"delay_jitter_ratio"`
 }
 
 // PeripheralsConfig configures optional external HTTP helper services.
@@ -429,6 +431,20 @@ func (c *Config) Secrets() []string {
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
+	for name, reply := range c.Pipeline.Commands {
+		if len(name) < 2 || !strings.HasPrefix(name, "/") || strings.ContainsAny(name, " =\t\r\n") || strings.ToLower(name) != name || strings.TrimSpace(reply) == "" || strings.ContainsAny(reply, "\r\n") {
+			errs = append(errs, errors.New("pipeline.commands requires lowercase /commands and single-line replies"))
+		}
+		switch name {
+		case "/reset", "/forget", "/pause", "/resume", "/status", "/help":
+			errs = append(errs, errors.New("cannot replace built-in commands"))
+		}
+	}
+	for name, prompt := range c.Pipeline.Presets {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "=\r\n") || strings.TrimSpace(prompt) == "" || strings.ContainsAny(prompt, "\r\n") {
+			errs = append(errs, errors.New("invalid proactive preset"))
+		}
+	}
 
 	if strings.TrimSpace(c.Daemon.DataDir) == "" {
 		errs = append(errs, errors.New("daemon.data_dir must not be empty"))

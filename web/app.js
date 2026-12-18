@@ -692,11 +692,32 @@
     chats.value = "";
     updateRecipient();
   };
-  document.querySelectorAll(".chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      $("proactive-prompt").value = chip.dataset.preset;
-    });
-  });
+  const builtins = Object.fromEntries(all("#preset-list button").map(b => [b.textContent,b.dataset.preset]));
+  $("manage-presets").onclick = () => {
+    openTab("config");
+    selectGroup(0);
+    $("cfg-presets").focus();
+  };
+  function renderPresets(presets) {
+    const entries = Object.entries(presets || {});
+    $("preset-list").replaceChildren(...(entries.length ? entries : Object.entries(builtins)).map(([name, prompt]) => {
+      const chip = node("button", name, "chip");
+      chip.type = "button";
+      chip.onclick = () => { $("proactive-prompt").value = prompt; };
+      return chip;
+    }));
+  }
+  renderPresets();
+  function readPairs(field) {
+    const result = Object.create(null);
+    for (const line of field.value.split("\n")) {
+      if (!line.trim()) continue;
+      const at = line.indexOf("="), key = line.slice(0,at).trim(), text = line.slice(at+1).trim();
+      if (at < 1 || !key || !text || Object.hasOwn(result,key)) throw new Error("每行填写一组，名称不可重复，使用等号分隔。");
+      result[key] = text;
+    }
+    return result;
+  }
 
   $("proactive-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -751,6 +772,10 @@
     return field.type === "checkbox" ? field.checked : field.value;
   }
   function assign(field, v) {
+    if (field.hasAttribute("data-pairs")) {
+      field.value = Object.entries(v || {}).map(([k,text]) => k + " = " + text).join("\n");
+      return;
+    }
     if (field.type === "checkbox") field.checked = String(v) === "true";
     else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
   }
@@ -822,6 +847,8 @@
     "cfg-tts-max-chars": "清洗后超过上限时改发文字。",
     "cfg-stt-url": "填写服务根地址（含版本前缀），自动追加 /audio/transcriptions。",
     "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
+    "cfg-presets": "每行一项，格式为 名称 = 提示词。留空使用三个默认预设。",
+    "cfg-commands": "每行一项，格式为 /指令 = 固定回复。对准入会话公开，不调用模型。",
     "cfg-concurrency": "修改并发上限后需要重启服务。",
   };
   const duration = /^(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/;
@@ -853,6 +880,7 @@
   function validate(field) {
     if (field.hasAttribute("data-list")) showItems(field);
     field.setCustomValidity("");
+    if (field.hasAttribute("data-pairs")) { try { readPairs(field); } catch (err) { field.setCustomValidity(err.message); } }
     if (field.type === "url" && field.value) {
       try {
         const url = new URL(field.value);
@@ -929,6 +957,7 @@
   }
 
   function populate({config, secrets}) {
+    renderPresets(config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;
     setOwner(ids?.length === 1 ? ids[0] : "");
     $("model").textContent = config.runtime.agy.default_model || "—";
@@ -981,7 +1010,8 @@
         const path = field.dataset.path.split(".");
         const key = path.pop();
         const obj = path.reduce((o, k) => o[k], data.config);
-        if (field.hasAttribute("data-list")) obj[key] = listItems(field);
+        if (field.hasAttribute("data-pairs")) obj[key] = readPairs(field);
+        else if (field.hasAttribute("data-list")) obj[key] = listItems(field);
         else if (field.type === "number") obj[key] = field.valueAsNumber;
         else if (field.hasAttribute("data-duration")) obj[key] = field.value.trim();
         else obj[key] = value(field);

@@ -83,6 +83,8 @@ access:
     allowed_groups: []
 
 pipeline:
+  commands: {} # {"/hours": "09:00–18:00"}
+  presets: {} # {"Morning": "Send a morning greeting."}
   merge_album: true
   read_receipt: never # never | on_inbound
   typing: true

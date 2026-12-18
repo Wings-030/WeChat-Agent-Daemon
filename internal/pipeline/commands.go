@@ -16,7 +16,7 @@ type parsedCommand struct {
 
 // parseLocalCommand checks whether an inbound event invokes a built-in P0 local command.
 // Local commands never call the Agent CLI and consume zero model quota.
-func parseLocalCommand(ev channel.InboundEvent) (parsedCommand, bool) {
+func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (parsedCommand, bool) {
 	text := strings.TrimSpace(ev.Text)
 	if text == "" {
 		return parsedCommand{}, false
@@ -46,6 +46,9 @@ func parseLocalCommand(ev channel.InboundEvent) (parsedCommand, bool) {
 		args := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
 		return parsedCommand{Name: cmd, Args: args}, true
 	default:
+		if len(custom) > 0 && len(fields) == 1 && custom[0][cmd] != "" {
+			return parsedCommand{Name: cmd}, true
+		}
 		return parsedCommand{}, false
 	}
 }
@@ -129,7 +132,7 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 		return "已恢复自动回复运行。"
 
 	default:
-		return ""
+		return e.cfgFn().Pipeline.Commands[cmd.Name]
 	}
 }
 
