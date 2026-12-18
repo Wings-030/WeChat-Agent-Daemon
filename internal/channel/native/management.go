@@ -52,33 +52,40 @@ type endpoint struct {
 }
 
 var endpoints = map[string]endpoint{
-	"contacts":        {"GET", "contacts", Read, false, false, false},
-	"contact":         {"GET", "contacts/{id}", Read, false, false, false},
-	"refresh_contact": {"POST", "contacts/{id}/refresh", Read, true, false, false},
-	"avatar":          {"GET", "avatars/{id}", Media, false, false, true},
-	"refresh_avatar":  {"POST", "avatars/{id}/refresh", Read | Media, true, false, false},
-	"update_contact":  {"PATCH", "contacts/{id}", Admin, true, false, false},
-	"delete_contact":  {"DELETE", "contacts/{id}", Admin, true, false, false},
-	"labels":          {"GET", "contact-labels", Read, false, false, false},
-	"refresh_labels":  {"POST", "contact-labels/refresh", Read, true, false, false},
-	"create_label":    {"POST", "contact-labels", Admin, true, false, false},
-	"rename_label":    {"PATCH", "contact-labels/{id}", Admin, true, false, false},
-	"delete_label":    {"DELETE", "contact-labels/{id}", Admin, true, false, false},
-	"requests":        {"GET", "contact-requests", Read, false, false, false},
-	"request":         {"GET", "contact-requests/{id}", Read, false, false, false},
-	"discover":        {"POST", "search/contacts", Read, false, false, false},
-	"apply":           {"POST", "contact-requests", Read | Admin, true, true, false},
-	"accept":          {"POST", "contact-requests/{id}/accept", Read | Admin, true, true, false},
-	"delete_request":  {"DELETE", "contact-requests/{id}", Admin, true, false, false},
-	"profile":         {"GET", "profile?refresh=true", Read, false, false, false},
-	"update_profile":  {"PATCH", "profile", Admin, false, false, false},
-	"own_avatar":      {"GET", "profile/avatar", Media, false, false, true},
-	"own_cover":       {"GET", "profile/cover", Media, false, false, true},
-	"upload_avatar":   {"PUT", "profile/avatar", Admin, false, false, false},
-	"upload_cover":    {"PUT", "profile/cover", Admin, false, false, false},
-	"qr":              {"GET", "profile/qr-code", Admin, false, false, true},
-	"forward":         {"POST", "forwards", Read | Send, true, true, false},
-	"reset_qr":        {"POST", "profile/qr-code/reset", Admin, false, false, true},
+	"stickers":         {"GET", "custom-stickers", Media, false, false, false},
+	"sticker_preview":  {"GET", "custom-stickers/{id}", Media, false, false, true},
+	"sticker_download": {"POST", "sticker-downloads", Media, true, true, false},
+	"sticker_sync":     {"POST", "sticker-syncs", Send, true, true, false},
+	"sticker_add":      {"POST", "custom-stickers", Read | Media | Send, true, true, false},
+	"sticker_move":     {"PATCH", "custom-stickers/{id}", Send, true, true, false},
+	"sticker_delete":   {"DELETE", "custom-stickers/{id}", Send, true, true, false},
+	"contacts":         {"GET", "contacts", Read, false, false, false},
+	"contact":          {"GET", "contacts/{id}", Read, false, false, false},
+	"refresh_contact":  {"POST", "contacts/{id}/refresh", Read, true, false, false},
+	"avatar":           {"GET", "avatars/{id}", Media, false, false, true},
+	"refresh_avatar":   {"POST", "avatars/{id}/refresh", Read | Media, true, false, false},
+	"update_contact":   {"PATCH", "contacts/{id}", Admin, true, false, false},
+	"delete_contact":   {"DELETE", "contacts/{id}", Admin, true, false, false},
+	"labels":           {"GET", "contact-labels", Read, false, false, false},
+	"refresh_labels":   {"POST", "contact-labels/refresh", Read, true, false, false},
+	"create_label":     {"POST", "contact-labels", Admin, true, false, false},
+	"rename_label":     {"PATCH", "contact-labels/{id}", Admin, true, false, false},
+	"delete_label":     {"DELETE", "contact-labels/{id}", Admin, true, false, false},
+	"requests":         {"GET", "contact-requests", Read, false, false, false},
+	"request":          {"GET", "contact-requests/{id}", Read, false, false, false},
+	"discover":         {"POST", "search/contacts", Read, false, false, false},
+	"apply":            {"POST", "contact-requests", Read | Admin, true, true, false},
+	"accept":           {"POST", "contact-requests/{id}/accept", Read | Admin, true, true, false},
+	"delete_request":   {"DELETE", "contact-requests/{id}", Admin, true, false, false},
+	"profile":          {"GET", "profile?refresh=true", Read, false, false, false},
+	"update_profile":   {"PATCH", "profile", Admin, false, false, false},
+	"own_avatar":       {"GET", "profile/avatar", Media, false, false, true},
+	"own_cover":        {"GET", "profile/cover", Media, false, false, true},
+	"upload_avatar":    {"PUT", "profile/avatar", Admin, false, false, false},
+	"upload_cover":     {"PUT", "profile/cover", Admin, false, false, false},
+	"qr":               {"GET", "profile/qr-code", Admin, false, false, true},
+	"forward":          {"POST", "forwards", Read | Send, true, true, false},
+	"reset_qr":         {"POST", "profile/qr-code/reset", Admin, false, false, true},
 }
 
 var invalid = errors.New("invalid native operation")
@@ -208,6 +215,9 @@ func (a *Adapter) Manage(ctx context.Context, auth Authority, q ManagementReques
 	if len(data) > 0 {
 		req.Header.Set("Content-Type", mime)
 	}
+	if q.Action == "sticker_move" || q.Action == "sticker_delete" {
+		req.Header.Set("If-Match", `"`+q.Version+`"`)
+	}
 	if ep.key {
 		req.Header.Set("Idempotency-Key", op.RequestID)
 	}
@@ -316,6 +326,8 @@ func (a *Adapter) pollManagement(ctx context.Context, op store.NativeOperation) 
 
 func (a *Adapter) prepareManagement(ctx context.Context, ep *endpoint, q ManagementRequest) (any, error) {
 	switch q.Action {
+	case "sticker_move", "sticker_delete", "sticker_download", "sticker_preview", "sticker_sync", "sticker_add":
+		return a.savedRequest(ctx, ep, q)
 	case "forward":
 		return a.prepareForward(ctx, ep, q)
 	case "contacts", "requests":

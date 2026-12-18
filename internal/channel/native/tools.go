@@ -86,7 +86,7 @@ func (a *Adapter) prepareSticker(ctx context.Context, path string, r mcp.NativeR
 		return nil, &mcp.GatewayError{Code: "not_found"}
 	}
 	out := map[string]string{"job_id": job.ID, "state": job.State}
-	if job.State == "succeeded" {
+	if job.State == "available" || job.State == "succeeded" {
 		id := job.Result.ID
 		if id == "" {
 			id = job.ID
