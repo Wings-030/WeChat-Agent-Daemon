@@ -1,0 +1,14 @@
+[Unit]
+Description=WeChat Agent Daemon
+
+[Service]
+Type=exec
+WorkingDirectory=%h/.local/share/wxagd/current
+ExecStart=%h/.local/share/wxagd/current/wxagd -config config.yaml
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+UMask=0077
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

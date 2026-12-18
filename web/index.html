@@ -340,7 +340,7 @@
         <p>保留最近七份，含聊天数据库、长期记忆数据库和配置。同机损坏可能导致全部丢失，请另存到安全位置。目录 <code id="backup-root"></code></p>
         <p id="backup-status" role="status"></p>
         <div id="backup-list"></div>
-        <details><summary>如何恢复</summary><p>先检查完整性并另存当前数据和遗忘记录。用服务账号在工作目录运行 <code>scripts/restore.sh 程序路径 配置路径 快照ID</code>，脚本会停服恢复。核对配置与遗忘记录后再运行 <code>systemctl start wxagd.service</code>。</p></details>
+        <details><summary>如何恢复</summary><p>先检查完整性并另存当前数据和遗忘记录。使用安装脚本部署时，以服务账号进入 <code>~/.local/share/wxagd/current</code>，运行 <code>sh 仓库路径/scripts/restore.sh ./wxagd config.yaml 快照ID</code> 停服恢复。核对配置与遗忘记录后运行 <code>systemctl --user start wxagd.service</code>。</p></details>
         <details><summary>媒体缓存巡检（每 30 分钟）</summary>
         <p id="cleanup-report" role="status"></p></details>
       </section>
