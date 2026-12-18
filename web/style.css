@@ -285,7 +285,14 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .ops-row time { font: 12px var(--mono); color: var(--dim); }
 .ops-row code { text-align: right; }
 .ops-row p { white-space: pre-wrap; margin-top: 4px; }
-@media (max-width: 800px) { aside nav { flex-wrap: wrap; } aside nav .tab { width: 33.333%; padding: 6px 2px; font-size: 13px; } }
+#backup-list .ops-row { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
+#backup-list code { max-width: none; text-align: left; font: 12px var(--mono); }
+#health-alert { margin: 12px 0; }
+@media (max-width: 800px) {
+  aside { grid-template-columns: minmax(0, 1fr) auto; }
+  aside nav { min-width: 0; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+  aside nav .tab { width: auto; flex: 1 0 auto; padding: 6px 12px; font-size: 13px; }
+}
 @media (max-width: 620px) { .ops-row { grid-template-columns: 1fr auto; gap: 6px; } .ops-row > div { grid-area: 2/1/3/-1; } .ops-row code { max-width: 140px; } }
 
 .task-item { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr) auto; align-items: start; padding: 24px 0; gap: 20px; overflow-wrap: anywhere; }

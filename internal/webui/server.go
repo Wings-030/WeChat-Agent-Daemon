@@ -26,6 +26,7 @@ import (
 	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/channel/weixinoc"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/media"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/ops"
 	"wechat-agent-daemon/internal/pipeline"
@@ -45,6 +46,7 @@ type Options struct {
 	AdminToken     string
 	Version        string
 	StartedAt      time.Time
+	Sandbox        *media.Sandbox
 	Backups        *backup.Manager
 	ConfigManager  *config.Manager
 	Store          *store.Store
@@ -65,6 +67,7 @@ type Server struct {
 	listenAddr string
 	version    string
 	startedAt  time.Time
+	sandbox    *media.Sandbox
 	backups    *backup.Manager
 	cfgMgr     *config.Manager
 	store      *store.Store
@@ -116,6 +119,7 @@ func NewServer(opts Options) *Server {
 		version:        opts.Version,
 		startedAt:      started,
 		cfgMgr:         opts.ConfigManager,
+		sandbox:        opts.Sandbox,
 		backups:        opts.Backups,
 		store:          opts.Store,
 		memory:         opts.Memory,
@@ -488,6 +492,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Admins.WeixinOCIDs = current.Admins.WeixinOCIDs
 		next.Channels.WeixinOC = current.Channels.WeixinOC
 		next.Runtime.Agy.BinaryPath = current.Runtime.Agy.BinaryPath
+		next.Daemon.MediaSandboxDir = current.Daemon.MediaSandboxDir
 		next.Daemon.DataDir = current.Daemon.DataDir
 		next.Daemon.DBPath = current.Daemon.DBPath
 		next.Daemon.MemoryDBPath = current.Daemon.MemoryDBPath

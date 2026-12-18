@@ -44,6 +44,9 @@ func TestSandboxIsolationAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PruneOlderThan failed: %v", err)
 	}
+	if v := sb.LastCleanup(); v.Failed || v.Removed != 1 || v.At.IsZero() {
+		t.Fatal(v)
+	}
 	if removed != 1 {
 		t.Fatalf("expected 1 removed file, got %d", removed)
 	}
