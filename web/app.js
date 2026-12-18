@@ -944,6 +944,46 @@
     $("task-rows").replaceChildren();
   }
   const taskState = {completed:"已执行", unconfirmed:"结果未确认", skipped:"未发言", denied:"权限失效", pending:"待执行"};
+  const taskChannelNames = {native:"WeChat Native", weixinoc:"Weixin OC"};
+  function taskChannelLabel(channel) {
+    return taskChannelNames[channel] || channel || "未知渠道";
+  }
+  function taskChatLabel(channel, chat) {
+    const found = cachedChats.find(c => c.channel === channel && c.chatId === chat);
+    return found && found.name && found.name !== chat ? found.name : (chat || "未指定会话");
+  }
+  function taskCronLabel(expr) {
+    if (!expr) return "单次";
+    const preset = [...$("task-cron-preset").options].find(o => o.value === expr && o.value !== "__custom__");
+    if (preset) return preset.textContent.trim();
+    const parts = expr.trim().split(/\s+/), weekdays = ["日","一","二","三","四","五","六"];
+    if (parts.length !== 5) return "自定义周期（" + expr + "）";
+    const [minute, hour, day, month, weekday] = parts, isNum = s => /^\d+$/.test(s);
+    const time = isNum(minute) && isNum(hour) && +minute < 60 && +hour < 24
+      ? String(+hour).padStart(2, "0") + ":" + String(+minute).padStart(2, "0") : "";
+    if (time && day === "*" && month === "*") {
+      if (weekday === "*") return "每天 " + time;
+      if (/^[0-7]$/.test(weekday)) return "每周" + weekdays[+weekday % 7] + " " + time;
+      if (weekday === "1-5") return "工作日 " + time;
+      if (/^\d(,\d)+$/.test(weekday) && weekday.split(",").every(d => +d <= 7)) {
+        return "每周" + weekday.split(",").map(d => weekdays[+d % 7]).join("、") + " " + time;
+      }
+    }
+    if (time && weekday === "*" && month === "*" && isNum(day) && +day >= 1 && +day <= 31) {
+      return "每月 " + (+day) + " 日 " + time;
+    }
+    if (time && weekday === "*" && isNum(day) && isNum(month) && +day >= 1 && +day <= 31 && +month >= 1 && +month <= 12) {
+      return "每年 " + (+month) + " 月 " + (+day) + " 日 " + time;
+    }
+    if (day === "*" && month === "*" && weekday === "*" && hour === "*" && isNum(minute) && +minute < 60) {
+      return "每小时第 " + (+minute) + " 分";
+    }
+    return "自定义周期（" + expr + "）";
+  }
+  async function ensureChatCache() {
+    if (cachedChats.length) return;
+    try { cachedChats = (await api("/api/chats")).chats || []; } catch { /* fall back to raw ids */ }
+  }
   async function loadTasks(offset = 0) {
     const request = ++taskRequest;
     const list = $("task-rows"), status = $("task-status");
@@ -951,6 +991,8 @@
     $("task-prev").disabled = $("task-next").disabled = true;
     list.replaceChildren();
     try {
+      await ensureChatCache();
+      if (request !== taskRequest) return;
       const data = await adminPost("tasks", {action:"list", offset});
       if (request !== taskRequest) return;
       taskOffset = offset;
@@ -962,10 +1004,13 @@
       for (const t of data.tasks) {
         const row = node("article", "", "task-item");
         const head = node("div"), main = node("div"), actions = node("div", "", "actions");
-        head.append(node("small", t.Channel), node("h3", t.Chat), node("code", t.Cron || "单次"));
+        const channel = taskChannelLabel(t.Channel), place = taskChatLabel(t.Channel, t.Chat);
+        const prompt = t.Prompt === "正文受限" ? "内容不可展示（受权限或安全策略限制）" : t.Prompt;
+        head.append(node("small", channel), node("h3", place), node("code", taskCronLabel(t.Cron)));
+        if (place !== t.Chat) head.querySelector("h3").title = "会话 ID：" + t.Chat;
         const next = t.Next === 1 ? "等待调度" : t.Next ? "下次 " + memoryDate.format(t.Next) : "无后续计划";
         main.append(node("span", t.Paused ? "已暂停" : taskState[t.Status] || t.Status,
-          "badge " + (t.Paused || ["denied","unconfirmed"].includes(t.Status) ? "badge-warn" : "badge-ok")), node("p", t.Prompt), node("code", next));
+          "badge " + (t.Paused || ["denied","unconfirmed"].includes(t.Status) ? "badge-warn" : "badge-ok")), node("p", prompt), node("code", next));
         const history = node("details");
         history.append(node("summary","执行记录"));
         history.ontoggle = async () => {
@@ -982,7 +1027,7 @@
           if ((!t.Next && action === "pause") || (action === "run" && (t.Paused || t.Next === 1))) continue;
           const btn = node("button", label);
           btn.onclick = async () => {
-            if (["run","delete"].includes(action) && !confirm("确认" + label + "「" + t.Chat + "」的任务？")) return;
+            if (["run","delete"].includes(action) && !confirm("确认" + label + "「" + place + "」的任务？")) return;
             btn.disabled = true;
             try {
               await adminPost("tasks",{id:t.ID, action});
