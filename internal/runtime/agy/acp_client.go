@@ -293,8 +293,8 @@ func (c *acpClient) SessionSetModel(ctx context.Context, sessionID, modelID stri
 	return c.call(ctx, "session/set_model", params, &res)
 }
 
-func (c *acpClient) SessionPrompt(ctx context.Context, sessionID, text string, images []runtime.ImageInput, onUpdate UpdateCallback) (string, runtime.UsageInfo, error) {
-	blocks := make([]acpPromptBlock, 0, 1+len(images))
+func (c *acpClient) SessionPrompt(ctx context.Context, sessionID, text string, images []runtime.ImageInput, audio []runtime.AudioInput, onUpdate UpdateCallback) (string, runtime.UsageInfo, error) {
+	blocks := make([]acpPromptBlock, 0, 1+len(images)+len(audio))
 	if text != "" {
 		blocks = append(blocks, acpPromptBlock{
 			Type: "text",
@@ -310,6 +310,17 @@ func (c *acpClient) SessionPrompt(ctx context.Context, sessionID, text string, i
 			Type:     "image",
 			MimeType: mime,
 			Data:     base64.StdEncoding.EncodeToString(img.Data),
+		})
+	}
+	for _, aud := range audio {
+		mime := strings.TrimSpace(aud.MimeType)
+		if mime == "" {
+			mime = "audio/wav"
+		}
+		blocks = append(blocks, acpPromptBlock{
+			Type:     "audio",
+			MimeType: mime,
+			Data:     base64.StdEncoding.EncodeToString(aud.Data),
 		})
 	}
 

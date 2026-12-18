@@ -34,12 +34,11 @@ type Options struct {
 	MCP       *mcp.Server
 	Channels  *channel.Registry
 	Sandbox   *media.Sandbox
-	STT       media.Transcriber
 	Logger    *slog.Logger
 	RandFloat func() float64
 }
 
-// Engine orchestrates dedupe, STT, ACL/triggering, debounce, local commands,
+// Engine orchestrates dedupe, ACL/triggering, debounce, local commands,
 // per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
 	drafts       sync.Map // one-use confirmations, scoped to an adapter lifetime
@@ -57,9 +56,6 @@ type Engine struct {
 	acl          *ACL
 	debouncer    *Debouncer
 	randFloat    func() float64
-
-	sttMu sync.RWMutex
-	stt   media.Transcriber
 
 	paused      atomic.Bool
 	ingress     *chatQueue
@@ -102,7 +98,6 @@ func NewEngine(opts Options) *Engine {
 		generations: make(map[string]uint64),
 		debouncer:   NewDebouncer(),
 		randFloat:   opts.RandFloat,
-		stt:         opts.STT,
 		slots:       newTurnLimit(concurrency),
 		chatLocks:   make(map[string]*sync.Mutex),
 		ctx:         ctx,
@@ -126,20 +121,6 @@ func NewEngine(opts Options) *Engine {
 // ACL exposes the underlying ACL evaluator (e.g. for deterministic test hooks).
 func (e *Engine) ACL() *ACL {
 	return e.acl
-}
-
-// SetSTT updates the active STT client on config hot-reload.
-func (e *Engine) SetSTT(stt media.Transcriber) {
-	e.sttMu.Lock()
-	e.stt = stt
-	e.sttMu.Unlock()
-}
-
-func (e *Engine) getSTT() media.Transcriber {
-	e.sttMu.RLock()
-	s := e.stt
-	e.sttMu.RUnlock()
-	return s
 }
 
 // IsPaused reports whether automatic outbound replies are paused.
@@ -497,7 +478,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			return
 		}
 		if !e.IsPaused() {
-			ev = e.transcribeVoiceIfNeeded(ctx, ev)
+			ev = ensureVoicePlaceholder(ev)
 		}
 		if ctx.Err() != nil {
 			return
@@ -636,47 +617,21 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	enqueue()
 }
 
-func (e *Engine) transcribeVoiceIfNeeded(ctx context.Context, ev channel.InboundEvent) channel.InboundEvent {
-	var voiceAtt *channel.MediaAttachment
+func ensureVoicePlaceholder(ev channel.InboundEvent) channel.InboundEvent {
+	if ev.Kind != channel.KindVoice || strings.TrimSpace(ev.Text) != "" {
+		return ev
+	}
+	durSec := 0
 	for i := range ev.Attachments {
 		if ev.Attachments[i].Kind == channel.KindVoice {
-			voiceAtt = &ev.Attachments[i]
+			durSec = ev.Attachments[i].DurationSec
 			break
 		}
 	}
-	if ev.Kind != channel.KindVoice && voiceAtt == nil {
-		return ev
-	}
-
-	durSec := 0
-	if voiceAtt != nil {
-		durSec = voiceAtt.DurationSec
-	}
-
-	var formatted string
-	if strings.TrimSpace(ev.VoiceTranscript) != "" {
-		formatted = media.FormatVoiceTranscript(durSec, ev.VoiceTranscript)
-	} else if voiceAtt != nil && voiceAtt.LocalPath != "" {
-		if stt := e.getSTT(); stt != nil {
-			txt, err := stt.Transcribe(ctx, voiceAtt.LocalPath)
-			if err != nil {
-				e.logger.Warn("inbound voice STT failed; degrading to placeholder",
-					"channel", ev.Channel, "chat_id", ev.ChatID, "error", err)
-				formatted = media.FormatVoiceFallback(durSec)
-			} else {
-				formatted = media.FormatVoiceTranscript(durSec, txt)
-			}
-		} else {
-			formatted = media.FormatVoiceFallback(durSec)
-		}
+	if durSec > 0 {
+		ev.Text = fmt.Sprintf("[语音消息（%d秒）]", durSec)
 	} else {
-		formatted = media.FormatVoiceFallback(durSec)
-	}
-
-	if strings.TrimSpace(ev.Text) == "" {
-		ev.Text = formatted
-	} else {
-		ev.Text = ev.Text + "\n" + formatted
+		ev.Text = "[语音消息]"
 	}
 	return ev
 }
@@ -770,9 +725,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	if batch.passive {
 		turnProfile = runtime.ProfileChatPublic
 	}
-	lines, images := assembleBatchInput(*batch)
+	lines, images, audio := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
-	if strings.TrimSpace(userText) == "" && len(images) == 0 {
+	if strings.TrimSpace(userText) == "" && len(images) == 0 && len(audio) == 0 {
 		e.finish(ctx, ids)
 		return
 	}
@@ -884,6 +839,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		Text:          promptText,
 		RecoverText:   recoveryText(*batch, lines, logs, cfg.Pipeline, userText),
 		Images:        images,
+		Audio:         audio,
 		MemoryContext: memCtx,
 		AdminProfile:  adminProfile,
 		TurnNotes:     delivery.turnNotes,
@@ -911,9 +867,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	e.finish(ctx, ids)
 }
 
-func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput) {
+func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, []runtime.AudioInput) {
 	lines := make([]string, len(batch.Items))
 	var images []runtime.ImageInput
+	var audio []runtime.AudioInput
 
 	for i, it := range batch.Items {
 		var parts []string
@@ -961,11 +918,35 @@ func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput) {
 				} else {
 					parts = append(parts, "[文件下载失败]")
 				}
+			} else if att.Kind == channel.KindVoice {
+				switch {
+				case att.LocalPath == "":
+					parts = append(parts, "[语音消息下载失败]")
+				default:
+					data, err := os.ReadFile(att.LocalPath)
+					if err != nil || len(data) == 0 {
+						parts = append(parts, "[语音消息读取失败]")
+					} else if contentType := audioContentType(att.MimeType, data); contentType == "" {
+						parts = append(parts, "[语音消息格式不受支持]")
+					} else {
+						audio = append(audio, runtime.AudioInput{MimeType: contentType, Data: data})
+					}
+				}
 			}
 		}
 		lines[i] = strings.Join(parts, " ")
 	}
-	return lines, images
+	return lines, images, audio
+}
+
+func audioContentType(declared string, data []byte) string {
+	if t := strings.TrimSpace(declared); strings.HasPrefix(strings.ToLower(t), "audio/") {
+		return t
+	}
+	if t := http.DetectContentType(data); strings.HasPrefix(strings.ToLower(t), "audio/") {
+		return t
+	}
+	return ""
 }
 
 func (e *Engine) lockForChat(ch, chatID string) *sync.Mutex {

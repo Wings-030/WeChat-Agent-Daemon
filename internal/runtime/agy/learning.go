@@ -31,7 +31,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (map[int]stri
 	}
 	raw, _ := json.Marshal(texts)
 	var b strings.Builder
-	_, _, err = c.SessionPrompt(ctx, sid, string(raw), nil, func(u SessionUpdate) {
+	_, _, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" {
 			b.WriteString(u.Text)
 		}

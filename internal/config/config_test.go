@@ -46,6 +46,22 @@ daemon:
 	}
 }
 
+func TestLegacySTTConfigIsIgnored(t *testing.T) {
+	cfg, err := Parse([]byte(`
+peripherals:
+  stt:
+    enabled: true
+    base_url: https://voice.example/v1
+    api_key: old-secret
+`))
+	if err != nil {
+		t.Fatalf("Parse legacy config failed: %v", err)
+	}
+	if cfg.Peripherals.STT != nil {
+		t.Fatalf("legacy STT config must be discarded")
+	}
+}
+
 func TestValidateIsolationAndSecurityInvariants(t *testing.T) {
 	cases := []struct {
 		name string
@@ -148,8 +164,8 @@ channels:
   weixinoc:
     bot_token: weixinoc-secret-token
 peripherals:
-  stt:
-    api_key: stt-secret-key
+  tts:
+    api_key: tts-secret-key
 security:
   credential_denylist_patterns:
     - /etc/custom/*secret*

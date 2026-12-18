@@ -67,6 +67,12 @@ type ImageInput struct {
 	Data     []byte
 }
 
+// AudioInput carries an inbound voice attachment for multimodal turns.
+type AudioInput struct {
+	MimeType string
+	Data     []byte
+}
+
 // BindMCP enables a process-local endpoint for one turn. The adapter retains
 // only the opaque key and calls release even if session setup fails.
 type BindMCP func(previous string) (key string, server MCPServerSpec, release func(), err error)
@@ -92,6 +98,7 @@ type SessionSpec struct {
 type PromptInput struct {
 	Text          string
 	Images        []ImageInput
+	Audio         []AudioInput
 	MemoryContext string
 	// AdminProfile carries the administrator's long-term profile for this turn
 	// only, so it never invalidates the stable system prompt hash.

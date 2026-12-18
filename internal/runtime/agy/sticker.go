@@ -39,7 +39,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	}
 	images := []runtime.ImageInput{{MimeType: http.DetectContentType(original), Data: original}}
 	var text strings.Builder
-	_, _, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, func(u SessionUpdate) {
+	_, _, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
 		}

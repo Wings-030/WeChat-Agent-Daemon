@@ -707,9 +707,6 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 		case 3:
 			out.Kind = channel.KindVoice
 			if item.VoiceItem != nil {
-				if strings.TrimSpace(item.VoiceItem.Text) != "" {
-					out.VoiceTranscript = strings.TrimSpace(item.VoiceItem.Text)
-				}
 				durSec := item.VoiceItem.Playtime / 1000
 				if durSec == 0 && item.VoiceItem.Playtime > 0 && item.VoiceItem.Playtime < 1000 {
 					durSec = item.VoiceItem.Playtime

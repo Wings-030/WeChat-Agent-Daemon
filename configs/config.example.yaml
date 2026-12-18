@@ -109,13 +109,6 @@ pipeline:
   delay_jitter_ratio: 0.2
 
 peripherals:
-  stt:
-    enabled: false
-    base_url: https://api.siliconflow.cn/v1
-    api_key: ""
-    model: FunAudioLLM/SenseVoiceSmall
-    timeout: 20s
-
   embedding:
     enabled: false
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1

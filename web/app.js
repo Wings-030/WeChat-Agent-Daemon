@@ -1740,14 +1740,13 @@
       "cfg-prob-value": probability,
       "cfg-prob-cooldown": probability,
       "cfg-prob-groups": probability,
-      "cfg-stt-key": $("cfg-stt-enabled").checked,
       "cfg-emb-key": $("cfg-emb-enabled").checked,
       "cfg-tts-api-key": $("cfg-tts-enabled").checked,
       "cfg-dm-whitelist": $("cfg-dm-mode").value === "whitelist",
     };
     for (const f of fields) {
       const service = f.id.split("-")[1];
-      if (["stt","tts","emb"].includes(service) && !f.id.endsWith("-enabled"))
+      if (["tts","emb"].includes(service) && !f.id.endsWith("-enabled"))
         visible[f.id] = $("cfg-"+service+"-enabled").checked;
     }
     groups.forEach((group, i) => {
@@ -1813,14 +1812,12 @@
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
     "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0 关闭。",
     "cfg-long-threshold": "超过阈值的回复整段发送。",
-    "cfg-stt-enabled": "收到的语音会发送到配置的语音识别服务。",
     "cfg-emb-enabled": "相关文本会发送到配置的向量服务。",
     "cfg-tts-enabled": "仅 Native 支持出站语音。启用后，待合成的文字会发送到配置的 TTS 服务。",
     "cfg-tts-base-url": "填写 Fish Audio 服务根地址，自动追加 /v1/tts。",
     "cfg-tts-reference-id": "启用时必填，所有会话共用一个音色。",
     "cfg-tts-daily-limit": "按服务器本地日期统计，所有会话共享，合成失败也计次。",
     "cfg-tts-max-chars": "清洗后超过上限时改发文字。",
-    "cfg-stt-url": "填写服务根地址（含版本前缀），自动追加 /audio/transcriptions。",
     "cfg-emb-url": "填写服务根地址（含版本前缀），自动追加 /embeddings。",
     "cfg-presets": "点击添加即可配置，留空时使用三个默认预设。",
     "cfg-commands": "名称需以 / 开头（如 /hours），对准入会话公开且不调用模型。",

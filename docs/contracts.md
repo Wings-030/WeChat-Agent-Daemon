@@ -26,7 +26,7 @@
 | `session/new` | 传入 `cwd`、`mcpServers` 和 `_meta.antigravity.systemPrompt.append`。保存 `result.sessionId`。 |
 | `session/load` | 使用原 `sessionId`、`cwd` 和当前进程的 `mcpServers` 恢复会话。 |
 | `session/set_model` | 传入 `sessionId` 与 `modelId`。 |
-| `session/prompt` | 传入 `sessionId` 和 `prompt` 数组。仅拼接 `agent_message_chunk` 正文，忽略思考片段，记录工具和用量事件。结束时读取 `stopReason` 与 `usage`。 |
+| `session/prompt` | 传入 `sessionId` 和 `prompt` 数组，支持 `text`、`image` 与 `audio` 内容块。仅拼接 `agent_message_chunk` 正文，忽略思考片段，记录工具和用量事件。结束时读取 `stopReason` 与 `usage`。 |
 | `session/request_permission` | 用 `json.RawMessage` 原样回写请求 ID。按策略从服务端选项选择 `allow_once` 或 `reject_once` 对应的 `optionId`。 |
 | `session/cancel`、`session/close` | 分别用于中断当前轮次和关闭会话。 |
 
@@ -162,10 +162,9 @@
 
 ---
 
-## 4. 轻量外设 HTTP 契约速查（STT / TTS / Embedding）
+## 4. 轻量外设 HTTP 契约速查（TTS / Embedding）
 
 | 外设 | 协议形态与默认后端 | 故障降级策略 |
 | --- | --- | --- |
-| **入站 STT** | OpenAI Whisper 兼容 `POST /v1/audio/transcriptions`（`multipart/form-data`: `file` + `model=FunAudioLLM/SenseVoiceSmall`） | 超时或报错时生成 `[语音消息转写失败]` 占位文本，不阻塞对话与防抖队列 |
 | **记忆 Embedding** | OpenAI 兼容 `POST /v1/embeddings`（DashScope `text-embedding-v3`） | 关闭或报错时无缝降级为纯 SQLite FTS5 关键词检索 |
 | **出站 TTS** | Fish Audio `s3-pro` HTTP 合成接口（单一默认 `reference_id` 音色） | 经 Go 四重护栏校验（字数上限、文本清洗、冷却与日限额）；合成或发送失败自动降级发送纯文本 |

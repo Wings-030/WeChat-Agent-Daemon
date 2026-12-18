@@ -116,12 +116,6 @@ func (r *stubRuntime) Turns() []runtime.PromptInput {
 	return out
 }
 
-type failingSTT struct{}
-
-func (failingSTT) Transcribe(context.Context, string) (string, error) {
-	return "", errors.New("stt timeout")
-}
-
 func TestHumanizePipelineRules(t *testing.T) {
 	cfg := config.Default().Pipeline
 	cfg.StripTrailingPeriod = true
@@ -167,7 +161,7 @@ func TestHumanizePipelineRules(t *testing.T) {
 	}
 }
 
-func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
+func TestDebounceCoalescingRecallDedupeAndVoiceAudio(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -203,13 +197,12 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 		Store:    st,
 		Runtime:  rt,
 		Channels: reg,
-		STT:      failingSTT{},
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	defer eng.Close()
 
 	now := time.Now().UTC()
-	// Send 3 messages quickly: m1, m2 (recalled!), m3 (voice with failing STT), plus duplicate of m1.
+	// Send 3 messages quickly: m1, m2 (recalled!), m3 (voice), plus duplicate of m1.
 	eng.HandleEvent(ctx, channel.InboundEvent{
 		Type: channel.EventMessage, Channel: "native", EventID: "m1", MessageID: "m1",
 		ChatID: "alice", SenderID: "alice", Kind: channel.KindText, Text: "第一条", OccurredAt: now,
@@ -229,7 +222,7 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 	eng.HandleEvent(ctx, channel.InboundEvent{
 		Type: channel.EventMessage, Channel: "native", EventID: "m3", MessageID: "m3",
 		ChatID: "alice", SenderID: "alice", Kind: channel.KindVoice,
-		Attachments: []channel.MediaAttachment{{Kind: channel.KindVoice, LocalPath: voiceFile, DurationSec: 5}},
+		Attachments: []channel.MediaAttachment{{Kind: channel.KindVoice, LocalPath: voiceFile, MimeType: "audio/wav", DurationSec: 5}},
 		OccurredAt:  now,
 	})
 
@@ -244,8 +237,11 @@ func TestDebounceCoalescingRecallDedupeAndSTTFallback(t *testing.T) {
 		t.Fatalf("expected 1 coalesced turn, got %d", len(turns))
 	}
 	gotText := turns[0].Text
-	if !strings.Contains(gotText, "第一条") || !strings.Contains(gotText, "[语音消息（5秒，转写失败）]") {
-		t.Fatalf("expected ordered text + STT fallback placeholder, got %q", gotText)
+	if !strings.Contains(gotText, "第一条") || !strings.Contains(gotText, "[语音消息（5秒）]") {
+		t.Fatalf("expected ordered text + voice placeholder, got %q", gotText)
+	}
+	if len(turns[0].Audio) != 1 || turns[0].Audio[0].MimeType != "audio/wav" || string(turns[0].Audio[0].Data) != "wav" {
+		t.Fatalf("expected voice audio input, got %+v", turns[0].Audio)
 	}
 	if strings.Contains(gotText, "发错了撤回") {
 		t.Fatalf("recalled message leaked into coalesced batch: %q", gotText)
@@ -574,24 +570,16 @@ func TestRestartDuringDebounce(t *testing.T) {
 	}
 }
 
-type countingSTT struct{ calls atomic.Int32 }
-
-func (s *countingSTT) Transcribe(context.Context, string) (string, error) {
-	s.calls.Add(1)
-	return "voice", nil
-}
-
 func TestAdmissionBeforeSpeechAndCommands(t *testing.T) {
 	cfg := config.Default()
 	cfg.Channels.Native.Enabled = true
 	cfg.Access.DMMode = "whitelist"
 	cfg.Access.GroupMode = "disabled"
-	stt := &countingSTT{}
 	rt := &stubRuntime{}
 	reg := channel.NewRegistry()
 	ch := &stubChannel{name: "native"}
 	reg.Register(ch)
-	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Runtime: rt, STT: stt, Channels: reg})
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Runtime: rt, Channels: reg})
 	defer e.Close()
 	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", ChatID: "stranger", SenderID: "stranger", Kind: channel.KindVoice, Attachments: []channel.MediaAttachment{{Kind: channel.KindVoice, LocalPath: "audio"}}}
 	e.HandleEvent(t.Context(), ev)
@@ -608,7 +596,7 @@ func TestAdmissionBeforeSpeechAndCommands(t *testing.T) {
 	ev.OccurredAt = time.Now()
 	e.SetPaused(true)
 	e.HandleEvent(t.Context(), ev)
-	if stt.calls.Load() != 0 || rt.resetCalls.Load() != 0 || len(ch.Sent()) != 0 {
+	if len(rt.Turns()) != 0 || rt.resetCalls.Load() != 0 || len(ch.Sent()) != 0 {
 		t.Fatal("unauthorized speech or local command")
 	}
 }
@@ -702,8 +690,11 @@ func TestQuotedImageInput(t *testing.T) {
 	if err := os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, imgs := assembleBatchInput(DebouncedBatch{Items: []DebouncedItem{{Quote: &channel.QuoteInfo{ImagePath: path}}, {Quote: &channel.QuoteInfo{ImagePath: path, Recalled: true}}}})
+	_, imgs, auds := assembleBatchInput(DebouncedBatch{Items: []DebouncedItem{{Quote: &channel.QuoteInfo{ImagePath: path}}, {Quote: &channel.QuoteInfo{ImagePath: path, Recalled: true}}}})
 	if len(imgs) != 1 || imgs[0].MimeType != "image/png" {
 		t.Fatalf("bad quoted image: %+v", imgs)
+	}
+	if len(auds) != 0 {
+		t.Fatalf("unexpected voice audio: %+v", auds)
 	}
 }

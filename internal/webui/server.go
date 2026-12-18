@@ -702,14 +702,12 @@ func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 	flags := map[string]bool{
 		"native_token":       strings.TrimSpace(cp.Channels.Native.Token) != "",
 		"weixinoc_bot_token": strings.TrimSpace(cp.Channels.WeixinOC.BotToken) != "",
-		"stt_api_key":        strings.TrimSpace(cp.Peripherals.STT.APIKey) != "",
 		"embedding_api_key":  strings.TrimSpace(cp.Peripherals.Embedding.APIKey) != "",
 		"tts_api_key":        strings.TrimSpace(cp.Peripherals.TTS.APIKey) != "",
 		"webui_password":     cp.WebUI.AdminPasswordHash != "",
 	}
 	cp.Channels.Native.Token = ""
 	cp.Channels.WeixinOC.BotToken = ""
-	cp.Peripherals.STT.APIKey = ""
 	cp.Peripherals.Embedding.APIKey = ""
 	cp.Peripherals.TTS.APIKey = ""
 	cp.WebUI.AdminToken = ""
@@ -726,9 +724,6 @@ func restoreBlankSecrets(dst, cur *config.Config) {
 	}
 	if strings.TrimSpace(dst.Channels.WeixinOC.BotToken) == "" {
 		dst.Channels.WeixinOC.BotToken = cur.Channels.WeixinOC.BotToken
-	}
-	if strings.TrimSpace(dst.Peripherals.STT.APIKey) == "" {
-		dst.Peripherals.STT.APIKey = cur.Peripherals.STT.APIKey
 	}
 	if strings.TrimSpace(dst.Peripherals.Embedding.APIKey) == "" {
 		dst.Peripherals.Embedding.APIKey = cur.Peripherals.Embedding.APIKey

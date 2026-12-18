@@ -68,7 +68,6 @@ type InboundEvent struct {
 	IsFromSelf      bool
 	Kind            MessageKind
 	Text            string
-	VoiceTranscript string
 	InitialProfile  string `json:",omitempty"`
 	PendingMedia    []byte `json:",omitempty"`
 	MentionsSelf    bool

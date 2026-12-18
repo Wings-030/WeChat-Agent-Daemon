@@ -15,6 +15,7 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 			"wechat_send_file",
 			"wechat_send_video or wechat_send_media_batch",
 			"Never output local paths, file:// URLs, or Markdown links to local files.",
+			"Inbound voice messages include their audio; listen to the audio directly.",
 			"output only [SKIP]",
 			"schedule_* for reminders",
 			"memory_* for memory",
