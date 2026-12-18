@@ -61,7 +61,7 @@ func TestScopedSearchAndRecall(t *testing.T) {
 			if r.Header.Get("Idempotency-Key") == "" || string(body) != `{"serverId":"42"}` {
 				t.Error("recall")
 			}
-			io.WriteString(w, `{"id":"op","status":"succeeded"}`)
+			io.WriteString(w, `{"id":"op","state":"succeeded"}`)
 		default:
 			t.Error(r.URL)
 		}
@@ -129,5 +129,68 @@ func TestNativeAlbumAndSignals(t *testing.T) {
 		if _, err := a.NativeAction(ctx, req); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestRecallPollsNativeOperationState(t *testing.T) {
+	var (
+		polls     int
+		recallReq string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/accounts/a/") {
+		case "messages/m":
+			io.WriteString(w, `{"id":"m","serverId":"42","threadId":"c","direction":"outgoing"}`)
+		case "messages/m/recall":
+			body, _ := io.ReadAll(r.Body)
+			recallReq = string(body)
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"op","accountId":"a","kind":"message_recall","state":"queued","result":{}}`)
+		case "account-operations/op":
+			polls++
+			if polls == 1 {
+				io.WriteString(w, `{"id":"op","state":"running"}`)
+				return
+			}
+			io.WriteString(w, `{"id":"op","state":"succeeded"}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})
+	out, err := a.NativeAction(t.Context(), mcp.NativeRequest{
+		Tool: "wechat_recall_message", Chat: "c", ID: "m", Valid: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("recall failed: %v", err)
+	}
+	raw, _ := json.Marshal(out)
+	if !strings.Contains(string(raw), `"id":"op"`) || !strings.Contains(string(raw), `"state":"succeeded"`) {
+		t.Fatalf("unexpected recall result: %s", raw)
+	}
+	if polls != 2 || recallReq != `{"serverId":"42"}` {
+		t.Fatalf("polls=%d recallReq=%s", polls, recallReq)
+	}
+
+	// A terminal non-success state must not be reported as confirmed.
+	srvFailed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/v1/accounts/a/") {
+		case "messages/m":
+			io.WriteString(w, `{"id":"m","serverId":"42","threadId":"c","direction":"outgoing"}`)
+		case "messages/m/recall":
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"op","state":"failed"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srvFailed.Close()
+	a = New(Options{Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srvFailed.URL}})
+	if _, err := a.NativeAction(t.Context(), mcp.NativeRequest{
+		Tool: "wechat_recall_message", Chat: "c", ID: "m", Valid: func() bool { return true },
+	}); err == nil {
+		t.Fatal("failed recall reported as confirmed")
 	}
 }
