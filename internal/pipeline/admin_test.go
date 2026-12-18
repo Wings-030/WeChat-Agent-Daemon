@@ -146,7 +146,13 @@ func TestGroupAdminTurnContext(t *testing.T) {
 	e.processBatch(t.Context(), b)
 	b.passive = true
 	e.processBatch(t.Context(), b)
-	if sent := ch.Sent(); len(sent) != 2 || strings.Contains(sent[0].Text, cfg.Channels.Native.Token) || sent[1].Text != "普通聊天" {
+	// Humanize may split the redaction notice across multiple bubbles.
+	sent := ch.Sent()
+	var output strings.Builder
+	for _, msg := range sent {
+		output.WriteString(msg.Text)
+	}
+	if len(sent) < 2 || strings.Contains(output.String(), cfg.Channels.Native.Token) || !strings.Contains(output.String(), "已隐藏") || sent[len(sent)-1].Text != "普通聊天" {
 		t.Fatal(sent)
 	}
 	cfg.Admins.NativeIDs = nil
