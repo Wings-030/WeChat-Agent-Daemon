@@ -1,4 +1,4 @@
-window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLabel}) => {
+window.nativePanel = ({post, node, pickNative, chatNameByID, toast, history, memory, modelPicker, modelLabel}) => {
   const panel = document.getElementById("native-body");
   const status = document.getElementById("native-status");
   const section = document.getElementById("native-section");
@@ -131,7 +131,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
         if (preview) panel.append(row(...[["全局",""],["桌游群","10001@chatroom"],["研发群","10002@chatroom"],["陈小雨","wxid_friend_alice"],["阿泽","wxid_friend_bob"]].map(([title,id])=>button(title,()=>{chat.value=id;return read();}))));
         async function read() {
           const id=chat.value.trim(), {effective,local}=await call("policy",{id});
-          editor.replaceChildren(node("h2",id||"全局默认"));
+          editor.replaceChildren(node("h2",chatNameByID(id)||"全局默认"));
           const controls={};
           for (const [k,title,choices] of [
             ["Enabled","开放工具",["true","false"]],["Mode","选图模式",["exact","semantic","category","random","mixed"]],
@@ -159,6 +159,7 @@ window.nativePanel = ({post, node, toast, history, memory, modelPicker, modelLab
           }));
         }
         panel.append(row(chat,button("加载策略",read)),editor);
+        pickNative(chat);
         await read();
         return;
       }

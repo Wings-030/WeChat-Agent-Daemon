@@ -612,3 +612,6 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 #sections .group-context:not(:has(.row:not([hidden]))) { display: none; }
 #sections .group-context .row { scroll-margin-bottom: 140px; }
 #sections .group-context input { scroll-margin-bottom: 140px; }
+
+.chat-quick-wrap, .row.field > details { grid-column: 2; min-width: 0; }
+input[type=search] + select { margin-top: 6px; }

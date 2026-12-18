@@ -175,7 +175,61 @@
 
   function chatNameByID(id) {
     const found = cachedChats.find(c => c.channel === "native" && c.chatId === id);
-    return found && found.name && found.name !== id ? `${found.name} (${id})` : id;
+    return found ? chatLabel(found) : id;
+  }
+
+  function chatLabel(c) {
+    const name = c.name || c.chatId;
+    const duplicate = cachedChats.some(x => x !== c && (x.name || x.chatId) === name);
+    return name + (duplicate ? " · " + c.chatId : "") + (c.channel === "weixinoc" ? " · OC" : "");
+  }
+
+  function searchable(sel) {
+    if (!sel.filterInput) {
+      const q = node("input");
+      q.type = "search";
+      q.placeholder = "搜索昵称、备注或群聊";
+      q.setAttribute("aria-label", q.placeholder);
+      q.oninput = () => {
+        const term = q.value.trim().toLowerCase();
+        for (const o of sel.options) o.hidden = !!o.value && ![o.text,o.value].join(" ").toLowerCase().includes(term);
+      };
+      sel.before(q);
+      sel.filterInput = q;
+    }
+    sel.filterInput.oninput();
+  }
+
+  function fillChats(sel, candidates, selected = "", nativeOnly = false) {
+    sel.replaceChildren(new Option(nativeOnly ? "选择聊天…" : "手动输入", ""));
+    for (const c of candidates) {
+      if (c.channel === "weixinoc" && c.chatId !== owner) continue;
+      sel.add(new Option(chatLabel(c), nativeOnly ? c.chatId : c.channel + "|" + c.chatId));
+    }
+    sel.value = selected;
+    searchable(sel);
+  }
+
+  function pickNative(input, groupsOnly = false) {
+    const wrap = node("div"), sel = node("select"), manual = node("details");
+    sel.setAttribute("aria-label", "选择微信聊天");
+    manual.append(node("summary","手动填写 ID"));
+    input.replaceWith(wrap);
+    manual.append(input);
+    wrap.append(sel, manual);
+    const refresh = () => {
+      if (!wrap.isConnected) return;
+      fillChats(sel, cachedChats.filter(c => c.channel === "native" && (!groupsOnly || c.chatId.endsWith("@chatroom"))), input.value, true);
+      manual.open = !!input.value && !sel.value;
+    };
+    sel.onchange = () => {
+      input.value = sel.value;
+      input.dispatchEvent(new Event("input"));
+    };
+    input.addEventListener("input", () => sel.value = input.value);
+    refresh();
+    if (!cachedChats.length) ensureChatCache().then(refresh);
+    return sel;
   }
 
   function syncModelControls() {
@@ -216,13 +270,14 @@
       ""
     ));
     for (const c of candidates) {
-      const label = (c.name && c.name !== c.chatId ? `${c.name} (${c.chatId})` : c.chatId) + (existing.has(c.chatId) ? " · 已添加" : "");
+      const label = chatLabel(c) + (existing.has(c.chatId) ? " · 已添加" : "");
       const opt = new Option(label, c.chatId);
       if (existing.has(c.chatId)) opt.disabled = true;
       sel.append(opt);
     }
     sel.value = "";
     sel.disabled = field.disabled || !candidates.length;
+    searchable(sel);
   }
 
   function syncChatPickers() {
@@ -267,7 +322,7 @@
   }
 
   const nativePanel = window.nativePanel({
-    post: adminPost, node, toast: showToast, modelPicker, modelLabel,
+    post: adminPost, node, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
@@ -447,16 +502,7 @@
       const data = await api("/api/chats");
       cachedChats = data.chats || [];
       const sel = $("proactive-chat-select");
-      const previous = sel.value;
-      sel.innerHTML = `<option value="">手动输入</option>`;
-      for (const c of cachedChats) {
-        if (c.channel === "weixinoc" && c.chatId !== owner) continue;
-        const opt = document.createElement("option");
-        opt.value = `${c.channel}|${c.chatId}`;
-        opt.textContent = `[${c.channel}] ${c.name || c.chatId} (${c.chatId})`;
-        sel.appendChild(opt);
-      }
-      sel.value = previous;
+      fillChats(sel, cachedChats, sel.value);
       syncChatPickers();
     } catch (err) { showToast(err.message, true); }
   }
@@ -1110,15 +1156,8 @@
       if (request !== taskRequest) return;
       cachedChats = chats || [];
       const sel = $("task-chat-select");
-      sel.replaceChildren(new Option("手动输入", ""));
-      for (const c of cachedChats) {
-        if (c.channel === "weixinoc" && c.chatId !== owner) continue;
-        sel.append(new Option(`[${c.channel === "weixinoc" ? "Weixin OC" : "Native"}] ${c.name || c.chatId} (${c.chatId})`, `${c.channel}|${c.chatId}`));
-      }
-      if (sel.options.length > 1) {
-        sel.selectedIndex = 1;
-        syncTaskChat();
-      }
+      fillChats(sel, cachedChats);
+      syncTaskChat();
     } catch { /* Manual entry remains available. */ }
   };
   $("task-form").onsubmit = async event => {
@@ -1341,7 +1380,7 @@
     if (privateChannel) chat.value = owner;
     $("btn-proactive-send").disabled = privateChannel && !owner;
     chat.placeholder = privateChannel ? "请先扫码绑定管理员" : "wxid 或群 ID";
-    $("recipient").textContent = chat.value.trim() ? channel.selectedOptions[0].text + " / " + chat.value.trim() : "未选择会话";
+    $("recipient").textContent = chat.value.trim() ? channel.value === "native" ? chatNameByID(chat.value.trim()) : "本人 · OC" : "未选择会话";
     $("proactive-result").classList.add("hidden");
   }
   chats.onchange = () => {
@@ -1488,7 +1527,8 @@
       };
       rowEl.append(keyIn, valIn, del);
       list.append(rowEl);
-      if (focusKey) keyIn.focus();
+      if (groupMode) pickNative(keyIn, true);
+      else if (focusKey) keyIn.focus();
     };
     if (!pairs.length) list.append(node("div", "暂无自定义项", "kv-empty"));
     else for (const [k, v] of pairs) appendRow(k, v);
@@ -1690,7 +1730,9 @@
           quickSel.value = "";
         };
         quickWrap.append(quickSel);
-        row.append(quickWrap);
+        const manual = node("details");
+        manual.append(node("summary","手动填写 ID"),field);
+        row.append(quickWrap,manual);
       }
       const tags = document.createElement("div");
       tags.className = "tags";

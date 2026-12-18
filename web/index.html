@@ -92,7 +92,7 @@
           <div class="compose">
             <div class="stack">
               <h2>接收会话</h2>
-              <label>已有会话<select id="proactive-chat-select"><option value="">手动输入</option></select></label>
+              <label>发给谁<select id="proactive-chat-select"><option value="">手动输入</option></select></label>
               <label>发送渠道<select id="proactive-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
               <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID" required pattern=".*\S.*"></label>
             </div>
@@ -262,7 +262,7 @@
         <dialog id="task-dialog" aria-labelledby="task-title">
           <div class="section-title"><h2 id="task-title">新建任务</h2><button id="task-close">取消</button></div>
           <form class="stack" id="task-form">
-            <label>已有会话<select id="task-chat-select"><option value="">手动输入</option></select></label>
+            <label>发给谁<select id="task-chat-select"><option value="">手动输入</option></select></label>
             <div id="task-manual-wrap" class="stack">
               <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
               <label>接收会话 ID<input id="task-chat" required placeholder="管理员私聊或已授权会话"></label>
