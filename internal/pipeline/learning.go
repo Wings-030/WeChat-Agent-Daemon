@@ -75,7 +75,7 @@ func (e *Engine) learn(ctx context.Context, c classifier) error {
 	texts := make([]string, len(batch))
 	eligible := false
 	for i, r := range batch {
-		blocked, err := e.memory.Forgotten(ctx, r.Window, r.Message)
+		blocked, err := e.memory.BlockedSource(ctx, r.Window, r.Message)
 		if err != nil {
 			return err
 		}
