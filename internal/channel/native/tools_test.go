@@ -51,7 +51,7 @@ func TestScopedSearchAndRecall(t *testing.T) {
 			if r.URL.Query().Get("search") != "a&b" {
 				t.Error("query")
 			}
-			io.WriteString(w, `{"items":[{"id":"1","threadId":"c","body":"visible"},{"id":"2","threadId":"c","body":"hidden","recall":{}}]}`)
+			io.WriteString(w, `{"items":[{"id":"1","threadId":"c","body":"visible"},{"id":"2","threadId":"c","body":"hidden","recall":{}},{"id":"gone","deleted":true,"version":"v"}]}`)
 		case "messages/m":
 			io.WriteString(w, `{"id":"m","serverId":"42","threadId":"c","direction":"outgoing"}`)
 		case "messages/in":
