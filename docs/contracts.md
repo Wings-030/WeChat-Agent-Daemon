@@ -1,26 +1,10 @@
-# WeChat-Agent-Daemon 外部协议契约（阶段 0 定案）
+# wxagd 外部协议契约
 
-- **对应路线图**：[docs/roadmap.md](roadmap.md)（阶段 0：协议摸底与契约冻结）
-- **日期**：2026-12-17
-- **验证基线**：
-  - Antigravity CLI：`agy 1.5.32`（实测于目标 Linux 主机 `/root/.local/bin/agy`）
-  - 主微信通道：`agent-wechat-native` v4.10.1（`crates-v4.10.1`，对照 `interfaces/http/routes.txt`、`events.txt`、`native.generated.ts`）
-  - 第二微信通道：`weixin_oc`（`https://ilinkai.weixin.qq.com` 与 `https://novac2c.cdn.weixin.qq.com/c2c`）
+## 1. Antigravity CLI
 
----
+运行时基线为 `agy 1.5.32`。通过 `agy acp --stdio` 使用 JSON-RPC 2.0，支持会话恢复、多模态输入、HTTP MCP 和宿主权限回调。
 
-## 1. Antigravity CLI（`agy 1.5.32`）运行时契约
-
-### 1.1 传输协议定案：采用 `agy acp --stdio`
-
-经目标主机实测，`agy` 适配器**定案采用 ACP（Agent Client Protocol）标准 JSON-RPC 2.0 over stdio**，不采用 `agy --print --output-format stream-json`，原因如下：
-
-1. **目录与定制隔离参数仅存在于 `agy acp`**：`agy 1.5.32` 主命令无 `--app-data-dir` 与 `--include-default-customizations`；仅 `agy acp` 提供 `--gemini-dir`、`--app-data-dir`、`--include-default-customizations`、`--sandbox`、`--dangerously-skip-permissions` 与 `--process-per-session`。
-2. **完整长会话生命周期**：原生支持 `session/new`、`session/load`（已实测进程重启后跨进程恢复上下文）、`session/close`、`session/cancel` 与 `session/set_model`。
-3. **宿主层权限审批回调**：服务端在执行工具前通过 `session/request_permission` 回调客户端，Go 宿主层可强制实施默认拒绝与白名单审批。
-4. **原生能力完备**：支持 `_meta.antigravity.systemPrompt.append` 注入单一 Gemini 人格、`promptCapabilities: {image, audio, embeddedContext}` 多模态输入及 `mcpCapabilities: {http: true}` 本地 HTTP MCP Server 挂载。
-
-### 1.2 进程隔离与 OAuth 凭据机制（实测关键发现）
+### 1.1 目录与权限
 
 - **OAuth 凭据位置**：`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储于 `<gemini-dir>/<app-data-dir>/` 目录内部，而非共享于 `<gemini-dir>/` 根目录。新建空白 `--app-data-dir` 需通过官方交互命令 `agy acp --gemini-dir <dir> --app-data-dir <name> --login` 完成 Google 登录，否则调用 `session/new` 会返回错误 `-32000 Authentication required`。
 - **物理隔离验证**：使用独立 `--app-data-dir` 后，会话数据库 `conversations/<sessionId>.db`、`brain/<sessionId>/`、`conversation_summaries.db` 均落盘于独立目录，管理员交互目录 `/root/.gemini/antigravity-cli/conversations/` 零写入，彻底不污染 `/resume` 列表。
@@ -34,96 +18,25 @@
 
 - **`/reset` 缓存清理**：调用 `session/close`（若有活跃会话），并清理 `<gemini-dir>/<app-data-dir>/conversations/<sessionId>.db` 及 `<gemini-dir>/<app-data-dir>/brain/<sessionId>/`。
 
-### 1.3 ACP JSON-RPC 2.0 报文契约（实测样例）
+### 1.2 ACP 调用顺序
 
-> **实现注意**：服务端反向发起的 RPC 请求（如 `session/request_permission`）中 `id` 为 **JSON 字符串**（如 `"1"`），客户端请求 `id` 可为整数；Go 协议层必须使用 `json.RawMessage` 原样保留并回写 `id`。
+| 方法 | 契约 |
+| --- | --- |
+| `initialize` | `protocolVersion: 1`，检查 `loadSession`、`promptCapabilities` 和 `mcpCapabilities.http`。 |
+| `session/new` | 传入 `cwd`、`mcpServers` 和 `_meta.antigravity.systemPrompt.append`。保存 `result.sessionId`。 |
+| `session/load` | 使用原 `sessionId`、`cwd` 和当前进程的 `mcpServers` 恢复会话。 |
+| `session/set_model` | 传入 `sessionId` 与 `modelId`。 |
+| `session/prompt` | 传入 `sessionId` 和 `prompt` 数组。仅拼接 `agent_message_chunk` 正文，忽略思考片段，记录工具和用量事件。结束时读取 `stopReason` 与 `usage`。 |
+| `session/request_permission` | 用 `json.RawMessage` 原样回写请求 ID。按策略从服务端选项选择 `allow_once` 或 `reject_once` 对应的 `optionId`。 |
+| `session/cancel`、`session/close` | 分别用于中断当前轮次和关闭会话。 |
 
-1. **`initialize`（握手）**：
-   ```json
-   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"wxagd","version":"0.1.0"}}}
-   ```
-   关键返回能力：
-   - `agentCapabilities.loadSession`: `true`
-   - `agentCapabilities.promptCapabilities`: `{"image":true,"audio":true,"embeddedContext":true}`
-   - `agentCapabilities.mcpCapabilities`: `{"http":true}`
-   - `agentCapabilities._meta.antigravity`: `{"tier":true,"systemPrompt":{"append":true},"autoReview":true,"turnUsage":true}`
+同一进程复用 MCP 地址，每轮更新发送者、权限、媒体目录和渠道能力，结束即撤权。进程重建后重新挂载。反向 RPC 的 ID 可能是字符串，拒绝响应示例如下。
 
-2. **`session/new`（新建会话 + 人格注入 + MCP 挂载）**：
-
-   同一存活进程复用已挂载的 MCP 地址。每轮开始前更新发送者、权限、媒体目录和渠道能力，结束时撤销授权。进程更换后通过 `session/new` 或 `session/load` 挂载新地址。
-   ```json
-   {
-     "jsonrpc": "2.0",
-     "id": 2,
-     "method": "session/new",
-     "params": {
-       "cwd": "/var/lib/wxagd/sandbox/empty",
-       "mcpServers": [],
-       "_meta": {
-         "antigravity": {
-           "systemPrompt": {
-             "append": "<单一 Gemini 人格 + Profile 上下文>"
-           }
-         }
-       }
-     }
-   }
-   ```
-   返回 `result.sessionId`、`result.models`（含 20 个模型档位，默认 `gemini-4-neon-high`）、`result.modes` 与 `result._meta.antigravity.tier`。
-
-3. **`session/load`（跨进程恢复长会话）**：
-   ```json
-   {"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"<saved-session-id>","cwd":"<cwd>","mcpServers":[]}}
-   ```
-
-4. **`session/set_model`（按会话切换模型/思考档位）**：
-   ```json
-   {"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{"sessionId":"<sid>","modelId":"gemini-4-neon-high"}}
-   ```
-
-5. **`session/prompt`（执行一轮对话与流式通知）**：
-   ```json
-   {"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"<sid>","prompt":[{"type":"text","text":"..."}]}}
-   ```
-   流式通知 `method: "session/update"` 的 `params.update.sessionUpdate` 关键类型：
-   - `agent_thought_chunk`：思考过程片段（不发给微信用户）
-   - `agent_message_chunk`：正文输出片段（`content.type == "text"`，拼接为最终回复）
-   - `tool_call` / `tool_call_update`：工具调用状态追踪与审计记录
-   - `usage_update`：上下文与单轮 token 用量（`_meta.antigravity.turnUsage`）
-   - 最终响应：`result.stopReason`（如 `"end_turn"`）与 `result.usage`。
-
-6. **`session/request_permission`（服务端→客户端权限拦截回调）**：
-   服务端请求示例：
-   ```json
-   {
-     "jsonrpc": "2.0",
-     "id": "1",
-     "method": "session/request_permission",
-     "params": {
-       "sessionId": "<sid>",
-       "toolCall": {
-         "toolCallId": "call_...",
-         "name": "run_command",
-         "args": {"CommandLine": "echo hi"},
-         "status": "pending",
-         "kind": "execute"
-       },
-       "options": [
-         {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-         {"optionId": "deny", "name": "Deny", "kind": "reject_once"}
-       ]
-     }
-   }
-   ```
-   Go 宿主层拒绝响应示例：
-   ```json
+```json
    {"jsonrpc":"2.0","id":"1","result":{"outcome":{"outcome":"selected","optionId":"deny"}}}
-   ```
-   放行响应则回写 `kind` 为 `allow_once` 的 `optionId`（如 `"allow"`）。
+```
 
----
-
-### 1.4 账户额度与模型清单（2026-12-18）
+### 1.3 账户额度与模型清单
 
 在 sgroot 的 agy 1.6.0 实测 `usage --json`，读取 `command.data.groups[].buckets[]` 的 `window`、`remaining_fraction` 与可选 `reset_time`。额度为 CLI 默认登录账户的共享值。模型清单由 `agy models` 返回，首列为模型 ID。ACP 子命令未列出通用 `--effort` 参数，使用模型 ID 所带的推理档位。
 
@@ -197,9 +110,7 @@
 
 ---
 
-### 阶段 5 协议补充
-
-以下字段按 v4.10.1 的 `interfaces/http/routes.txt` 与 `packages/shared/src/native.generated.ts` 对照，尚待实机验证。
+### 2.5 表情、相册与群交互
 
 - 消息正文读取 `body`，存在 `recall` 时屏蔽内容。按会话路径使用 `search` 查询。撤回仅使用宿主读取的原始 `serverId`，轮询 `account-operations/{id}`。
 - 已读使用 `expectedVersion`，输入状态使用 `active`。已添加表情包使用 `sticker-packs?membership=added`，包内表情读取 `sticker-packs/{id}/stickers`。

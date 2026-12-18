@@ -8,18 +8,10 @@ Guidance for coding agents working on **WeChat-Agent-Daemon** (`wxagd`).
 - **Specs**: Read [docs/requirements.md](docs/requirements.md) (v1.5 — do not contradict Section 9 locked decisions without user approval), [docs/roadmap.md](docs/roadmap.md), and [docs/contracts.md](docs/contracts.md) before designing or implementing.
 - **Current Engine Scope**: Build **Antigravity (`agy`)** first (`internal/runtime/agy`). Keep `AgentRuntime` protocol-agnostic, and leave `codex` and `claude` adapters deferred until Stage 7.
 
-## 2. Delivery Roadmap (Summary)
+## 2. Delivery Roadmap
 
-See [docs/roadmap.md](docs/roadmap.md) for exit criteria and requirement mapping:
-
-- **Stage 0 (Prep) [Done]**: Verify real contracts for `agy` 1.5.32, `agent-wechat-native` v4.10.1, and `weixin_oc`.
-- **Stage 1 (P0) [Done]**: Config/validation, redacting structured logging, static cross-compile, SQLite core store, scoped memory (`global` / `admin_private` / `chat:<id>`, FTS5 + in-memory cosine + fallback).
-- **Stage 2 (P0) [Done]**: `AgentRuntime` + `agy` adapter (isolated `--app-data-dir`, long-lived sessions), two-profile security & hard denylist, nanobanana output bridge, local MCP server.
-- **Stage 3 (P0) [Done]**: Dual channels (`native` + `weixin_oc`), inbound STT, debounce/wake/probability/humanization pipeline, local commands.
-- **Stage 4 (P0) [Done]**: Embedded P0 WebUI (code ready; VPS rollout pending; external data cleanup handled outside this repo).
-- **Stage 4.5 [Accepted]**: [Identity and long-term memory](docs/memory-architecture.md). Link verified identities across chats while keeping each Agent session independent, including Native and OC administrator sessions. Classify facts on write, authorize recall for the full audience, and support count-based consolidation, correction and forgetting.
-- **Stage 5 (P1) [Code complete, live AC-4 and AC-9 pending]**: Outbound TTS (`wechat_send_voice`), SQLite scheduler (`schedule_*`), native sticker tools (Saved/packs/prepare via `agent-wechat-native`), group enhancements.
-- **Stage 6 (P1) [Code complete, acceptance pending]**: Admin WebUI, dedicated task management, agy quota monitoring and routing, memory governance, backups, recovery and alerts.
+- **Stages 0–6, including 4.5, accepted** (2026-12-18). See [roadmap](docs/roadmap.md) and [identity and memory](docs/memory-architecture.md).
+- Keep chat recall audience-scoped. Authenticated administrator WebUI inspection and export cover all contacts and groups. Optional data cleanup remains outside this repository.
 - **Stage 7 (Deferred)**: `codex` and `claude` runtime adapters & per-session CLI routing.
 - **Stage 8 (P2)**: Admin write ops (groups/contacts/moments), CLI fallback, import/export, idle icebreaker.
 
