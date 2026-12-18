@@ -28,6 +28,7 @@ channels:
     consumer_id: wxagd
     sse_idle_timeout: 45s
     event_window: 24h
+    send_confirm_timeout: 20s # Wait this long for each send to reach a confirmed state.
 
   weixinoc:
     # Keep disabled while another client polls the same ilinkai account to avoid sync_buf conflicts.

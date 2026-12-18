@@ -488,6 +488,10 @@
                   <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required type="number" data-unit="60" step="any" min="0">
                 </div>
                 <div class="row field">
+                  <label for="cfg-send-confirm">发送结果确认等待（秒）</label>
+                  <input id="cfg-send-confirm" data-path="channels.native.send_confirm_timeout" data-default="20s" required type="number" data-unit="1" step="any" min="1" max="120">
+                </div>
+                <div class="row field">
                   <label for="cfg-memory-dm">私聊攒多少轮整理一次记忆（一来一回算一轮）</label>
                   <input id="cfg-memory-dm" data-path="pipeline.memory_dm_rounds" data-default="10" required type="number" min="1" max="1000">
                 </div>
