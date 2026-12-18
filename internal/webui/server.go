@@ -521,7 +521,7 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 		ChatID  string `json:"chatId"`
 		Name    string `json:"name"`
 	}
-	seen := make(map[string]struct{})
+	seen := make(map[string]int)
 	var chats []chatOpt
 
 	if s.store != nil {
@@ -529,7 +529,7 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 			for _, cs := range sessions {
 				key := cs.Channel + "\x00" + cs.ChatID
 				if _, ok := seen[key]; !ok {
-					seen[key] = struct{}{}
+					seen[key] = len(chats)
 					chats = append(chats, chatOpt{Channel: cs.Channel, ChatID: cs.ChatID})
 				}
 			}
@@ -543,8 +543,12 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 			if list, err := ch.ListChats(r.Context(), 50); err == nil {
 				for _, item := range list {
 					key := ch.Name() + "\x00" + item.ChatID
-					if _, ok := seen[key]; !ok {
-						seen[key] = struct{}{}
+					if idx, ok := seen[key]; ok {
+						if chats[idx].Name == "" && item.Name != "" {
+							chats[idx].Name = item.Name
+						}
+					} else {
+						seen[key] = len(chats)
 						chats = append(chats, chatOpt{Channel: ch.Name(), ChatID: item.ChatID, Name: item.Name})
 					}
 				}
