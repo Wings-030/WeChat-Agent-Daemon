@@ -91,7 +91,7 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 			}
 		}
 	}
-	settings := store.StickerSettings{Days: 7, Global: 10, PerChat: 5, Daily: 8, Concurrency: 2, Model: "gemini-4-neon-medium", AutoSave: true, AutoAnalyze: true, Exclude: []string{stickerID(31)}}
+	settings := store.StickerSettings{Days: 7, Global: 10, Daily: 8, Concurrency: 2, Model: "gemini-4-neon-medium", AutoSave: true, AutoAnalyze: true, Exclude: []string{stickerID(31)}}
 	if err := db.SetStickerSettings(ctx, a, settings); err != nil {
 		return err
 	}
@@ -103,8 +103,8 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 	}{
 		{0, map[string]int{previewNativeOwner: 4, "10001@chatroom": 3, "10002@chatroom": 3}},
 		{2, map[string]int{previewNativeOwner: 5, "10001@chatroom": 5}},
-		{10, map[string]int{"10003@chatroom": 5}},
-		{30, map[string]int{"10005@chatroom": 5}},
+		{10, map[string]int{"10003@chatroom": 10}},
+		{30, map[string]int{"10005@chatroom": 10}},
 	} {
 		id := stickerID(plan.index)
 		seq := 0
@@ -154,7 +154,7 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 		}
 		if i < 4 {
 			id := stickerID([]int{0, 2, 10, 30}[i])
-			if _, err = db.ClaimCollection(ctx, store.StickerHit{Account: a, Hash: "demo-hash-" + id, Content: id}, []string{"global", "both", "chat", "chat"}[i], key, settings.Daily); err != nil {
+			if _, err = db.ClaimCollection(ctx, store.StickerHit{Account: a, Hash: "demo-hash-" + id, Content: id}, "global", key, settings.Daily); err != nil {
 				return err
 			}
 		}

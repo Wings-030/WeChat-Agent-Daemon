@@ -12,7 +12,7 @@ func TestStickerFrequency(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	p := StickerSettings{Days: 1, Global: 3, PerChat: 2, Daily: 1}
+	p := StickerSettings{Days: 1, Global: 3, Daily: 1}
 	h := StickerHit{Account: "a", Hash: "hash", At: time.Now().Unix()}
 	for i, chat := range []string{"one", "one", "two"} {
 		h.Chat, h.Message = chat, string(rune('a'+i))
@@ -23,7 +23,7 @@ func TestStickerFrequency(t *testing.T) {
 			t.Fatal(e)
 		}
 		_, why, e := db.StickerSources(ctx, h, p)
-		if e != nil || why != []string{"", "chat", "both"}[i] {
+		if e != nil || why != []string{"", "", "global"}[i] {
 			t.Fatal(e, why)
 		}
 	}
@@ -49,7 +49,7 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	p := StickerSettings{Days: 1, Global: 3, PerChat: 2, Daily: 10}
+	p := StickerSettings{Days: 1, Global: 3, Daily: 10}
 	now := time.Now().Unix()
 	seq := 0
 	add := func(hash, content string, at int64, chats ...string) {
@@ -63,8 +63,8 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 		}
 	}
 	add("hash-global", "content-global", now, "one", "two", "three")
-	add("hash-chat", "content-chat", now, "one", "one")
-	add("hash-low", "content-low", now, "one")
+	add("hash-chat", "content-chat", now-1, "one", "one", "one")
+	add("hash-low", "content-low", now, "one", "one")
 	for _, chat := range []string{"one", "two", "three"} {
 		seq++
 		if _, e := db.db.ExecContext(ctx, "INSERT INTO sticker_hits(account,message,chat,asset,hash,content,at) VALUES(?,?,?,?,?,?,?)",
@@ -77,13 +77,22 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 	if e != nil || len(got) != 2 {
 		t.Fatalf("FrequentStickers = %+v, %v", got, e)
 	}
-	if got[0].Hash != "hash-global" || got[0].Total != 3 || got[0].MaxChat != 1 || got[0].Chats != 3 || got[0].Content != "content-global" {
+	if got[0].Hash != "hash-global" || got[0].Total != 3 || got[0].Content != "content-global" {
 		t.Fatalf("global threshold result = %+v", got[0])
 	}
-	if got[1].Hash != "hash-chat" || got[1].Total != 2 || got[1].MaxChat != 2 || got[1].Chats != 1 {
+	if got[1].Hash != "hash-chat" || got[1].Total != 3 {
 		t.Fatalf("chat threshold result = %+v", got[1])
 	}
 	if one, e := db.FrequentStickers(ctx, "a", p, 1); e != nil || len(one) != 1 {
 		t.Fatalf("limit result = %+v, %v", one, e)
+	}
+
+	for range 102 {
+		add("many", "content", now, "group@chatroom")
+	}
+	p.Global = 102
+	src, why, err := db.StickerSources(ctx, StickerHit{Account: "a", Hash: "many"}, p)
+	if err != nil || why != "global" || len(src) != 100 {
+		t.Fatal(err, why, len(src))
 	}
 }
