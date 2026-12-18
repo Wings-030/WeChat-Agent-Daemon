@@ -70,9 +70,9 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
       }
       if (view==="sticker_settings") {
         if (preview) { panel.append("预览模式不运行后台任务"); return; }
-        const {settings,history}=await call("sticker_settings");
+        const {settings,history,jobs,total,described,vectors}=await call("sticker_settings");
         const fields={};
-        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）"})) {
+        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）",AutoAnalyze:"新增收藏自动识图及向量化",Paused:"暂停分析",Model:"agy 识图模型 ID",Concurrency:"并发数 1–3"})) {
           const el=input(title,settings[k]);
           if (typeof settings[k]==="boolean") {el.type="checkbox";el.checked=settings[k];}
           fields[k]=el;panel.append(row(node("strong",title),el));
@@ -80,7 +80,12 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
         panel.append(button("保存设置",()=>{
           for (const [k,el] of Object.entries(fields)) settings[k]=el.type==="checkbox"?el.checked:k==="Exclude"?el.value.split(",").map(v=>v.trim()).filter(Boolean):k==="Model"?el.value:Number(el.value);
           return mutate("save_sticker_settings",{data:settings});
-        }),node("h2","高频收藏记录"));
+        }),node("h2","分析任务"),
+          node("p","收藏 "+total+" · 标注 "+described+" · 向量 "+vectors+" · 等待 "+(jobs||[]).filter(j=>j.State==="waiting").length+" · 失败 "+(jobs||[]).filter(j=>j.State==="failed").length),
+          node("p","请先获取原图。向量化会将描述发送到配置的 Embedding 服务。"),
+          row(button("补齐未分析项",()=>mutate("analysis",{message:"describe"})),button("重建描述向量",()=>mutate("analysis",{message:"embed"})),button("重试失败项",()=>mutate("analysis",{message:"retry"}))));
+        for (const j of jobs||[]) panel.append(row(node("code",j.ID),j.Kind,j.State));
+        panel.append(node("h2","高频收藏记录"));
         for (const h of history||[]) panel.append(row(node("code",h.id),({global:"全局",chat:"单会话",both:"同时命中"})[h.reason],h.state,button("查询",async()=>{await call("poll",{requestId:h.key});await load();})));
         return;
       }
@@ -146,6 +151,7 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
               return mutate("annotate",{data:[data]});
             }));
             if (!x.Removed) {
+              detail.append(row(button("识图",()=>mutate("analysis",{id,message:"describe"})),button("向量化描述",()=>mutate("analysis",{id,message:"embed"}))));
               const after=input("放到此 ID 后，留空置顶");
               detail.append(row(button("预览",async()=>img.replaceChildren(await call("sticker_preview",{id}))),
                 button("获取原图",()=>mutate("sticker_download",{id})),after,

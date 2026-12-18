@@ -41,6 +41,7 @@ type Options struct {
 // per-chat serialization, runtime turns, humanization, and emergency pause.
 type Engine struct {
 	lastActivity atomic.Int64
+	analysisDone chan struct{}
 	learnDone    chan struct{}
 	cfgFn        func() *config.Config
 	store        *store.Store
@@ -106,6 +107,10 @@ func NewEngine(opts Options) *Engine {
 	}
 	if cfg != nil && cfg.Daemon.Paused {
 		e.paused.Store(true)
+	}
+	if e.channels != nil && e.store != nil {
+		e.analysisDone = make(chan struct{})
+		go e.analysisLoop()
 	}
 	if c, ok := e.rt.(classifier); ok && e.store != nil && e.memory != nil {
 		e.lastActivity.Store(time.Now().UnixMilli())
@@ -329,6 +334,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 // Close cancels pending debounce batches and waits for active turns to exit.
 func (e *Engine) Close() {
 	e.cancel()
+	if e.analysisDone != nil {
+		<-e.analysisDone
+	}
 	if e.learnDone != nil {
 		<-e.learnDone
 	}
