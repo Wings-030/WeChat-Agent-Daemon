@@ -13,10 +13,7 @@ type migration struct {
 	sql     string
 }
 
-var migrations = []migration{
-	{
-		version: 1,
-		sql: `
+var migrations = []migration{{version: 1, sql: `
 CREATE TABLE IF NOT EXISTS channel_cursors (
 	channel       TEXT NOT NULL,
 	account_id    TEXT NOT NULL,
@@ -26,14 +23,11 @@ CREATE TABLE IF NOT EXISTS channel_cursors (
 	PRIMARY KEY (channel, account_id)
 );
 
-CREATE TABLE IF NOT EXISTS channel_context_tokens (
-	channel       TEXT NOT NULL,
-	peer_id       TEXT NOT NULL,
-	context_token TEXT NOT NULL,
-	updated_at_ms INTEGER NOT NULL,
-	PRIMARY KEY (channel, peer_id)
+CREATE TABLE channel_context_tokens (
+ channel TEXT NOT NULL, account_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+ context_token TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
+ PRIMARY KEY(channel,account_id,peer_id)
 );
-
 CREATE TABLE IF NOT EXISTS inbound_dedupe (
 	channel       TEXT NOT NULL,
 	message_key   TEXT NOT NULL,
@@ -94,9 +88,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created
 	ON audit_logs (created_at_ms DESC, id DESC);
-`,
-	},
-	{version: 2, sql: `
+
 CREATE TABLE inbound_inbox (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  channel TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL,
@@ -107,15 +99,6 @@ CREATE TABLE inbound_inbox (
 CREATE INDEX inbox_pending ON inbound_inbox(channel,account_id,state,id);
 CREATE UNIQUE INDEX inbox_event ON inbound_inbox(channel,account_id,event_key) WHERE state='pending';
 CREATE INDEX inbox_recall ON inbound_inbox(channel,account_id,chat_id,message_id);
-`},
-	{version: 3, sql: `
--- Legacy tokens have no provable owner. Wait for fresh inbound credentials.
-DROP TABLE channel_context_tokens;
-CREATE TABLE channel_context_tokens (
- channel TEXT NOT NULL, account_id TEXT NOT NULL, peer_id TEXT NOT NULL,
- context_token TEXT NOT NULL, updated_at_ms INTEGER NOT NULL,
- PRIMARY KEY(channel,account_id,peer_id)
-);
 CREATE TABLE message_aliases (
  channel TEXT NOT NULL, account_id TEXT NOT NULL, chat_id TEXT NOT NULL,
  server_id TEXT NOT NULL, message_id TEXT NOT NULL,
@@ -127,9 +110,7 @@ CREATE TABLE chat_progress (
 );
 CREATE INDEX chat_log_progress ON chat_logs(channel,chat_id,id);
 CREATE INDEX inbox_started ON inbound_inbox(created_ms) WHERE state='started';
-`},
-	{version: 4, sql: `CREATE TABLE learning(id INTEGER PRIMARY KEY AUTOINCREMENT,window TEXT NOT NULL,channel TEXT,account TEXT,chat TEXT,sender TEXT,message TEXT,body TEXT,done INTEGER DEFAULT 0, UNIQUE(window,message)); CREATE INDEX learning_due ON learning(done,window,id);`},
-}
+CREATE TABLE learning(id INTEGER PRIMARY KEY AUTOINCREMENT,window TEXT NOT NULL,channel TEXT,account TEXT,chat TEXT,sender TEXT,message TEXT,body TEXT,done INTEGER DEFAULT 0, UNIQUE(window,message)); CREATE INDEX learning_due ON learning(done,window,id);`}}
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `

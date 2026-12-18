@@ -172,14 +172,6 @@ func Open(ctx context.Context, dbPath string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS identities(channel TEXT,account TEXT,user TEXT,chat TEXT,alias TEXT,person TEXT,seen INTEGER,PRIMARY KEY(channel,account,user,chat,alias))`); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := s.migrateAudience(ctx); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := s.loadVectorCache(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -224,6 +216,12 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	}
 
 	const ddl = `
+CREATE TABLE identities(channel TEXT,account TEXT,user TEXT,chat TEXT,alias TEXT,person TEXT,seen INTEGER,PRIMARY KEY(channel,account,user,chat,alias));
+CREATE TABLE evidence(memory_id TEXT PRIMARY KEY,person TEXT,window TEXT,source_id TEXT,level INTEGER,kind TEXT,other TEXT,confidence REAL,previous TEXT,expires INTEGER DEFAULT 0,pinned INTEGER DEFAULT 0);
+CREATE INDEX evidence_source ON evidence(window,source_id);
+CREATE TABLE forgotten(window TEXT,source_id TEXT,PRIMARY KEY(window,source_id));
+CREATE TABLE processed(batch TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS memory_profile (
 	id            INTEGER PRIMARY KEY CHECK (id = 1),
 	content       TEXT NOT NULL DEFAULT '',
