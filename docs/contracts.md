@@ -52,7 +52,7 @@
   ```
 - **幂等键规则**：发送、登录、撤回等接口要求请求头 `Idempotency-Key`（长度 1–200，无控制字符/换行）。不确定结果时必须先查 `by-idempotency-key`，**严禁更换新 Key 盲目重发**。
 
-### 2.2 核心接口清单（P0 / P1）
+### 2.2 核心接口清单
 
 | 能力域 | 方法与路径 | Scope | 关键请求/响应说明 |
 | --- | --- | --- | --- |
@@ -81,7 +81,7 @@
 | | `POST /v1/accounts/{a}/sends` | send(+read) | 统一发送入口（必带 `Idempotency-Key`，返回 202 `NativeSendIntent` 或 `MediaJob`） |
 | | `GET /v1/accounts/{a}/sends/{id}` | send | 查询发送状态（`queued`/`submitting`/`accepted`/`failed`/`needs_review`/`cancelled`） |
 | | `GET /v1/accounts/{a}/sends/by-idempotency-key?key=...` | send | 按幂等键反查既有发送任务 |
-| P1 交互增强 | `GET /v1/accounts/{a}/sticker-collections` / `custom-stickers` / `sticker-packs` | media | 查询 Saved 自定义表情与已添加官方表情包（不自建本地图库） |
+| 交互增强 | `GET /v1/accounts/{a}/sticker-collections` / `custom-stickers` / `sticker-packs` | media | 查询 Saved 自定义表情与已添加官方表情包（不自建本地图库） |
 | | `POST /v1/accounts/{a}/sticker-preparations` / `custom-stickers` | send | 预处理图片/GIF 为原生表情或加入 Saved 收藏（202 `MediaJob`） |
 | | `PUT /v1/accounts/{a}/threads/{id}/typing` | send | 私聊发送/取消输入状态（best-effort） |
 | | `POST /v1/accounts/{a}/threads/{thread}/read-state` | read-state | 按 `expectedVersion` 标记已读 |
@@ -164,8 +164,8 @@
 
 ## 4. 轻量外设 HTTP 契约速查（STT / TTS / Embedding）
 
-| 外设 | 阶段 | 协议形态与默认后端 | 故障降级策略 |
-| --- | :---: | --- | --- |
-| **入站 STT** | P0 | OpenAI Whisper 兼容 `POST /v1/audio/transcriptions`（`multipart/form-data`: `file` + `model=FunAudioLLM/SenseVoiceSmall`） | 超时或报错时生成 `[语音消息转写失败]` 占位文本，不阻塞对话与防抖队列 |
-| **记忆 Embedding** | P0 | OpenAI 兼容 `POST /v1/embeddings`（DashScope `text-embedding-v3`） | 关闭或报错时无缝降级为纯 SQLite FTS5 关键词检索 |
-| **出站 TTS** | P1 | Fish Audio `s3-pro` HTTP 合成接口（单一默认 `reference_id` 音色） | 经 Go 四重护栏校验（字数上限、文本清洗、冷却与日限额）；合成或发送失败自动降级发送纯文本 |
+| 外设 | 协议形态与默认后端 | 故障降级策略 |
+| --- | --- | --- |
+| **入站 STT** | OpenAI Whisper 兼容 `POST /v1/audio/transcriptions`（`multipart/form-data`: `file` + `model=FunAudioLLM/SenseVoiceSmall`） | 超时或报错时生成 `[语音消息转写失败]` 占位文本，不阻塞对话与防抖队列 |
+| **记忆 Embedding** | OpenAI 兼容 `POST /v1/embeddings`（DashScope `text-embedding-v3`） | 关闭或报错时无缝降级为纯 SQLite FTS5 关键词检索 |
+| **出站 TTS** | Fish Audio `s3-pro` HTTP 合成接口（单一默认 `reference_id` 音色） | 经 Go 四重护栏校验（字数上限、文本清洗、冷却与日限额）；合成或发送失败自动降级发送纯文本 |
