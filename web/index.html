@@ -99,24 +99,61 @@
         </form>
       </section>
       <section id="tab-memory" class="tab-panel hidden">
-        <div class="section-title"><h2>记忆中心</h2><small id="memory-status" role="status"></small></div>
+        <header class="heading">
+          <div><small>04 / Memory</small><h1>记忆中心</h1></div>
+          <button class="primary" id="memory-add" hidden>新增私密记忆</button>
+        </header>
+        <dl class="runtime memory-summary">
+          <div><dt>可见范围</dt><dd><span class="badge" id="memory-scope">—</span></dd></div>
+          <div><dt>待整理消息</dt><dd id="memory-pending">—</dd></div>
+          <div><dt>待清理窗口</dt><dd id="memory-resets">—</dd></div>
+        </dl>
         <p id="memory-owner"></p>
-        <form id="memory-form"><input type="search" id="memory-query" maxlength="256" placeholder="搜索授权范围内的记录" aria-label="记忆关键词"><button>查询</button></form>
-        <button id="memory-add" hidden>新增私密记忆</button>
-        <dialog id="memory-dialog">
-          <form id="memory-editor">
-            <h2 id="memory-title"></h2>
-            <p id="memory-hint"></p>
-            <textarea id="memory-content" aria-label="私密记忆正文" rows="5" maxlength="1800" required></textarea>
-            <div id="memory-retention">
-              <label>有效期至（可选）<input type="datetime-local" id="memory-expiry"></label>
-              <label><input type="checkbox" id="memory-pin"> 长期保留</label>
+        <div class="section-title memory-toolbar">
+          <h2>记忆记录</h2>
+          <form id="memory-form" role="search">
+            <input type="search" id="memory-query" maxlength="256" placeholder="搜索记忆正文" aria-label="搜索记忆正文">
+            <button>查询</button>
+          </form>
+        </div>
+        <p id="memory-status" role="status"></p>
+        <div id="memory-list"></div>
+        <template id="memory-row">
+          <article class="memory-entry">
+            <div class="memory-meta">
+              <span class="badge"></span>
+              <time></time>
             </div>
-            <div class="section-title"><button type="button" id="memory-cancel">取消</button><button id="memory-submit">确认</button></div>
+            <div class="memory-body">
+              <small></small>
+              <p></p>
+              <details><summary>来源与版本</summary><dl></dl></details>
+            </div>
+            <div class="actions"></div>
+          </article>
+        </template>
+        <div class="footer" id="memory-pager" hidden>
+          <div><small id="memory-page"></small></div>
+          <button id="memory-prev" disabled>上一页</button>
+          <button id="memory-next" disabled>下一页</button>
+        </div>
+        <dialog id="memory-dialog" aria-labelledby="memory-title" aria-describedby="memory-hint">
+          <form id="memory-editor">
+            <div class="section-title"><h2 id="memory-title"></h2><button type="button" id="memory-cancel">取消</button></div>
+            <div class="stack">
+              <p id="memory-hint"></p>
+              <p id="memory-preview" hidden></p>
+              <label id="memory-field">记忆正文<textarea id="memory-content" rows="7" maxlength="1800" required></textarea></label>
+              <div id="memory-retention">
+                <label>有效期至（可选）<input type="datetime-local" id="memory-expiry"></label>
+                <label class="memory-switch">长期保留<input type="checkbox" id="memory-pin"></label>
+                <p class="hint">开启后不随时间淡化，也不设置到期时间。</p>
+              </div>
+              <p class="error" role="alert" id="memory-error"></p>
+            </div>
+            <div class="footer save"><div><small>L4 / 私密</small></div><button id="memory-submit" class="primary">保存</button></div>
           </form>
         </dialog>
-        <div id="memory-list"></div>
-        <div class="section-title"><button id="memory-prev" disabled>上一页</button><small id="memory-page"></small><button id="memory-next" disabled>下一页</button></div>
       </section>
       <section id="tab-config" class="tab-panel hidden">
         <header class="heading"><div><small>03 / Settings</small><h1>系统配置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>
