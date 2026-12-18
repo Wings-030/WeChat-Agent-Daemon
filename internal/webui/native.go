@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wechat-agent-daemon/internal/channel/native"
+	"wechat-agent-daemon/internal/store"
 )
 
 func nativeOrigin(r *http.Request) bool {
@@ -71,6 +72,11 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 		reject(409, "Native 账号不可用或已切换")
 		return
 	}
+	switch q.Action {
+	case "annotate", "policy", "save_policy":
+		s.stickerSettings(w, r, q)
+		return
+	}
 	if q.Action == "forward" {
 		var f native.Forward
 		if json.Unmarshal(q.Data, &f) != nil || len(f.IDs) < 1 || len(f.IDs) > 100 {
@@ -110,6 +116,23 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 			msg = "微信端拒绝了请求"
 		}
 		writeJSONError(w, 409, msg)
+		return
+	}
+	if q.Action == "stickers" {
+		var snap struct {
+			Items                []store.Sticker
+			Revision, NextCursor string
+		}
+		if json.Unmarshal(out.Data, &snap) != nil || snap.Revision == "" || snap.NextCursor != "" || s.store.SyncSaved(r.Context(), account, snap.Items) != nil {
+			reject(409, "收藏快照不完整")
+			return
+		}
+		items, e := s.store.Saved(r.Context(), account)
+		if e != nil {
+			reject(503, "读取收藏失败")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"data": map[string]any{"items": items, "revision": snap.Revision}})
 		return
 	}
 	if out.Image != nil {

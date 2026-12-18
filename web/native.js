@@ -68,6 +68,82 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
         toast("操作已完成");
         await done(result);
       }
+      if (view === "policy") {
+        const chat=input("会话 ID，留空设置全局"), editor=node("div");
+        async function read() {
+          const id=chat.value.trim(), {effective,local}=await call("policy",{id});
+          editor.replaceChildren(node("h2",id||"全局默认"));
+          const controls={};
+          for (const [k,title,choices] of [
+            ["Enabled","开放工具",["true","false"]],["Mode","选图模式",["exact","semantic","category","random","mixed"]],
+            ["Tendency","使用倾向",["low","normal","high"]],["Categories","分类（逗号分隔）"],
+            ["Limit","单轮上限 1–5"],["Cooldown","冷却秒数"],["Recent","近期去重条数"]]) {
+            const el=choices?node("select"):input("继承");
+            if (choices) {
+              el.add(new Option("继承",""));
+              for (const choice of choices) el.add(new Option(({true:"开启",false:"关闭",exact:"精确",semantic:"语义",category:"分类随机",random:"完全随机",mixed:"混合",low:"低",normal:"正常",high:"高"})[choice],choice));
+            }
+            el.value=local[k]??"";
+            controls[k]=el;
+            editor.append(row(node("strong",title),el,node("small",(local[k]!=null&&local[k]!==""?"本级":"继承")+" · "+String(effective[k]??"")),button("恢复继承",()=>el.value="")));
+          }
+          editor.append(button("保存策略",async()=>{
+            if (chat.value.trim()!==id) throw Error("请先加载该会话");
+            const data={};
+            for (const [k,el] of Object.entries(controls)) {
+              const v=el.value.trim();
+              if (!v) continue;
+              data[k]=k==="Enabled"?v==="true":k==="Categories"?v.split(",").map(s=>s.trim()).filter(Boolean):["Mode","Tendency"].includes(k)?v:Number(v);
+              if (typeof data[k]==="number"&&!Number.isInteger(data[k])) throw Error("请输入整数");
+            }
+            await call("save_policy",{id,data}); await read();
+          }));
+        }
+        panel.append(row(chat,button("加载策略",read)),editor);
+        await read();
+        return;
+      }
+      if (view==="stickers") {
+        const {items,revision:version}=await call("stickers");
+        const query=input("搜索分类、标签、描述"), results=node("div"), category=input("批量分类"), chosen=new Set();
+        const chat=input("来源会话 ID"), msg=input("消息 ID"), asset=input("原表情附件 ID"), prep=input("已完成的制作 ID");
+        panel.append(row(button("从微信同步",()=>mutate("sticker_sync",{})),query,node("small","共 "+items.filter(x=>!x.Removed).length+" 个收藏")),
+          row(chat,msg,asset,button("收藏收到的表情",()=>mutate("sticker_add",{id:chat.value,data:{messageId:msg.value,assetId:asset.value}}))),
+          row(prep,button("收藏制作结果",()=>mutate("sticker_add",{data:{preparationId:prep.value}}))),
+          row(category,button("应用到所选项",()=>mutate("annotate",{data:[...chosen].map(x=>({...x,Category:category.value}))}))),results);
+        function draw(start=0) {
+          const filtered=items.filter(x=>JSON.stringify(x).toLowerCase().includes(query.value.toLowerCase()));
+          results.replaceChildren();
+          for (const x of filtered.slice(start,start+20)) {
+            const id=x.ID, check=node("input"), detail=node("details"), img=node("div");
+            check.type="checkbox";check.checked=chosen.has(x);check.onchange=()=>check.checked?chosen.add(x):chosen.delete(x);
+            detail.append(node("summary","标注和管理"));
+            const fields={};
+            for (const [k,title] of Object.entries({Category:"分类",Tags:"标签",Description:"描述",Emotion:"情绪",Text:"图中文字",Scene:"场景",Weight:"权重 1–100",Disabled:"停用",Excluded:"禁止自动收藏"})){
+              const el=input(title,x[k]);fields[k]=el;
+              if (typeof x[k]==="boolean"){el.type="checkbox";el.checked=x[k];}
+              detail.append(row(node("strong",title),el));
+            }
+            detail.append(button("保存标注",()=>{
+              const data={ID:id};
+              for (const [k,el] of Object.entries(fields)) data[k]=el.type==="checkbox"?el.checked:k==="Weight"?Number(el.value):el.value;
+              return mutate("annotate",{data:[data]});
+            }));
+            if (!x.Removed) {
+              const after=input("放到此 ID 后，留空置顶");
+              detail.append(row(button("预览",async()=>img.replaceChildren(await call("sticker_preview",{id}))),
+                button("获取原图",()=>mutate("sticker_download",{id})),after,
+                button("移动",()=>mutate("sticker_move",{id,version,data:{afterId:after.value||null}})),
+                button("删除收藏",()=>confirm("从微信收藏删除 "+id+"？")&&mutate("sticker_delete",{id,version}))),img);
+            }
+            results.append(row(check,node("strong",x.Caption||x.Category||"未分类"),node("code",id),x.Removed?"已移除":x.Disabled?"停用":"已收藏"),detail);
+          }
+          if(start) results.append(button("上一页",()=>draw(start-20)));
+          if(start+20<filtered.length) results.append(button("下一页",()=>draw(start+20)));
+        }
+        query.oninput=()=>draw(); draw();
+        return;
+      }
       if (view === "operations") {
         const ops = await call("operations");
         for (const op of ops) {

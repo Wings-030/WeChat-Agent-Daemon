@@ -133,6 +133,11 @@ CREATE INDEX native_operations_recent ON native_operations(account,created_ms DE
 `}, {version: 7, sql: `
 ALTER TABLE chat_logs ADD COLUMN account_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX chat_log_origin ON chat_logs(channel,account_id,chat_id,message_id);
+`}, {version: 8, sql: `
+CREATE TABLE saved_stickers(account TEXT NOT NULL,id TEXT NOT NULL,caption TEXT NOT NULL,position INTEGER NOT NULL,removed INTEGER NOT NULL,annotation TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(account,id));
+CREATE TABLE sticker_policy(account TEXT NOT NULL,chat TEXT NOT NULL,policy TEXT NOT NULL,PRIMARY KEY(account,chat));
+CREATE TABLE sticker_usage(seq INTEGER PRIMARY KEY,account TEXT NOT NULL,chat TEXT NOT NULL,sticker TEXT NOT NULL,used INTEGER NOT NULL);
+CREATE INDEX recent_stickers ON sticker_usage(account,chat,seq DESC);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {
