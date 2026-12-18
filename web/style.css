@@ -583,9 +583,6 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .sticker-tile .sticker-check:checked::after { content:""; position:absolute; left:5px; top:1px; width:5px; height:10px; border:solid var(--paper); border-width:0 2px 2px 0; transform:rotate(45deg); }
 .sticker-pager { display:flex; gap:8px; padding:14px 0; }
 .sticker-batch-hint { display:block; padding:10px 0 0; color:var(--dim); }
-.sticker-add-hint { padding:4px 0 12px; color:var(--dim); font-size:13px; }
-.sticker-add summary { padding:12px 0; cursor:pointer; color:var(--dim); }
-.sticker-add summary:hover, .sticker-add[open] summary { color:var(--ink); }
 .sticker-detail { padding:22px 24px 32px; overflow-y:auto; }
 .sticker-detail > * { margin-bottom:14px; }
 .sticker-detail .native-row { padding:10px 0; }
