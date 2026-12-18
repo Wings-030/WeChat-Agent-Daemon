@@ -1,0 +1,889 @@
+package mcp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+)
+
+const mcpProtocolVersion = "2025-03-26"
+
+// SessionBinding binds an ephemeral MCP session token to a single WeChat chat
+// and capability profile.
+type SessionBinding struct {
+	Token           string
+	Channel         string
+	ChatID          string
+	SenderID        string
+	Profile         runtime.Profile
+	MediaSandboxDir string
+	Capabilities    Capabilities
+}
+
+// ServerOptions configures the local HTTP JSON-RPC MCP server.
+type ServerOptions struct {
+	ListenAddr string
+	Gateway    WeChatGateway
+	Memory     *memory.Store
+	Images     *ImageBridge
+	Audit      runtime.AuditRecorder
+	Logger     *slog.Logger
+}
+
+// Server exposes controlled P0 WeChat and Memory tools over local HTTP JSON-RPC 2.0.
+type Server struct {
+	listenAddr string
+	gateway    WeChatGateway
+	memory     *memory.Store
+	images     *ImageBridge
+	audit      runtime.AuditRecorder
+	logger     *slog.Logger
+
+	mu       sync.RWMutex
+	sessions map[string]SessionBinding
+	baseURL  string
+	httpSrv  *http.Server
+	listener net.Listener
+}
+
+// NewServer constructs an MCP Server instance.
+func NewServer(opts ServerOptions) *Server {
+	gw := opts.Gateway
+	if gw == nil {
+		gw = UnavailableGateway{}
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	addr := strings.TrimSpace(opts.ListenAddr)
+	if addr == "" {
+		addr = "127.0.0.1:8766"
+	}
+	return &Server{
+		listenAddr: addr,
+		gateway:    gw,
+		memory:     opts.Memory,
+		images:     opts.Images,
+		audit:      opts.Audit,
+		logger:     logger,
+		sessions:   make(map[string]SessionBinding),
+	}
+}
+
+// Start binds the HTTP listener and begins serving MCP requests in the background.
+func (s *Server) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.listenAddr)
+	if err != nil {
+		return fmt.Errorf("mcp: listen %q: %w", s.listenAddr, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", s.handleMCP)
+	mux.HandleFunc("/mcp/", s.handleMCP)
+
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	s.mu.Lock()
+	s.listener = ln
+	s.httpSrv = srv
+	s.baseURL = "http://" + ln.Addr().String()
+	s.mu.Unlock()
+
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			s.logger.Error("mcp http server exited with error", "error", serveErr)
+		}
+	}()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.Close(shutdownCtx)
+	}()
+
+	return nil
+}
+
+// Close gracefully shuts down the HTTP MCP server.
+func (s *Server) Close(ctx context.Context) error {
+	s.mu.RLock()
+	srv := s.httpSrv
+	s.mu.RUnlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Shutdown(ctx)
+}
+
+// BaseURL returns the listening HTTP base URL (e.g. "http://127.0.0.1:8766").
+func (s *Server) BaseURL() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.baseURL
+}
+
+// RegisterSession issues an ephemeral per-session token and returns the
+// session token and endpoint URL.
+func (s *Server) RegisterSession(binding SessionBinding) (string, string, error) {
+	token, err := generateToken()
+	if err != nil {
+		return "", "", fmt.Errorf("mcp: generate session token: %w", err)
+	}
+	binding.Token = token
+
+	s.mu.Lock()
+	s.sessions[token] = binding
+	base := s.baseURL
+	s.mu.Unlock()
+
+	if base == "" {
+		base = "http://" + s.listenAddr
+	}
+	return token, base + "/mcp/" + token, nil
+}
+
+// UnregisterSession invalidates a registered MCP session token.
+func (s *Server) UnregisterSession(token string) {
+	if token == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.sessions, token)
+	s.mu.Unlock()
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type toolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type toolCallParams struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+type toolCallResult struct {
+	Content []toolContent `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+type toolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
+	binding, ok := s.authenticate(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("Allow", "POST, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case http.MethodPost:
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeJSONRPC(w, http.StatusBadRequest, rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcError{Code: -32700, Message: "failed to read request body"},
+		})
+		return
+	}
+
+	var req rpcRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSONRPC(w, http.StatusBadRequest, rpcResponse{
+			JSONRPC: "2.0",
+			Error:   &rpcError{Code: -32700, Message: "invalid JSON-RPC payload"},
+		})
+		return
+	}
+
+	// JSON-RPC notification (no id)
+	if len(req.ID) == 0 || string(req.ID) == "null" {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	w.Header().Set("Mcp-Session-Id", binding.Token)
+
+	switch req.Method {
+	case "initialize":
+		writeJSONRPC(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"protocolVersion": mcpProtocolVersion,
+				"capabilities": map[string]any{
+					"tools": map[string]any{"listChanged": false},
+				},
+				"serverInfo": map[string]any{
+					"name":    "wxagd-mcp",
+					"version": "0.1.0",
+				},
+			},
+		})
+	case "ping":
+		writeJSONRPC(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  map[string]any{},
+		})
+	case "tools/list":
+		writeJSONRPC(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"tools": s.listToolsForBinding(binding),
+			},
+		})
+	case "tools/call":
+		var params toolCallParams
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			writeJSONRPC(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32602, Message: "invalid tools/call params"},
+			})
+			return
+		}
+		res := s.executeToolCall(r.Context(), binding, params.Name, params.Arguments)
+		writeJSONRPC(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  res,
+		})
+	default:
+		writeJSONRPC(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &rpcError{Code: -32601, Message: fmt.Sprintf("method %q not found", req.Method)},
+		})
+	}
+}
+
+func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
+	pathToken := ""
+	if strings.HasPrefix(r.URL.Path, "/mcp/") {
+		pathToken = strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/mcp/"))
+	}
+
+	headerToken := ""
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			headerToken = strings.TrimSpace(auth[7:])
+		}
+	}
+
+	token := pathToken
+	if token == "" {
+		token = headerToken
+	} else if headerToken != "" && headerToken != token {
+		return SessionBinding{}, false
+	}
+
+	if token == "" {
+		return SessionBinding{}, false
+	}
+
+	s.mu.RLock()
+	binding, ok := s.sessions[token]
+	s.mu.RUnlock()
+	return binding, ok
+}
+
+func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
+	var tools []toolDefinition
+	caps := b.Capabilities
+
+	if caps.SendText {
+		tools = append(tools, toolDefinition{
+			Name:        "wechat_send_text",
+			Description: "Send a WeChat text message (optionally quoting a message or mentioning group members).",
+			InputSchema: objectSchema(map[string]any{
+				"text":             stringProp("Message text to send."),
+				"chat_id":          stringProp("Target chat ID (defaults to current chat; admin_private only for other chats)."),
+				"quote_message_id": stringProp("Optional message ID to quote."),
+				"mention_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, []string{"text"}),
+		})
+	}
+	if caps.SendImage {
+		tools = append(tools, toolDefinition{
+			Name:        "wechat_send_image",
+			Description: "Send a local image file (including allowlisted generated images) to WeChat.",
+			InputSchema: objectSchema(map[string]any{
+				"path":    stringProp("Local image file path."),
+				"chat_id": stringProp("Target chat ID (defaults to current chat)."),
+				"caption": stringProp("Optional caption."),
+			}, []string{"path"}),
+		})
+	}
+	if caps.SendFile {
+		tools = append(tools, toolDefinition{
+			Name:        "wechat_send_file",
+			Description: "Send a local file attachment to WeChat.",
+			InputSchema: objectSchema(map[string]any{
+				"path":     stringProp("Local file path."),
+				"chat_id":  stringProp("Target chat ID (defaults to current chat)."),
+				"filename": stringProp("Optional display filename."),
+			}, []string{"path"}),
+		})
+	}
+	if caps.SendSticker {
+		tools = append(tools, toolDefinition{
+			Name:        "wechat_send_sticker",
+			Description: "Send a native WeChat sticker (saved, official pack, or prepared).",
+			InputSchema: objectSchema(map[string]any{
+				"source_kind": stringProp("Sticker source kind: saved | pack | prepared."),
+				"sticker_id":  stringProp("Saved sticker ID or pack sticker ID."),
+				"pack_id":     stringProp("Official sticker pack ID."),
+				"prepared_id": stringProp("Prepared sticker ID."),
+				"chat_id":     stringProp("Target chat ID (defaults to current chat)."),
+			}, []string{"source_kind"}),
+		})
+	}
+	if caps.ReadMessages {
+		tools = append(tools,
+			toolDefinition{
+				Name:        "wechat_list_messages",
+				Description: "List recent messages from the current WeChat chat (or specified chat in admin_private).",
+				InputSchema: objectSchema(map[string]any{
+					"chat_id": stringProp("Target chat ID (defaults to current chat)."),
+					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+				}, nil),
+			},
+			toolDefinition{
+				Name:        "wechat_get_message",
+				Description: "Fetch a single WeChat message by ID.",
+				InputSchema: objectSchema(map[string]any{
+					"message_id": stringProp("Message ID to retrieve."),
+					"chat_id":    stringProp("Target chat ID (defaults to current chat)."),
+				}, []string{"message_id"}),
+			},
+		)
+	}
+	if caps.ListChats && b.Profile == runtime.ProfileAdminPrivate {
+		tools = append(tools, toolDefinition{
+			Name:        "wechat_list_chats",
+			Description: "List WeChat threads (admin_private only).",
+			InputSchema: objectSchema(map[string]any{
+				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+			}, nil),
+		})
+	}
+
+	if s.memory != nil {
+		tools = append(tools,
+			toolDefinition{
+				Name:        "memory_search",
+				Description: "Search scoped long-term memory facts relevant to the query.",
+				InputSchema: objectSchema(map[string]any{
+					"query":  stringProp("Search query."),
+					"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+					"scopes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				}, []string{"query"}),
+			},
+			toolDefinition{
+				Name:        "memory_save",
+				Description: "Save an atomic fact into scoped long-term memory.",
+				InputSchema: objectSchema(map[string]any{
+					"content":    stringProp("Concise factual memory statement."),
+					"scope":      stringProp("Memory scope (defaults to current chat scope for chat_public)."),
+					"category":   stringProp("Optional category such as fact, preference, or schedule."),
+					"importance": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+				}, []string{"content"}),
+			},
+			toolDefinition{
+				Name:        "memory_forget",
+				Description: "Delete an atomic memory fact by ID within authorized scopes.",
+				InputSchema: objectSchema(map[string]any{
+					"memory_id": stringProp("Memory ID to delete."),
+				}, []string{"memory_id"}),
+			},
+		)
+	}
+
+	return tools
+}
+
+func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName string, args map[string]any) toolCallResult {
+	start := time.Now()
+	if args == nil {
+		args = map[string]any{}
+	}
+
+	if !s.isToolPermitted(b, toolName) {
+		s.recordToolAudit(ctx, b, toolName, "denied", "tool_not_permitted_for_profile_or_capabilities", time.Since(start))
+		return structuredToolError("permission_denied", fmt.Sprintf("tool %q is not permitted in this session", toolName))
+	}
+
+	var (
+		payload any
+		errCode string
+		err     error
+	)
+
+	switch toolName {
+	case "wechat_send_text":
+		payload, errCode, err = s.callSendText(ctx, b, args)
+	case "wechat_send_image":
+		payload, errCode, err = s.callSendImage(ctx, b, args)
+	case "wechat_send_file":
+		payload, errCode, err = s.callSendFile(ctx, b, args)
+	case "wechat_send_sticker":
+		payload, errCode, err = s.callSendSticker(ctx, b, args)
+	case "wechat_list_messages":
+		payload, errCode, err = s.callListMessages(ctx, b, args)
+	case "wechat_get_message":
+		payload, errCode, err = s.callGetMessage(ctx, b, args)
+	case "wechat_list_chats":
+		payload, errCode, err = s.callListChats(ctx, b, args)
+	case "memory_search":
+		payload, errCode, err = s.callMemorySearch(ctx, b, args)
+	case "memory_save":
+		payload, errCode, err = s.callMemorySave(ctx, b, args)
+	case "memory_forget":
+		payload, errCode, err = s.callMemoryForget(ctx, b, args)
+	default:
+		s.recordToolAudit(ctx, b, toolName, "denied", "unknown_tool", time.Since(start))
+		return structuredToolError("unknown_tool", fmt.Sprintf("unknown tool %q", toolName))
+	}
+
+	if err != nil {
+		decision := "error"
+		if errCode == "permission_denied" || errCode == "scope_forbidden" || errCode == "credential_denied" || errCode == "path_outside_allowlist" {
+			decision = "denied"
+		}
+		s.recordToolAudit(ctx, b, toolName, decision, errCode+": "+err.Error(), time.Since(start))
+		return structuredToolError(errCode, err.Error())
+	}
+
+	s.recordToolAudit(ctx, b, toolName, "allowed", "ok", time.Since(start))
+	encoded, marshalErr := json.Marshal(payload)
+	if marshalErr != nil {
+		return structuredToolError("encode_error", marshalErr.Error())
+	}
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: string(encoded)}},
+	}
+}
+
+func (s *Server) isToolPermitted(b SessionBinding, toolName string) bool {
+	for _, def := range s.listToolsForBinding(b) {
+		if def.Name == toolName {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) resolveTargetChatID(b SessionBinding, args map[string]any) (string, string, error) {
+	reqChat := strings.TrimSpace(strArg(args, "chat_id"))
+	if reqChat == "" {
+		return b.ChatID, "", nil
+	}
+	if b.Profile != runtime.ProfileAdminPrivate && reqChat != b.ChatID {
+		return "", "permission_denied", errors.New("chat_public cannot target a different chat_id")
+	}
+	return reqChat, "", nil
+}
+
+func (s *Server) callSendText(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	text := strArg(args, "text")
+	if strings.TrimSpace(text) == "" {
+		return nil, "invalid_arguments", errors.New("text must not be empty")
+	}
+	res, err := s.gateway.SendText(ctx, b.Channel, SendTextRequest{
+		ChatID:         chatID,
+		Text:           text,
+		QuoteMessageID: strArg(args, "quote_message_id"),
+		MentionUserIDs: strSliceArg(args, "mention_user_ids"),
+	})
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return res, "", nil
+}
+
+func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	if s.images == nil {
+		return nil, "bridge_unavailable", errors.New("image bridge is not configured")
+	}
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	resolved, fromAllowlist, err := s.images.ValidateForSend(b.Profile, b.ChatID, b.MediaSandboxDir, strArg(args, "path"))
+	if err != nil {
+		return nil, mapBridgeErrCode(err), err
+	}
+
+	res, sendErr := s.gateway.SendImage(ctx, b.Channel, SendImageRequest{
+		ChatID:  chatID,
+		Path:    resolved,
+		Caption: strArg(args, "caption"),
+	})
+	if sendErr != nil {
+		return nil, mapGatewayErrCode(sendErr), sendErr
+	}
+	if cleanErr := s.images.CleanupIfTemp(resolved, fromAllowlist); cleanErr != nil {
+		s.logger.Warn("failed to clean up temporary generated image", "path", resolved, "error", cleanErr)
+	}
+	return res, "", nil
+}
+
+func (s *Server) callSendFile(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	if s.images == nil {
+		return nil, "bridge_unavailable", errors.New("media bridge is not configured")
+	}
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	resolved, err := s.images.ValidateFileForSend(b.Profile, b.MediaSandboxDir, strArg(args, "path"))
+	if err != nil {
+		return nil, mapBridgeErrCode(err), err
+	}
+	res, sendErr := s.gateway.SendFile(ctx, b.Channel, SendFileRequest{
+		ChatID:   chatID,
+		Path:     resolved,
+		Filename: strArg(args, "filename"),
+	})
+	if sendErr != nil {
+		return nil, mapGatewayErrCode(sendErr), sendErr
+	}
+	return res, "", nil
+}
+
+func (s *Server) callSendSticker(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	sourceKind := strings.ToLower(strings.TrimSpace(strArg(args, "source_kind")))
+	switch sourceKind {
+	case "saved", "pack", "prepared":
+	default:
+		return nil, "invalid_arguments", errors.New("source_kind must be saved, pack, or prepared")
+	}
+	res, err := s.gateway.SendSticker(ctx, b.Channel, SendStickerRequest{
+		ChatID:     chatID,
+		SourceKind: sourceKind,
+		StickerID:  strArg(args, "sticker_id"),
+		PackID:     strArg(args, "pack_id"),
+		PreparedID: strArg(args, "prepared_id"),
+	})
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return res, "", nil
+}
+
+func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	limit := intArg(args, "limit", 20)
+	msgs, err := s.gateway.ListMessages(ctx, b.Channel, chatID, limit)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return map[string]any{"messages": msgs}, "", nil
+}
+
+func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	msgID := strings.TrimSpace(strArg(args, "message_id"))
+	if msgID == "" {
+		return nil, "invalid_arguments", errors.New("message_id is required")
+	}
+	msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, msgID)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return msg, "", nil
+}
+
+func (s *Server) callListChats(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	limit := intArg(args, "limit", 20)
+	chats, err := s.gateway.ListChats(ctx, b.Channel, limit)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return map[string]any{"chats": chats}, "", nil
+}
+
+func (s *Server) callMemorySearch(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	query := strings.TrimSpace(strArg(args, "query"))
+	if query == "" {
+		return nil, "invalid_arguments", errors.New("query is required")
+	}
+	access := memoryAccessForBinding(b, true)
+	res, err := s.memory.Search(ctx, access, memory.SearchRequest{
+		Query:  query,
+		Scopes: strSliceArg(args, "scopes"),
+		Limit:  intArg(args, "limit", 5),
+	})
+	if err != nil {
+		return nil, "memory_error", err
+	}
+	return res, "", nil
+}
+
+func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	content := strings.TrimSpace(strArg(args, "content"))
+	if content == "" {
+		return nil, "invalid_arguments", errors.New("content is required")
+	}
+	scope := strings.TrimSpace(strArg(args, "scope"))
+	if scope == "" {
+		if b.Profile == runtime.ProfileAdminPrivate {
+			scope = memory.ScopeAdminPrivate
+		} else {
+			scope = memory.ChatScope(b.ChatID)
+		}
+	}
+	access := memoryAccessForBinding(b, false)
+	saved, err := s.memory.Save(ctx, access, memory.SaveRequest{
+		Scope:      scope,
+		Category:   strArg(args, "category"),
+		Content:    content,
+		Importance: floatArg(args, "importance", 0.5),
+		Source:     b.Channel + ":" + b.ChatID,
+		Actor:      b.SenderID,
+	})
+	if err != nil {
+		if errors.Is(err, memory.ErrScopeForbidden) {
+			return nil, "scope_forbidden", err
+		}
+		if errors.Is(err, memory.ErrInvalidScope) {
+			return nil, "invalid_arguments", err
+		}
+		return nil, "memory_error", err
+	}
+	return saved, "", nil
+}
+
+func (s *Server) callMemoryForget(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	memID := strings.TrimSpace(strArg(args, "memory_id"))
+	if memID == "" {
+		return nil, "invalid_arguments", errors.New("memory_id is required")
+	}
+	access := memoryAccessForBinding(b, false)
+	if err := s.memory.Delete(ctx, access, memID, b.SenderID); err != nil {
+		if errors.Is(err, memory.ErrScopeForbidden) {
+			return nil, "scope_forbidden", err
+		}
+		if errors.Is(err, memory.ErrNotFound) {
+			return nil, "not_found", err
+		}
+		return nil, "memory_error", err
+	}
+	return map[string]any{"deleted": true, "memoryId": memID}, "", nil
+}
+
+func memoryAccessForBinding(b SessionBinding, allowAdminAll bool) memory.AccessContext {
+	if b.Profile == runtime.ProfileAdminPrivate {
+		if allowAdminAll {
+			return memory.AdminAllAccess()
+		}
+		return memory.AdminPrivateAccess(b.ChatID)
+	}
+	return memory.PublicChatAccess(b.ChatID)
+}
+
+func (s *Server) recordToolAudit(ctx context.Context, b SessionBinding, toolName, decision, reason string, dur time.Duration) {
+	if s.audit == nil {
+		return
+	}
+	_, _ = s.audit.RecordAudit(ctx, store.AuditLog{
+		Channel:    b.Channel,
+		ChatID:     b.ChatID,
+		SenderID:   b.SenderID,
+		Profile:    string(b.Profile),
+		Engine:     "mcp",
+		ToolName:   toolName,
+		Decision:   decision,
+		Reason:     reason,
+		DurationMS: dur.Milliseconds(),
+	})
+}
+
+func structuredToolError(code, msg string) toolCallResult {
+	body, _ := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"code":      code,
+			"message":   msg,
+			"retryable": false,
+		},
+	})
+	return toolCallResult{
+		Content: []toolContent{{Type: "text", Text: string(body)}},
+		IsError: true,
+	}
+}
+
+func mapGatewayErrCode(err error) string {
+	var gwErr *GatewayError
+	if errors.As(err, &gwErr) && gwErr.Code != "" {
+		return gwErr.Code
+	}
+	return "gateway_error"
+}
+
+func mapBridgeErrCode(err error) string {
+	switch {
+	case errors.Is(err, ErrCredentialDenied):
+		return "credential_denied"
+	case errors.Is(err, ErrPathOutsideAllowlist):
+		return "path_outside_allowlist"
+	case errors.Is(err, ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, ErrInvalidMediaFile):
+		return "invalid_media_file"
+	default:
+		return "media_bridge_error"
+	}
+}
+
+func writeJSONRPC(w http.ResponseWriter, status int, resp rpcResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func generateToken() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func objectSchema(props map[string]any, required []string) map[string]any {
+	s := map[string]any{
+		"type":       "object",
+		"properties": props,
+	}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func stringProp(desc string) map[string]any {
+	return map[string]any{"type": "string", "description": desc}
+}
+
+func strArg(args map[string]any, key string) string {
+	v, ok := args[key]
+	if !ok {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
+}
+
+func strSliceArg(args map[string]any, key string) []string {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func intArg(args map[string]any, key string, def int) int {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return def
+	}
+	switch v := raw.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	default:
+		return def
+	}
+}
+
+func floatArg(args map[string]any, key string, def float64) float64 {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return def
+	}
+	if v, ok := raw.(float64); ok {
+		return v
+	}
+	return def
+}

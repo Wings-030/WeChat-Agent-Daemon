@@ -1,0 +1,350 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/store"
+)
+
+type fakeGateway struct {
+	sendTextCalls atomic.Int32
+	sendTextErr   error
+	sentImages    []SendImageRequest
+	sentTexts     []SendTextRequest
+	listMsgs      []MessageSummary
+}
+
+func (g *fakeGateway) SendText(_ context.Context, _ string, req SendTextRequest) (SendResult, error) {
+	g.sendTextCalls.Add(1)
+	if g.sendTextErr != nil {
+		return SendResult{}, g.sendTextErr
+	}
+	g.sentTexts = append(g.sentTexts, req)
+	return SendResult{MessageID: "msg-out-1", Status: "accepted"}, nil
+}
+
+func (g *fakeGateway) SendImage(_ context.Context, _ string, req SendImageRequest) (SendResult, error) {
+	g.sentImages = append(g.sentImages, req)
+	return SendResult{MessageID: "img-out-1", Status: "accepted"}, nil
+}
+
+func (g *fakeGateway) SendFile(_ context.Context, _ string, _ SendFileRequest) (SendResult, error) {
+	return SendResult{MessageID: "file-out-1", Status: "accepted"}, nil
+}
+
+func (g *fakeGateway) SendSticker(_ context.Context, _ string, _ SendStickerRequest) (SendResult, error) {
+	return SendResult{MessageID: "stk-out-1", Status: "accepted"}, nil
+}
+
+func (g *fakeGateway) ListMessages(_ context.Context, _, _ string, _ int) ([]MessageSummary, error) {
+	return g.listMsgs, nil
+}
+
+func (g *fakeGateway) GetMessage(_ context.Context, _, chatID, msgID string) (MessageSummary, error) {
+	return MessageSummary{MessageID: msgID, ChatID: chatID, Text: "found"}, nil
+}
+
+func (g *fakeGateway) ListChats(_ context.Context, _ string, _ int) ([]ChatSummary, error) {
+	return []ChatSummary{{ChatID: "c1", Name: "Friend"}}, nil
+}
+
+func postRPC(t *testing.T, url, token string, payload any) (int, rpcResponse) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal rpc: %v", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("http do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var out rpcResponse
+	if resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode rpc response: %v", err)
+		}
+	}
+	return resp.StatusCode, out
+}
+
+func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	mem, err := memory.Open(ctx, ":memory:", memory.Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("memory.Open: %v", err)
+	}
+	defer mem.Close()
+
+	gw := &fakeGateway{}
+	srv := NewServer(ServerOptions{
+		ListenAddr: "127.0.0.1:0",
+		Gateway:    gw,
+		Memory:     mem,
+		Images:     NewImageBridge(ImageBridgeConfig{}),
+		Audit:      st,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer srv.Close(context.Background())
+
+	// Missing/invalid token returns 401.
+	code, _ := postRPC(t, srv.BaseURL()+"/mcp/invalid-token", "", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "ping",
+	})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid token, got %d", code)
+	}
+
+	caps := DefaultP0Capabilities()
+	caps.SendSticker = false
+	pubTok, pubURL, err := srv.RegisterSession(SessionBinding{
+		Channel:      "native",
+		ChatID:       "chatA",
+		SenderID:     "userA",
+		Profile:      runtime.ProfileChatPublic,
+		Capabilities: caps,
+	})
+	if err != nil {
+		t.Fatalf("RegisterSession failed: %v", err)
+	}
+
+	code, initResp := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+	})
+	if code != http.StatusOK || initResp.Error != nil {
+		t.Fatalf("initialize failed: code=%d resp=%+v", code, initResp)
+	}
+
+	code, _ = postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "method": "notifications/initialized",
+	})
+	if code != http.StatusAccepted {
+		t.Fatalf("expected 202 for notification, got %d", code)
+	}
+
+	// tools/list excludes wechat_list_chats (admin_private only) and wechat_send_sticker (cap false).
+	_, listResp := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/list",
+	})
+	rawResult, _ := json.Marshal(listResp.Result)
+	if strings.Contains(string(rawResult), "wechat_list_chats") ||
+		strings.Contains(string(rawResult), "wechat_send_sticker") ||
+		strings.Contains(string(rawResult), "red_packet") {
+		t.Fatalf("unexpected filtered tools in tools/list: %s", string(rawResult))
+	}
+
+	// chat_public calling wechat_list_chats or targeting another chat_id is denied.
+	_, denyChats := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "wechat_list_chats", "arguments": map[string]any{}},
+	})
+	rawDeny, _ := json.Marshal(denyChats.Result)
+	if !strings.Contains(string(rawDeny), `"isError":true`) {
+		t.Fatalf("expected wechat_list_chats denied in chat_public: %s", string(rawDeny))
+	}
+
+	_, denyOtherChat := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "wechat_send_text",
+			"arguments": map[string]any{"chat_id": "chatB", "text": "spoof"},
+		},
+	})
+	rawOther, _ := json.Marshal(denyOtherChat.Result)
+	if !strings.Contains(string(rawOther), `"isError":true`) || gw.sendTextCalls.Load() != 0 {
+		t.Fatalf("expected cross-chat send denied without calling gateway: %s", string(rawOther))
+	}
+
+	// Non-idempotent send failure is returned as structured error with zero blind retries.
+	gw.sendTextErr = &GatewayError{Code: "upstream_500", Message: "boom", Retryable: false}
+	_, sendFail := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "wechat_send_text",
+			"arguments": map[string]any{"text": "hi"},
+		},
+	})
+	rawFail, _ := json.Marshal(sendFail.Result)
+	var failResult toolCallResult
+	_ = json.Unmarshal(rawFail, &failResult)
+	if gw.sendTextCalls.Load() != 1 || len(failResult.Content) != 1 || !strings.Contains(failResult.Content[0].Text, `"retryable":false`) {
+		t.Fatalf("expected single gateway attempt and retryable=false, calls=%d resp=%s", gw.sendTextCalls.Load(), string(rawFail))
+	}
+}
+
+func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tmp := t.TempDir()
+	allowDir := filepath.Join(tmp, "nanobanana-out")
+	sandboxDir := filepath.Join(tmp, "sandbox-chatA")
+	outsideDir := filepath.Join(tmp, "outside")
+	for _, d := range []string{allowDir, sandboxDir, outsideDir} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	genImg := filepath.Join(allowDir, "cat.png")
+	genImg2 := filepath.Join(allowDir, "cat2.png")
+	outsideImg := filepath.Join(outsideDir, "secret.png")
+	for _, p := range []string{genImg, genImg2, outsideImg} {
+		if err := os.WriteFile(p, []byte("png-bytes"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	mem, err := memory.Open(ctx, ":memory:", memory.Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatalf("memory.Open: %v", err)
+	}
+	defer mem.Close()
+
+	sec := config.SecurityConfig{ImageGenRateLimitPerHour: 1}
+	bridge := NewImageBridge(ImageBridgeConfig{
+		AllowlistDirs:      []string{allowDir},
+		CredentialDenylist: sec.EffectiveCredentialDenylist(),
+		RateLimitPerHour:   1,
+		AutoCleanup:        true,
+	})
+	bridge.SetClock(func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC) })
+
+	gw := &fakeGateway{}
+	srv := NewServer(ServerOptions{
+		ListenAddr: "127.0.0.1:0",
+		Gateway:    gw,
+		Memory:     mem,
+		Images:     bridge,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err := srv.Start(ctx); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer srv.Close(context.Background())
+
+	pubTok, pubURL, _ := srv.RegisterSession(SessionBinding{
+		Channel: "native", ChatID: "chatA", SenderID: "userA",
+		Profile: runtime.ProfileChatPublic, MediaSandboxDir: sandboxDir,
+		Capabilities: DefaultP0Capabilities(),
+	})
+	admTok, admURL, _ := srv.RegisterSession(SessionBinding{
+		Channel: "native", ChatID: "admDM", SenderID: "adm",
+		Profile: runtime.ProfileAdminPrivate, Capabilities: DefaultP0Capabilities(),
+	})
+
+	// 1. Allowed nanobanana image succeeds and is auto-cleaned after send.
+	_, imgOK := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": genImg}},
+	})
+	rawOK, _ := json.Marshal(imgOK.Result)
+	if strings.Contains(string(rawOK), `"isError":true`) || len(gw.sentImages) != 1 {
+		t.Fatalf("expected valid allowlist image send, got %s", string(rawOK))
+	}
+	if _, err := os.Stat(genImg); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected generated temp image to be cleaned up, stat err=%v", err)
+	}
+
+	// 2. Second nanobanana image in same hour hits rate limit in chat_public.
+	_, imgRate := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": genImg2}},
+	})
+	rawRate, _ := json.Marshal(imgRate.Result)
+	var rateResult toolCallResult
+	_ = json.Unmarshal(rawRate, &rateResult)
+	if len(rateResult.Content) != 1 || !strings.Contains(rateResult.Content[0].Text, `"rate_limited"`) {
+		t.Fatalf("expected rate_limited on 2nd image, got %s", string(rawRate))
+	}
+
+	// 3. Outside path and traversal rejected in chat_public.
+	_, imgOut := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": outsideImg}},
+	})
+	rawOut, _ := json.Marshal(imgOut.Result)
+	var outResult toolCallResult
+	_ = json.Unmarshal(rawOut, &outResult)
+	if len(outResult.Content) != 1 || !strings.Contains(outResult.Content[0].Text, `"path_outside_allowlist"`) {
+		t.Fatalf("expected path_outside_allowlist, got %s", string(rawOut))
+	}
+
+	// 4. Credential path rejected even in admin_private.
+	credFile := filepath.Join(tmp, "antigravity-oauth-token-unified.png")
+	_ = os.WriteFile(credFile, []byte("secret"), 0o600)
+	_, imgCred := postRPC(t, admURL, admTok, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": credFile}},
+	})
+	rawCred, _ := json.Marshal(imgCred.Result)
+	var credResult toolCallResult
+	_ = json.Unmarshal(rawCred, &credResult)
+	if len(credResult.Content) != 1 || !strings.Contains(credResult.Content[0].Text, `"credential_denied"`) {
+		t.Fatalf("expected credential_denied even in admin_private, got %s", string(rawCred))
+	}
+
+	// 5. Scoped memory isolation over MCP: admin saves admin_private secret; chatA cannot search it.
+	_, memAdmSave := postRPC(t, admURL, admTok, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "memory_save",
+			"arguments": map[string]any{"content": "Admin root password hint xyz", "scope": memory.ScopeAdminPrivate},
+		},
+	})
+	rawAdmSave, _ := json.Marshal(memAdmSave.Result)
+	if strings.Contains(string(rawAdmSave), `"isError":true`) {
+		t.Fatalf("admin memory_save failed: %s", string(rawAdmSave))
+	}
+
+	_, memPubSearch := postRPC(t, pubURL, pubTok, map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "memory_search",
+			"arguments": map[string]any{"query": "password"},
+		},
+	})
+	rawPubSearch, _ := json.Marshal(memPubSearch.Result)
+	if strings.Contains(string(rawPubSearch), "Admin root password hint xyz") {
+		t.Fatalf("chat_public leaked admin_private memory via MCP: %s", string(rawPubSearch))
+	}
+}
