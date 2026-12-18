@@ -463,7 +463,7 @@ func runSmokeTurn(
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: chatSandbox,
 	}
-	mcpSrv.AttachTurn(ctx, &spec, mcp.DefaultP0Capabilities())
+	mcpSrv.AttachTurn(ctx, &spec, mcp.DefaultP0Capabilities(), mcp.TurnHooks{})
 
 	res, err := agyAdapter.RunTurn(ctx, spec, runtime.PromptInput{Text: prompt}, func(ev runtime.TurnEvent) {
 		if ev.Type == runtime.EventToolCall && ev.Tool != nil {
