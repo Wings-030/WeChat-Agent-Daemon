@@ -19,6 +19,12 @@ func (a *Adapter) NativeAction(ctx context.Context, r mcp.NativeRequest) (any, e
 	base := "/v1/accounts/" + url.PathEscape(a.cfg.AccountID) + "/"
 	path := "custom-stickers"
 	switch r.Tool {
+	case "wechat_search_messages":
+		return a.searchMessages(ctx, r.Chat, 50, r.Query)
+	case "wechat_get_contact", "wechat_get_chat", "wechat_group_members", "wechat_get_group":
+		return a.directory(ctx, base, r)
+	case "wechat_download_media", "wechat_recall_message":
+		return a.messageAction(ctx, base, r)
 	case "wechat_send_video", "wechat_send_media_batch":
 		return a.sendAlbum(ctx, r)
 	case "wechat_send_share", "wechat_send_contact_card", "wechat_group_note", "wechat_pat":
