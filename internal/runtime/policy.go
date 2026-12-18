@@ -136,6 +136,7 @@ var (
 
 	publicChatMCPAllowlist = map[string]struct{}{
 		"schedule_create": {}, "schedule_list": {}, "schedule_delete": {},
+		"wechat_list_stickers": {}, "wechat_list_sticker_packs": {}, "wechat_prepare_sticker": {},
 		"wechat_send_voice":    {},
 		"wechat_send_text":     {},
 		"wechat_send_image":    {},
