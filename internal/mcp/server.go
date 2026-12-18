@@ -144,13 +144,36 @@ func (s *Server) BaseURL() string {
 // RegisterSession issues an ephemeral per-session token and returns the
 // session token and endpoint URL.
 func (s *Server) RegisterSession(binding SessionBinding) (string, string, error) {
-	token, err := generateToken()
-	if err != nil {
-		return "", "", fmt.Errorf("mcp: generate session token: %w", err)
+	return s.activate("", binding)
+}
+
+// BindTurn keeps the endpoint stable across prompts, but grants access only
+// while its owning process is serving the current prompt.
+func (s *Server) BindTurn(binding SessionBinding) runtime.BindMCP {
+	return func(previous string) (string, runtime.MCPServerSpec, func(), error) {
+		token, endpoint, err := s.activate(previous, binding)
+		if err != nil {
+			return "", runtime.MCPServerSpec{}, nil, err
+		}
+		return token, runtime.MCPServerSpec{Name: "wxagd", URL: endpoint}, func() { s.UnregisterSession(token) }, nil
+	}
+}
+
+func (s *Server) activate(token string, binding SessionBinding) (string, string, error) {
+	if token == "" {
+		var err error
+		token, err = generateToken()
+		if err != nil {
+			return "", "", fmt.Errorf("mcp: generate session token: %w", err)
+		}
 	}
 	binding.Token = token
 
 	s.mu.Lock()
+	if _, active := s.sessions[token]; active {
+		s.mu.Unlock()
+		return "", "", fmt.Errorf("mcp: endpoint already active")
+	}
 	s.sessions[token] = binding
 	base := s.baseURL
 	s.mu.Unlock()

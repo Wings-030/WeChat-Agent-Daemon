@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wechat-agent-daemon/internal/config"
@@ -26,6 +27,8 @@ type Options struct {
 }
 
 type managedProc struct {
+	mcpKey    string
+	active    atomic.Pointer[runtime.SessionSpec]
 	client    *acpClient
 	profile   runtime.Profile
 	sessionID string
@@ -121,6 +124,19 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	defer a.setBusy(mp, false)
+	if spec.BindMCP != nil {
+		key, server, release, bindErr := spec.BindMCP(mp.mcpKey)
+		if bindErr != nil {
+			return runtime.TurnResult{}, fmt.Errorf("agy: activate MCP: %w", bindErr)
+		}
+		defer release()
+		mp.mcpKey = key
+		spec.MCPServers = append(spec.MCPServers, server)
+	}
+	mp.active.Store(&spec)
+	defer mp.active.Store(nil)
+
 	recovered, err := a.ensureSession(turnCtx, cfg, spec, mp, cwd)
 	if err != nil {
 		if errors.Is(err, runtime.ErrProcessExited) {
@@ -151,7 +167,6 @@ func (a *Adapter) RunTurn(
 		toolCalls []runtime.ToolCallSummary
 	)
 
-	a.setBusy(mp, true)
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, func(u SessionUpdate) {
 		switch u.Type {
 		case "agent_thought_chunk":
@@ -185,7 +200,6 @@ func (a *Adapter) RunTurn(
 			}
 		}
 	})
-	a.setBusy(mp, false)
 
 	if promptErr != nil {
 		if turnCtx.Err() != nil {
@@ -333,9 +347,13 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 
 	a.procMu.Lock()
 	existing := a.processes[key]
+	reusable := existing != nil && existing.profile == spec.Profile && existing.client.IsAlive() && (existing.mcpKey != "") == (spec.BindMCP != nil)
+	if reusable {
+		existing.busy = true
+	}
 	a.procMu.Unlock()
 
-	if existing != nil && existing.profile == spec.Profile && existing.client.IsAlive() {
+	if reusable {
 		return existing, nil
 	}
 	if existing != nil {
@@ -348,7 +366,12 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 		_ = os.MkdirAll(geminiDataDir, 0o750)
 	}
 
+	mp := &managedProc{profile: spec.Profile, cwd: cwd, lastUsed: time.Now().UTC(), busy: true}
 	permCallback := func(permCtx context.Context, params PermissionParams) bool {
+		spec := mp.active.Load()
+		if spec == nil {
+			return false
+		}
 		if a.policy == nil {
 			return spec.Profile == runtime.ProfileAdminPrivate
 		}
@@ -371,12 +394,7 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 		return nil, err
 	}
 
-	mp := &managedProc{
-		client:   client,
-		profile:  spec.Profile,
-		cwd:      cwd,
-		lastUsed: time.Now().UTC(),
-	}
+	mp.client = client
 
 	a.procMu.Lock()
 	a.processes[key] = mp

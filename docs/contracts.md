@@ -49,6 +49,8 @@
    - `agentCapabilities._meta.antigravity`: `{"tier":true,"systemPrompt":{"append":true},"autoReview":true,"turnUsage":true}`
 
 2. **`session/new`（新建会话 + 人格注入 + MCP 挂载）**：
+
+   同一存活进程复用已挂载的 MCP 地址。每轮开始前更新发送者、权限、媒体目录和渠道能力，结束时撤销授权。进程更换后通过 `session/new` 或 `session/load` 挂载新地址。
    ```json
    {
      "jsonrpc": "2.0",

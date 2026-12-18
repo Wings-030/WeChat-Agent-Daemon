@@ -319,6 +319,12 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 		Profile:      runtime.ProfileChatPublic,
 		SystemPrompt: "persona",
 	}
+	var previousKeys []string
+	releases := 0
+	spec.BindMCP = func(previous string) (string, runtime.MCPServerSpec, func(), error) {
+		previousKeys = append(previousKeys, previous)
+		return "test-key", runtime.MCPServerSpec{Name: "wxagd", URL: "http://127.0.0.1/mcp/test-key"}, func() { releases++ }, nil
+	}
 	res1, err := adapter.RunTurn(ctx, spec, runtime.PromptInput{Text: "hello"}, nil)
 	if err != nil {
 		t.Fatalf("RunTurn #1 failed: %v", err)
@@ -362,6 +368,9 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	res3, err := adapter2.RunTurn(ctx, spec, runtime.PromptInput{Text: "resumed"}, nil)
 	if err != nil {
 		t.Fatalf("RunTurn #3 (session/load) failed: %v", err)
+	}
+	if len(previousKeys) != 3 || previousKeys[0] != "" || previousKeys[1] != "test-key" || previousKeys[2] != "" || releases != 3 {
+		t.Fatalf("incorrect MCP lifecycle: %v, releases=%d", previousKeys, releases)
 	}
 	if !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
 		t.Fatalf("expected session/load recovery, got %+v", res3)

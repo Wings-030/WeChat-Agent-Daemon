@@ -442,3 +442,59 @@ func TestACLProbabilityReplyAndCooldown(t *testing.T) {
 		t.Fatalf("expected unlisted group denied probability reply, got %+v", res)
 	}
 }
+
+func TestRestartDuringDebounce(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.Default()
+	cfg.Access.DMMode = "open"
+	cfg.Pipeline.DebounceWindow = config.Duration(time.Hour)
+	path := filepath.Join(t.TempDir(), "core.db")
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &stubRuntime{}
+	opts := Options{Config: func() *config.Config { return cfg }, Store: db, Runtime: rt}
+	first := NewEngine(opts)
+	cur := store.ChannelCursor{Channel: "native", AccountID: "acc", Cursor: "42"}
+	msg := channel.InboundEvent{Type: channel.EventMessage, Channel: cur.Channel, AccountID: cur.AccountID, ChatID: "friend", SenderID: "friend", EventID: "m1", MessageID: "m1", Kind: channel.KindText, Text: "resume me", OccurredAt: time.Now()}
+	if err = channel.Receive(ctx, db, cur, []channel.InboundEvent{msg}, nil, time.Hour, first.HandleEvent); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	opts.Store = db
+	cfg.Pipeline.DebounceWindow = 0
+	delivered := make(chan string, 1)
+	rt.replyFn = func(_ runtime.SessionSpec, in runtime.PromptInput) (string, error) {
+		delivered <- in.Text
+		return "[SKIP]", nil
+	}
+	second := NewEngine(opts)
+	defer second.Close()
+	if err = channel.ReplayPending(ctx, db, cur.Channel, cur.AccountID, second.HandleEvent); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-delivered:
+		if !strings.Contains(got, msg.Text) {
+			t.Fatalf("wrong message: %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("pending turn lost")
+	}
+	logs, err := db.ListRecentChatLogs(ctx, cur.Channel, msg.ChatID, 10)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("repeated inbound chat log: %d %v", len(logs), err)
+	}
+	if pending, err := db.Pending(ctx, cur.Channel, cur.AccountID, 0); err != nil || len(pending) != 0 {
+		t.Fatalf("dispatched turn still pending: %v", err)
+	}
+}
