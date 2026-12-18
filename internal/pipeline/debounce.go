@@ -174,6 +174,9 @@ func (d *Debouncer) Recall(ch, chatID, messageID string) bool {
 				removed = true
 				continue
 			}
+			if it.Quote != nil && it.Quote.MessageID == messageID {
+				it.Quote = nil
+			}
 			kept = append(kept, it)
 		}
 		pb.batch.Items = kept

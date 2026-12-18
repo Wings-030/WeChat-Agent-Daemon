@@ -116,6 +116,8 @@ CREATE TABLE voice_daily(singleton INTEGER PRIMARY KEY CHECK(singleton=1), day T
 `}, {version: 3, sql: `
 CREATE TABLE schedules(id TEXT PRIMARY KEY, channel TEXT NOT NULL, account TEXT NOT NULL, chat TEXT NOT NULL, owner TEXT NOT NULL, profile TEXT NOT NULL, prompt TEXT NOT NULL, cron TEXT NOT NULL,next_ms INTEGER NOT NULL,status TEXT NOT NULL);
 CREATE INDEX schedules_due ON schedules(next_ms) WHERE next_ms>0;
+`}, {version: 4, sql: `
+CREATE TABLE recall_resets(channel TEXT NOT NULL,chat TEXT NOT NULL,token TEXT NOT NULL,PRIMARY KEY(channel,chat));
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

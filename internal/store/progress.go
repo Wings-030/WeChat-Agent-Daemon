@@ -83,3 +83,13 @@ func (s *Store) LocalMessageID(ctx context.Context, ch, account, chat, server st
 	err := s.db.QueryRowContext(ctx, `SELECT message_id FROM message_aliases WHERE channel=? AND account_id=? AND chat_id=? AND server_id=?`, ch, account, chat, server).Scan(&id)
 	return id, err
 }
+
+func (s *Store) RecallReset(ctx context.Context, ch, chat string) (string, error) {
+	var token string
+	err := s.db.QueryRowContext(ctx, "SELECT coalesce((SELECT token FROM recall_resets WHERE channel=? AND chat=?),'')", ch, chat).Scan(&token)
+	return token, err
+}
+func (s *Store) FinishRecallReset(ctx context.Context, ch, chat, token string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM recall_resets WHERE channel=? AND chat=? AND token=?", ch, chat, token)
+	return err
+}
