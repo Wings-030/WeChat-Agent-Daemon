@@ -2,15 +2,22 @@
 
 [English](README.md) · 简体中文
 
-在自己的 Linux 电脑或虚拟机上运行微信 AI 助手。它可以在私聊和群聊中回答问题、记住偏好、定时发送提醒。你可以在网页控制台设置回复范围、查看和管理记忆，也可以随时暂停自动回复。
+在 Linux 上运行自己的微信 AI 助手。它可以在私聊和群聊中回答问题、记住偏好、定时发送提醒。你可以在网页控制台设置回复范围、查看和管理记忆，也可以随时暂停自动回复。
 
 助手通过 Antigravity CLI（`agy`）处理对话。聊天记录、记忆和任务保存在本机的 SQLite 数据库中。提问和相关上下文会发送给 AI 服务。启用语音或向量服务后，相应内容也会发送给所选服务商。
 
+## 环境要求
+
+本项目基于 [Agent WeChat](https://github.com/thisnick/agent-wechat) 开发，是它的下游应用。Agent WeChat 负责连接微信和收发消息，本项目在此基础上提供 AI 回复、长期记忆、定时任务和网页控制台。
+
+请先自行安装以下两个工具，并使用同一个普通 Linux 用户运行它们和本项目。
+
+- **Antigravity CLI**（`agy`）负责运行 AI 助手。请确认可以在终端直接运行 `agy`。
+- **Agent WeChat**（`wx`）通过 Native 渠道接入微信好友和群聊。请按照[上游安装指南](https://thisnick.github.io/agent-wechat/start/install/)安装。如果服务已经运行，保持现状即可。首次使用可执行 `wx daemon install` 启动服务。
+
+还需要 Git、Go 1.27.4 或更高版本、`flock` 和 systemd 用户服务。
+
 ## 在 Linux 上安装
-
-使用支持 systemd 用户服务的普通账号，确保能在终端运行 Git、Go 1.27.4 或更高版本、`flock` 和 `agy`。如需群聊，还要单独运行 `agent-wechat-native` 服务。如果只需要管理员本人私聊，可以只用 Weixin OC。
-
-直接在 **Linux 虚拟机里**执行以下命令。Windows 端只需用浏览器访问控制台。
 
 ```bash
 git clone https://github.com/Wings-030/WeChat-Agent-Daemon.git
@@ -29,17 +36,17 @@ cd WeChat-Agent-Daemon
    agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
    ```
 
-2. **打开控制台** [http://127.0.0.1:8765](http://127.0.0.1:8765)。如果在 Windows 上访问，先将下方的 `user@VM_IP` 换成 Linux 用户名和虚拟机 IP，在 PowerShell 中运行命令并保持窗口开启。
+2. **打开控制台** [http://127.0.0.1:8765](http://127.0.0.1:8765)。如果 Linux 服务器在远端，请在自己的电脑上执行下面的命令，将用户名和服务器地址换成实际值，并保持终端开启。
 
-   ```powershell
-   ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
+   ```bash
+   ssh -N -L 8765:127.0.0.1:8765 user@SERVER_IP
    ```
 
-3. **修改初始密码。** 使用 `admin` / `wx123456` 登录，在 **Agent 设置 → 管理员** 中修改账号和密码。请勿将控制台直接暴露在公网。在 **模型与服务** 中选择当前 CLI 账号可用的模型和推理档位。
-4. **接入微信。** 先在 **回复范围** 中限制到测试会话，再连接渠道。如果其他机器人正在轮询同一账号，请先停止轮询。
+3. **设置助手。** 使用 `admin` / `wx123456` 登录，在 **Agent 设置 → 管理员** 中修改密码并填入你本人的微信 ID。请勿将控制台直接暴露在公网。在 **模型与服务** 中选择当前账号可用的模型和推理档位，再到 **回复范围** 将回复限制到测试会话。
+4. **在总览接入微信。** 如果其他机器人正在轮询同一账号，请先停止轮询。
 
-   - **Native** 支持好友私聊和群聊。在 **管理员** 中填入你本人的微信 ID。打开 `~/.local/share/wxagd/current/config.yaml`，在 `channels.native` 下填入 Native 服务的 `base_url`、`token` 和 `account_id`，最后设置 `enabled: true` 并重启服务。
-   - **Weixin OC** 只支持管理员本人私聊。在 **总览** 扫描 Weixin OC 二维码即可绑定账号。
+   - **Native** 会检测本机 `http://127.0.0.1:6174` 上的 Agent WeChat 服务并复用本机授权。使用 Linux 默认安装方式时，无需手填 API 密钥。已登录时直接核对识别出的账号。未登录时点击 **扫码登录** 或 **创建账号并扫码**，在手机微信上确认。有多个账号时，选择要使用的账号。点击 **启用渠道** 后才会开始收发消息。
+   - **Weixin OC** 是可选的管理员私聊渠道，扫描它自己的二维码即可绑定账号。
 
 5. **发送 `/help`** 检查收发是否正常。群聊中请先 @ 助手。再问一个问题，确认 AI 能正常回复。**接入后会真实发送微信消息。** 管理员能以服务账号的权限执行服务器命令，只应授权可信的微信 ID。群内回复对所有群成员可见。
 
