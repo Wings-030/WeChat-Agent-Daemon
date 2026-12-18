@@ -17,7 +17,11 @@ const (
 	ProfileChatPublic Profile = "chat_public"
 	// ProfileAdminPrivate grants full Antigravity capabilities to admin private DMs.
 	ProfileAdminPrivate Profile = "admin_private"
+	// ProfileAdminGroup is a single authenticated turn with a public audience.
+	ProfileAdminGroup Profile = "admin_group"
 )
+
+func (p Profile) IsAdmin() bool { return p == ProfileAdminPrivate || p == ProfileAdminGroup }
 
 // EventType classifies streaming runtime events emitted during a turn.
 type EventType string

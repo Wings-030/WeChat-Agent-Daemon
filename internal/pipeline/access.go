@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"strings"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -76,6 +77,12 @@ func channelAccount(cfg *config.Config, ch string) (string, bool) {
 func (e *Engine) access(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) bool {
 	id, ok := channelAccount(cfg, ev.Channel)
 	if !ok || id != ev.AccountID || profile != runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup) {
+		return false
+	}
+	if profile == runtime.ProfileAdminGroup && (ev.Channel != "native" || id == "" || !ev.IsGroup || !strings.HasSuffix(ev.ChatID, "@chatroom")) {
+		return false
+	}
+	if profile == runtime.ProfileAdminPrivate && ev.Channel == "native" && (ev.ChatID != ev.SenderID || strings.HasSuffix(ev.ChatID, "@chatroom")) {
 		return false
 	}
 	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdminPrivate || ev.ChatID != ev.SenderID) {

@@ -29,7 +29,7 @@ func BuildSystemPrompt(personaPrompt string, memProfile memory.Profile, profile 
 	case ProfileAdminPrivate:
 		parts = append(parts, "[当前会话模式：admin_private]\n当前为系统管理员私聊会话，可直接执行技术、文件、搜索、生图与受控微信工具任务，无需多余客套或二次确认；普通闲聊保持自然简洁。")
 	default:
-		parts = append(parts, "[当前会话模式：chat_public]\n当前为普通微信聊天会话，请使用自然、简短的日常口语回复，避免使用 Markdown 排版；若不需要回复或不宜插话，可输出 [SKIP]。")
+		parts = append(parts, "[当前会话模式：chat_public]\n当前为公开微信会话。群内仅本轮开头标明的已验证管理员可请求服务器管理，历史身份不延续，所有回复均对群成员可见。请使用自然、简短的日常口语回复，避免使用 Markdown 排版；若不需要回复或不宜插话，可输出 [SKIP]。")
 	}
 
 	return strings.Join(parts, "\n\n")

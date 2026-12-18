@@ -439,7 +439,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			return true
 		}
 		cmd, ok := parseLocalCommand(ev)
-		return ok && profile == runtime.ProfileAdminPrivate && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
+		return ok && profile.IsAdmin() && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
 	}
 	reportSkip := func(reason string) {
 		if e.store != nil && !ev.IsFromSelf && reason != "" {
@@ -517,6 +517,10 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 		if err := e.reserve(ctx, ids); err != nil {
 			e.logger.Warn("cannot reserve local command", "error", err)
+			return
+		}
+		if !allowed() {
+			e.finish(ctx, ids)
 			return
 		}
 		reply := e.executeLocalCommand(ctx, ev, profile, cmd)
@@ -605,6 +609,10 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 	}
 
+	// A probabilistic interjection or always-follow rule is not a management request.
+	if profile == runtime.ProfileAdminGroup {
+		meta.passive = !ev.MentionsSelf && trig.Reason != "group_prefix"
+	}
 	item.Text = trig.CleanText
 	enqueue()
 }
@@ -739,6 +747,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			}
 		}
 	}
+	turnProfile := batch.Profile
+	if batch.passive {
+		turnProfile = runtime.ProfileChatPublic
+	}
 	lines, images := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
 	if strings.TrimSpace(userText) == "" && len(images) == 0 {
@@ -790,9 +802,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		Channel:         batch.Channel,
 		ChatID:          batch.ChatID,
 		SenderID:        batch.SenderID,
-		Profile:         batch.Profile,
+		Profile:         turnProfile,
 		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, batch.Profile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, turnProfile),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode := cfg.Access.GroupReply
@@ -800,7 +812,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		mode = override
 	}
 	reply := e.groupReply(*batch, mode, valid)
-	hooks := mcp.TurnHooks{Text: reply, Admin: e.adminTurn(cfg, *batch, valid)}
+	hooks := mcp.TurnHooks{Text: reply}
+	if turnProfile.IsAdmin() {
+		hooks.Admin = e.adminTurn(cfg, *batch, valid)
+	}
 	delivery := e.newDelivery(ctx, &spec, batch.AccountID, valid, &hooks)
 	defer delivery.seal()
 	e.bindTools(ctx, &spec, valid, hooks)
@@ -858,7 +873,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	output, err := delivery.finish(ctx, res, cfg.Pipeline, batch.Profile)
+	output, err := delivery.finish(ctx, res, cfg.Pipeline, turnProfile)
 	if err != nil {
 		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)
 	}

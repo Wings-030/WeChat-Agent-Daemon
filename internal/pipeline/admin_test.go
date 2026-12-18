@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/channel/native"
@@ -62,5 +63,96 @@ func TestForwardInstruction(t *testing.T) {
 		if n, _ := adminInstruction(s); n != "" {
 			t.Fatal(s)
 		}
+	}
+}
+
+func TestGroupAdminBySender(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "bot"
+	cfg.Admins.NativeIDs = []string{"owner"}
+	cfg.Access.GroupScope = "selected"
+	cfg.Access.GroupWhitelist = []string{"g@chatroom"}
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg})
+	defer e.Close()
+	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "bot", ChatID: "g@chatroom", SenderID: "friend", SenderName: "owner", IsGroup: true, Kind: channel.KindText, Text: "/pause"}
+	send := func() { e.HandleEvent(t.Context(), ev) }
+	send()
+	if e.IsPaused() {
+		t.Fatal("nickname granted admin")
+	}
+	ev.SenderID = "owner"
+	ev.ChatID = "blocked@chatroom"
+	send()
+	if e.IsPaused() {
+		t.Fatal("room ACL bypassed")
+	}
+	ev.ChatID = "g@chatroom"
+	ev.Text = "@助手 /pause"
+	ev.MentionsSelf = true
+	send()
+	if !e.IsPaused() {
+		t.Fatal("group admin cannot pause")
+	}
+	ev.Text = "/status"
+	send()
+	if got := ch.Sent(); len(got) != 3 || !strings.Contains(got[2].Text, "状态概览") {
+		t.Fatal(got)
+	}
+	ev.Text = "/resume"
+	ev.SenderID = "friend"
+	send()
+	if !e.IsPaused() {
+		t.Fatal("public resumed")
+	}
+	ev.SenderID = "owner"
+	send()
+	if e.IsPaused() {
+		t.Fatal("group admin cannot resume")
+	}
+	cfg.Admins.NativeIDs = nil
+	ev.Text = "/pause"
+	send()
+	if e.IsPaused() {
+		t.Fatal("revocation ignored")
+	}
+}
+
+func TestGroupAdminTurnContext(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "bot"
+	cfg.Admins.NativeIDs = []string{"owner"}
+	cfg.Channels.Native.Token = "secret-token-example"
+	ch := &stubChannel{name: "native"}
+	reg := channel.NewRegistry()
+	reg.Register(ch)
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg, Runtime: rt})
+	defer e.Close()
+	b := DebouncedBatch{Channel: "native", AccountID: "bot", ChatID: "g@chatroom", IsGroup: true, SenderID: "owner", Profile: runtime.ProfileAdminGroup, Items: []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}}}
+	rt.replyFn = func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error) {
+		if spec.Audience.Admin || !spec.Audience.Group || spec.Profile.IsAdmin() == b.passive || strings.Contains(input.Text, "已验证的微信管理员") == b.passive {
+			t.Fatal(spec, input)
+		}
+		if !b.passive {
+			return cfg.Channels.Native.Token, nil
+		}
+		return "普通聊天", nil
+	}
+	e.processBatch(t.Context(), b)
+	b.passive = true
+	e.processBatch(t.Context(), b)
+	if sent := ch.Sent(); len(sent) != 2 || strings.Contains(sent[0].Text, cfg.Channels.Native.Token) || sent[1].Text != "普通聊天" {
+		t.Fatal(sent)
+	}
+	cfg.Admins.NativeIDs = nil
+	b.passive = false
+	e.processBatch(t.Context(), b)
+	if len(rt.Turns()) != 2 {
+		t.Fatal("queued admin survived revocation")
 	}
 }

@@ -127,6 +127,15 @@ func (a *Adapter) RunTurn(
 		defer cancel()
 	}
 
+	// A room has one public ACP session. Only the live permission callback
+	// receives the sender's elevated grant, never session storage or CLI flags.
+	turn := spec
+	if spec.Profile == runtime.ProfileAdminGroup {
+		if spec.Channel != "native" || !strings.HasSuffix(spec.ChatID, "@chatroom") || runtime.DetermineProfile(cfg.Admins, spec.Channel, spec.SenderID, true) != spec.Profile || spec.Valid == nil || !spec.Valid() || a.policy == nil {
+			return runtime.TurnResult{}, runtime.ErrPermissionDenied
+		}
+		spec.Profile = runtime.ProfileChatPublic
+	}
 	cwd := a.resolveCWD(cfg, spec.Profile)
 	if spec.Profile == runtime.ProfileChatPublic {
 		if err := os.MkdirAll(cwd, 0o750); err != nil {
@@ -149,7 +158,7 @@ func (a *Adapter) RunTurn(
 		mp.mcpKey = key
 		spec.MCPServers = append(spec.MCPServers, server)
 	}
-	mp.active.Store(&spec)
+	mp.active.Store(&turn)
 	defer mp.active.Store(nil)
 
 	recovered, err := a.ensureSession(turnCtx, cfg, spec, mp, cwd)

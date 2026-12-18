@@ -26,6 +26,7 @@ type DebouncedItem struct {
 
 // DebouncedBatch represents sequential messages coalesced from one sender in one chat.
 type DebouncedBatch struct {
+	passive    bool // Never merge incidental chatter with a privileged request.
 	AccountID  string
 	binding    context.Context
 	generation uint64
@@ -85,6 +86,9 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		return true
 	}
 	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID) + "\x00" + meta.AccountID + "\x00" + string(meta.Profile)
+	if meta.passive {
+		key += "\x00passive"
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {

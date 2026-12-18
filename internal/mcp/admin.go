@@ -17,7 +17,10 @@ type AdminTurn struct {
 
 func adminTools(b SessionBinding) []toolDefinition {
 	a := b.Hooks.Admin
-	if a == nil || b.Profile != runtime.ProfileAdminPrivate || b.ChatID != b.SenderID || strings.HasSuffix(b.ChatID, "@chatroom") || !a.Valid() {
+	group := strings.HasSuffix(b.ChatID, "@chatroom")
+	private := b.Profile == runtime.ProfileAdminPrivate && !group && b.ChatID == b.SenderID
+	room := b.Profile == runtime.ProfileAdminGroup && group && b.Channel == "native" && b.SenderID != "" && !strings.HasSuffix(b.SenderID, "@chatroom")
+	if a == nil || (!private && !room) || !a.Valid() {
 		return nil
 	}
 	var list []toolDefinition

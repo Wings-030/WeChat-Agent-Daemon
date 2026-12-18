@@ -70,10 +70,10 @@ func adminInstruction(text string) (string, native.ManagementRequest) {
 }
 
 func adminText(cfg *config.Config, b DebouncedBatch) (string, bool) {
-	if b.Profile != runtime.ProfileAdminPrivate || b.IsGroup || b.SenderID == "" || b.SenderID != b.ChatID || len(b.Items) == 0 || !cfg.Channels.Native.Enabled || cfg.Channels.Native.AccountID == "" {
+	if !b.Profile.IsAdmin() || b.passive || b.SenderID == "" || len(b.Items) == 0 || !cfg.Channels.Native.Enabled || cfg.Channels.Native.AccountID == "" {
 		return "", false
 	}
-	if runtime.DetermineProfile(cfg.Admins, b.Channel, b.SenderID, false) != runtime.ProfileAdminPrivate {
+	if b.IsGroup != strings.HasSuffix(b.ChatID, "@chatroom") || (!b.IsGroup && b.SenderID != b.ChatID) || runtime.DetermineProfile(cfg.Admins, b.Channel, b.SenderID, b.IsGroup) != b.Profile {
 		return "", false
 	}
 	item := b.Items[len(b.Items)-1]
@@ -81,6 +81,11 @@ func adminText(cfg *config.Config, b DebouncedBatch) (string, bool) {
 		return "", false
 	}
 	text := item.Text
+	if b.IsGroup && item.Mention && strings.HasPrefix(text, "@") {
+		if i := strings.IndexAny(text, " \t\u2005"); i >= 0 {
+			text = strings.TrimSpace(text[i:])
+		}
+	}
 	if item.Kind != channel.KindText || item.HadQuote || item.Quote != nil {
 		text = ""
 	}
@@ -164,6 +169,9 @@ func (e *Engine) adminTurn(cfg *config.Config, b DebouncedBatch, valid func() bo
 			if !allowed() {
 				return nil, context.Canceled
 			}
+			if b.IsGroup {
+				return map[string]any{"state": result.Operation.State}, nil
+			}
 			if q.Action == "forward" {
 				var f native.Forward
 				if json.Unmarshal(q.Data, &f) != nil {
@@ -175,6 +183,17 @@ func (e *Engine) adminTurn(cfg *config.Config, b DebouncedBatch, valid func() bo
 		}
 		if err != nil || !allowed() {
 			return nil, &mcp.GatewayError{Code: "permission_denied"}
+		}
+		if b.IsGroup {
+			// Keep contact details and third-party request text out of the group prompt.
+			if q.Action == "discover" {
+				return map[string]bool{"found": true}, nil
+			}
+			var page struct{ Items []json.RawMessage }
+			if json.Unmarshal(result.Data, &page) != nil {
+				return nil, context.Canceled
+			}
+			return map[string]any{"page_count": len(page.Items), "details": "仅管理员私聊可查看明细"}, nil
 		}
 		if q.Action == "discover" {
 			var match struct{ ContactID, DisplayName string }

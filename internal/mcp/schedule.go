@@ -69,6 +69,13 @@ func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 		a = c.Channels.WeixinOC.BotID
 	}
 	t := scheduler.Target{Channel: b.Channel, Account: a, Chat: b.ChatID, Owner: b.SenderID, Profile: string(b.Profile)}
+	if b.Profile == runtime.ProfileAdminGroup {
+		if b.Channel != "native" || !strings.HasSuffix(b.ChatID, "@chatroom") || runtime.DetermineProfile(c.Admins, b.Channel, b.SenderID, true) != b.Profile {
+			return scheduler.Target{}, false
+		}
+		// Scheduled execution belongs to the room, never to the privileged turn.
+		t.Profile = string(runtime.ProfileChatPublic)
+	}
 	return t, ScheduleAllowed(c, t)
 }
 func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string, args map[string]any) (any, string, error) {

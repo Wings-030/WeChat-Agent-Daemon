@@ -51,7 +51,7 @@ func Humanize(raw string, cfg config.PipelineConfig, profile runtime.Profile, ra
 	if threshold <= 0 {
 		threshold = 250
 	}
-	if utf8.RuneCountInString(trimmed) > threshold || (profile == runtime.ProfileAdminPrivate && isTechnicalOutput(trimmed)) {
+	if utf8.RuneCountInString(trimmed) > threshold || (profile.IsAdmin() && isTechnicalOutput(trimmed)) {
 		return HumanizedOutput{
 			Bubbles: []string{trimmed},
 			Delays:  []time.Duration{0},

@@ -54,7 +54,7 @@ func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (pa
 }
 
 func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEvent, profile runtime.Profile, cmd parsedCommand) string {
-	isAdmin := profile == runtime.ProfileAdminPrivate
+	isAdmin := profile.IsAdmin()
 
 	switch cmd.Name {
 	case "/help":
@@ -113,20 +113,20 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 
 	case "/status":
 		if !isAdmin {
-			return "权限不足：/status 仅管理员私聊可用。"
+			return "权限不足：/status 仅管理员可用。"
 		}
-		return e.formatStatusReport(ctx)
+		return e.formatStatusReport(ctx, ev.IsGroup)
 
 	case "/pause":
 		if !isAdmin {
-			return "权限不足：/pause 仅管理员私聊可用。"
+			return "权限不足：/pause 仅管理员可用。"
 		}
 		e.SetPaused(true)
 		return "已进入紧急暂停状态：自动外发已停止，渠道游标继续保持。"
 
 	case "/resume":
 		if !isAdmin {
-			return "权限不足：/resume 仅管理员私聊可用。"
+			return "权限不足：/resume 仅管理员可用。"
 		}
 		e.SetPaused(false)
 		return "已恢复自动回复运行。"
@@ -136,7 +136,7 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 	}
 }
 
-func (e *Engine) formatStatusReport(ctx context.Context) string {
+func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 	cfg := e.cfgFn()
 	var b strings.Builder
 	fmt.Fprintf(&b, "wxagd 状态概览\n")
@@ -161,7 +161,11 @@ func (e *Engine) formatStatusReport(ctx context.Context) string {
 				} else if st.AuthRequired {
 					state = "需扫码登录"
 				}
-				fmt.Fprintf(&b, "\n  • %s: %s (%s)", st.Channel, state, st.Detail)
+				if group {
+					fmt.Fprintf(&b, "\n  • %s: %s", st.Channel, state)
+				} else {
+					fmt.Fprintf(&b, "\n  • %s: %s (%s)", st.Channel, state, st.Detail)
+				}
 			}
 		}
 	}

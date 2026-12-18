@@ -427,6 +427,14 @@ func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
 
 func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	tools := adminTools(b)
+	// Privileged room turns may use bound management tools and authorized
+	// reminders, but must not import chat history or send unfiltered media.
+	if b.Profile == runtime.ProfileAdminGroup {
+		if _, ok := s.scheduleTarget(b); ok {
+			tools = append(tools, scheduleTools()...)
+		}
+		return tools
+	}
 	caps := b.Capabilities
 	if _, ok := s.gateway.(NativeGateway); ok {
 		tools = append(tools, nativeTools(b)...)
