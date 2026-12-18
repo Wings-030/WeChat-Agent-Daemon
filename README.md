@@ -2,7 +2,7 @@
 
 `wxagd` 是单管理员自托管的微信助手。Go 守护进程统一接入 Native 和 Weixin OC，通过 Antigravity CLI（`agy`）处理对话，使用 SQLite 保存会话、长期记忆和定时任务。
 
-[当前开发计划](docs/development.md) · [Future Plan](docs/future-plan.md) · [架构约束](docs/architecture.md) · [记忆架构](docs/memory-architecture.md) · [协议契约](docs/contracts.md)
+[记忆架构](docs/memory-architecture.md) · [协议契约](docs/contracts.md)
 
 ## 本地预览
 
