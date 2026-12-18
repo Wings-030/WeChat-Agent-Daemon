@@ -489,6 +489,9 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			}, []string{"source_kind"}),
 		})
 	}
+	if s.historyAccount(b) != "" {
+		tools = append(tools, historyTool())
+	}
 	if caps.ReadMessages {
 		tools = append(tools,
 			toolDefinition{
@@ -599,6 +602,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		payload, errCode, err = callReaction(ctx, b, args)
 	case "wechat_send_sticker":
 		payload, errCode, err = s.callSendSticker(ctx, b, args)
+	case "wechat_group_history":
+		payload, errCode, err = s.groupHistory(ctx, b, args)
 	case "wechat_list_messages":
 		payload, errCode, err = s.callListMessages(ctx, b, args)
 	case "wechat_get_message":

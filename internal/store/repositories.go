@@ -567,3 +567,22 @@ func boolToInt(b bool) int {
 	}
 	return 0
 }
+
+// GroupHistoryPage reads only this binding's local transcript, newest first.
+// The cursor is a log sequence so same-second messages survive pagination.
+func (s *Store) GroupHistoryPage(ctx context.Context, account, chat string, before, since, until int64, keyword string, limit int) ([]ChatLog, error) {
+	if account == "" || chat == "" || limit < 1 || limit > 51 {
+		return nil, ErrNotFound
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT account_id,id,channel,chat_id,message_id,sender_id,sender_name,direction,
+ msg_type,substr(content,1,2001),recalled,occurred_at_ms,created_at_ms FROM chat_logs
+ WHERE channel='native' AND account_id=? AND chat_id=? AND recalled=0
+ AND id>COALESCE((SELECT reset_id FROM chat_progress WHERE channel='native' AND chat_id=?),0)
+ AND id<? AND occurred_at_ms>=? AND occurred_at_ms<? AND instr(content,?)>0
+ ORDER BY id DESC LIMIT ?`, account, chat, chat, before, since, until, keyword, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanChatLogs(rows)
+}

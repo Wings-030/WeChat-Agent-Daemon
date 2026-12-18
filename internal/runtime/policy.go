@@ -156,6 +156,7 @@ var (
 		"wechat_send_file":         {},
 		"wechat_react_sticker":     {},
 		"wechat_send_sticker":      {},
+		"wechat_group_history":     {},
 		"wechat_list_messages":     {},
 		"wechat_get_message":       {},
 		"memory_search":            {},
