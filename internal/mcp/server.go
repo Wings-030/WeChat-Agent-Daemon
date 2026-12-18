@@ -27,13 +27,15 @@ const mcpProtocolVersion = "2025-03-26"
 
 type TextSender func(context.Context, string) (SendResult, error)
 type TurnHooks struct {
-	Text  TextSender
-	Admin *AdminTurn
+	SendText func(context.Context, SendTextRequest) (SendResult, error)
+	Queue    func(context.Context, SendStickerRequest) error
+	Text     TextSender
+	Admin    *AdminTurn
 }
 
 func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTextRequest) (SendResult, error) {
-	if b.Hooks.Text != nil {
-		return b.Hooks.Text(ctx, req.Text)
+	if b.Hooks.SendText != nil {
+		return b.Hooks.SendText(ctx, req)
 	}
 	return s.gateway.SendText(ctx, b.Channel, req)
 }
@@ -469,16 +471,15 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			}, []string{"path"}),
 		})
 	}
-	if caps.SendSticker {
+	if b.Channel == "native" && caps.SendSticker && b.Hooks.Queue != nil {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_sticker",
-			Description: "Send a native WeChat sticker (saved, official pack, or prepared).",
+			Description: "Queue an exact native sticker for this chat after all text. Empty text sends just the sticker. [SKIP] discards it. Queued does not confirm delivery.",
 			InputSchema: objectSchema(map[string]any{
 				"source_kind": stringProp("Sticker source kind: saved | pack | prepared."),
 				"sticker_id":  stringProp("Saved sticker ID or pack sticker ID."),
 				"pack_id":     stringProp("Official sticker pack ID."),
 				"prepared_id": stringProp("Prepared sticker ID."),
-				"chat_id":     stringProp("Target chat ID (defaults to current chat)."),
 			}, []string{"source_kind"}),
 		})
 	}
@@ -759,7 +760,10 @@ func (s *Server) callSendSticker(ctx context.Context, b SessionBinding, args map
 	default:
 		return nil, "invalid_arguments", errors.New("source_kind must be saved, pack, or prepared")
 	}
-	res, err := s.gateway.SendSticker(ctx, b.Channel, SendStickerRequest{
+	if chatID != b.ChatID || b.Hooks.Queue == nil {
+		return nil, "permission_denied", context.Canceled
+	}
+	err = b.Hooks.Queue(ctx, SendStickerRequest{
 		ChatID:     chatID,
 		SourceKind: sourceKind,
 		StickerID:  strArg(args, "sticker_id"),
@@ -769,7 +773,7 @@ func (s *Server) callSendSticker(ctx context.Context, b SessionBinding, args map
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
-	return res, "", nil
+	return map[string]string{"status": "queued"}, "", nil
 }
 
 func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
