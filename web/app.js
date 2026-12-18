@@ -1097,6 +1097,11 @@
           } catch (err) { showToast(err.message,true); }
         };
         main.append(history);
+        if (t.Prompt !== "正文受限" && t.Next>1 && t.Status!=="unconfirmed") {
+          const edit=node("button","编辑");
+          edit.onclick=()=>openTask(t,data.dates[t.ID]);
+          actions.append(edit);
+        }
         for (const [action, label] of [[t.Paused ? "resume":"pause",t.Paused ? "恢复":"暂停"],["run",t.Cron?"立即执行":"提前执行"],["delete","删除"]]) {
           if ((!t.Next && action === "pause") || (action === "run" && (t.Paused || t.Next <= 1 || t.Status==="unconfirmed" || t.Prompt==="正文受限"))) continue;
           const btn = node("button", label);
@@ -1119,65 +1124,91 @@
   $("task-next").onclick = () => loadTasks(taskOffset + 30);
   $("task-refresh").onclick = () => loadTasks(taskOffset);
   $("task-close").onclick = () => $("task-dialog").close();
-  function syncTaskCron() {
-    const repeat = $("task-mode").value === "cron";
-    const preset = $("task-cron-preset").value;
-    const custom = preset === "__custom__";
-    $("task-cron-wrap").hidden = !custom;
-    $("task-cron").disabled = !repeat;
-    if (repeat && !custom) $("task-cron").value = preset;
+  let editing, taskTimer, timeRequest = 0;
+  for (const [i,day] of [..."日一二三四五六"].entries()) {
+    const label=node("label","周"+day), check=node("input");
+    check.type="checkbox"; check.value=i;
+    label.prepend(check);
+    $("task-week").append(label);
   }
-  function syncTaskChat() {
-    const picked = $("task-chat-select").value;
-    const manual = !picked;
-    $("task-manual-wrap").hidden = !manual;
-    if (picked) {
-      const [ch, ...rest] = picked.split("|");
-      $("task-channel").value = ch;
-      $("task-chat").value = rest.join("|");
-    }
+  function taskWhen() {
+    const mode=$("task-mode").value;
+    if (mode==="once") return {at:$("task-at").value};
+    if (mode==="cron") return {cron:$("task-cron").value.trim()};
+    const [hour,min]=$("task-time").value.split(":").map(Number);
+    const days=all("#task-week input:checked").map(e=>e.value).join(",");
+    const weekday=mode==="week"?days:mode==="work"?"1-5":"*";
+    return {cron:[min,hour,mode==="month"?$("task-day").value:"*","*",weekday].join(" ")};
   }
-  $("task-chat-select").onchange = syncTaskChat;
-  $("task-cron-preset").onchange = () => {
-    syncTaskCron();
-    if ($("task-cron-preset").value === "__custom__") {
-      $("task-cron").value = "";
-      $("task-cron").focus();
+  function syncTaskTime() {
+    const mode=$("task-mode").value, seq=++timeRequest;
+    for (const [id,show] of Object.entries({once:mode==="once",week:mode==="week",month:mode==="month",clock:!["once","cron"].includes(mode),"cron-wrap":mode==="cron"})) {
+      const el=$("task-"+id);
+      el.hidden=!show;
+      for(const input of el.querySelectorAll("input")) input.disabled=!show;
     }
+    const note=$("task-next-time");
+    note.textContent=$("task-zone").textContent;
+    clearTimeout(taskTimer);
+    taskTimer=setTimeout(async()=>{
+      try {
+        const result=await adminPost("tasks",{action:"preview",...taskWhen()});
+        if(seq===timeRequest) note.textContent="下次计划时间 "+result.next;
+      } catch { if(seq===timeRequest) note.textContent="请补全时间和周期 · "+$("task-zone").textContent; }
+    },350);
+  }
+  $("task-form").oninput=e=>{
+    if(e.target.closest("#task-week")||["task-mode","task-at","task-time","task-day","task-cron"].includes(e.target.id))syncTaskTime();
   };
-  $("task-mode").onchange = () => {
-    const repeat = $("task-mode").value === "cron";
-    $("task-once").hidden = $("task-at").disabled = repeat;
-    $("task-repeat").hidden = !repeat;
-    syncTaskCron();
+  $("task-chat-select").onchange=()=>{
+    const [ch,...rest]=$("task-chat-select").value.split("|");
+    $("task-manual-wrap").hidden=!!ch;
+    $("task-channel").value=ch||"native";
+    $("task-chat").value=rest.join("|");
   };
-  $("task-new").onclick = async () => {
+  $("task-new").onclick=()=>openTask();
+  async function openTask(t,date) {
+    editing=t;
     $("task-form").reset();
-    $("task-chat-select").replaceChildren(new Option("手动输入", ""));
-    syncTaskChat();
-    $("task-mode").onchange();
-    $("task-error").textContent = "";
+    $("task-error").textContent="";
+    $("task-title").textContent=t?"编辑任务 · "+taskChatLabel(t.Channel,t.Chat):"新建任务";
+    $("task-save").textContent=t?"保存修改":"创建任务";
+    const sel=$("task-chat-select");
+    sel.closest("label").hidden=!!t;
+    $("task-manual-wrap").hidden=!!t;
+    $("task-chat").disabled=!!t;
+    if (t) {
+      $("task-prompt").value=t.Prompt;
+      $("task-mode").value=t.Cron?"cron":"once";
+      if(t.Cron) $("task-cron").value=t.Cron;
+      else $("task-at").value=date.slice(0,16).replace(" ","T");
+    } else {
+      fillChats(sel,cachedChats);
+      sel.onchange();
+    }
+    syncTaskTime();
     $("task-dialog").showModal();
-    const request = taskRequest;
-    try {
-      const {chats} = await api("/api/chats");
-      if (request !== taskRequest) return;
-      cachedChats = chats || [];
-      const sel = $("task-chat-select");
-      fillChats(sel, cachedChats);
-      syncTaskChat();
-    } catch { /* Manual entry remains available. */ }
-  };
-  $("task-form").onsubmit = async event => {
+    if(!t&&!cachedChats.length) {
+      await ensureChatCache();
+      if(!editing && !sel.value) fillChats(sel,cachedChats);
+    }
+  }
+  $("task-form").onsubmit=async event=>{
     event.preventDefault();
-    $("task-save").disabled = true;
+    const save=$("task-save");
+    if(save.disabled)return;
+    save.disabled=true;
+    const req={action:editing?"edit":"create",id:editing?.ID,channel:$("task-channel").value,chat:$("task-chat").value.trim(),prompt:$("task-prompt").value,...taskWhen()};
     try {
-      const when = $("task-mode").value === "cron" ? {cron:$("task-cron").value.trim()} : {at:new Date($("task-at").value).toISOString()};
-      await adminPost("tasks",{action:"create", channel:$("task-channel").value, chat:$("task-chat").value.trim(), prompt:$("task-prompt").value, ...when});
+      const preview=await adminPost("tasks",{action:"preview",at:req.at,cron:req.cron});
+      if(!$("task-dialog").open)return;
+      if(req.at)req.at=preview.at;
+      await adminPost("tasks",req);
       $("task-dialog").close();
-      loadTasks();
-    } catch (err) { $("task-error").textContent = err.message; }
-    finally { $("task-save").disabled = false; }
+      showToast("任务已保存 · 计划时间 "+preview.next);
+      loadTasks(editing?taskOffset:0);
+    } catch(err){$("task-error").textContent=err.message;}
+    finally{save.disabled=false;}
   };
   let opsRequest = 0;
   function clearOps() {
