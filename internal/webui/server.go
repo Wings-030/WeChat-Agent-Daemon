@@ -467,6 +467,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		defer s.configMu.Unlock()
 		current := s.cfgMgr.Get()
 		// The account and its owner are updated together only by QR login.
+		next.Admins.MemoryOwner = current.Admins.MemoryOwner
 		next.Admins.WeixinOCIDs = current.Admins.WeixinOCIDs
 		next.Channels.WeixinOC = current.Channels.WeixinOC
 		restoreBlankSecrets(next, current)

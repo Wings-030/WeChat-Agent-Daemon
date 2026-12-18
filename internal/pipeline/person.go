@@ -13,3 +13,8 @@ func person(cfg *config.Config, i memory.Identity) string {
 	}
 	return i.ID()
 }
+
+func audience(cfg *config.Config, ch, account, chat, sender string, group bool, profile runtime.Profile) memory.Audience {
+	i := memory.Identity{Channel: ch, Account: account, User: sender}
+	return memory.Audience{Person: person(cfg, i), Window: memory.Window(ch, account, chat), Group: group, Admin: !group && profile == runtime.ProfileAdminPrivate}
+}

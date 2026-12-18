@@ -186,6 +186,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
+		if current.Admins.MemoryOwner != cfg.Admins.MemoryOwner {
+			return false
+		}
 		id, ok := channelAccount(current, chName)
 		return enabled && ok && id == account && binding.Err() == nil && ctx.Err() == nil &&
 			runtime.DetermineProfile(current.Admins, chName, chatID, isGroup) == profile && (chName != "weixinoc" || profile == runtime.ProfileAdminPrivate)
@@ -210,18 +213,11 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
-	var (
-		memProfile memory.Profile
-		memCtx     string
-	)
+	aud := audience(cfg, chName, account, chatID, chatID, isGroup, profile)
+	var memProfile memory.Profile
+	var memCtx string
 	if e.memory != nil {
-		if p, err := e.memory.GetProfile(ctx); err == nil {
-			memProfile = p
-		}
-		access := memory.PublicChatAccess(chatID)
-		if profile == runtime.ProfileAdminPrivate {
-			access = memory.AdminPrivateAccess(chatID)
-		}
+		access := aud.Access()
 		if resp, err := e.memory.Search(ctx, access, memory.SearchRequest{Query: prompt, Limit: 5}); err == nil {
 			memCtx = memory.FormatContextBlock(resp.Hits)
 		}
@@ -235,6 +231,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	}
 
 	spec := runtime.SessionSpec{
+		Audience:        &aud,
 		Channel:         chName,
 		ChatID:          chatID,
 		SenderID:        "webui_admin",
@@ -601,7 +598,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		ev.OccurredAt = batch.Items[0].OccurredAt
 	}
 	valid := func() bool {
-		return ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Profile)
+		return e.cfgFn().Admins.MemoryOwner == cfg.Admins.MemoryOwner && ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Profile)
 	}
 	if !valid() {
 		e.finish(ctx, ids)
@@ -631,18 +628,13 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 
 	// Retrieve scoped long-term memories (empty string on zero hits).
-	var (
-		memProfile memory.Profile
-		memCtx     string
-	)
+	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Profile)
+	aud.Text = batch.Items[len(batch.Items)-1].Text
+	aud.Source = batch.Items[len(batch.Items)-1].MessageID
+	var memProfile memory.Profile
+	var memCtx string
 	if e.memory != nil {
-		if p, err := e.memory.GetProfile(ctx); err == nil {
-			memProfile = p
-		}
-		access := memory.PublicChatAccess(batch.ChatID)
-		if batch.Profile == runtime.ProfileAdminPrivate {
-			access = memory.AdminPrivateAccess(batch.ChatID)
-		}
+		access := aud.Access()
 		if resp, err := e.memory.Search(ctx, access, memory.SearchRequest{
 			Query: userText,
 			Limit: 5,
@@ -660,6 +652,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 
 	spec := runtime.SessionSpec{
+		Audience:        &aud,
 		Channel:         batch.Channel,
 		ChatID:          batch.ChatID,
 		SenderID:        batch.SenderID,

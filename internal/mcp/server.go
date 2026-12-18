@@ -27,6 +27,7 @@ const mcpProtocolVersion = "2025-03-26"
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and capability profile.
 type SessionBinding struct {
+	Audience        *memory.Audience
 	Lifetime        context.Context
 	StartedAt       time.Time
 	Valid           func() bool
@@ -159,7 +160,8 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 	var output atomic.Pointer[string]
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
-		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
+		Audience: spec.Audience,
+		Channel:  spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
 		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
 		Lifetime: ctx, StartedAt: time.Now(),
 		OutputDir: func() string {
@@ -788,6 +790,13 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	if content == "" {
 		return nil, "invalid_arguments", errors.New("content is required")
 	}
+	if b.Audience != nil {
+		saved, err := s.memory.Remember(ctx, *b.Audience, content)
+		if err != nil {
+			return nil, "scope_forbidden", err
+		}
+		return saved, "", nil
+	}
 	scope := strings.TrimSpace(strArg(args, "scope"))
 	if scope == "" {
 		if b.Profile == runtime.ProfileAdminPrivate {
@@ -836,6 +845,9 @@ func (s *Server) callMemoryForget(ctx context.Context, b SessionBinding, args ma
 }
 
 func memoryAccessForBinding(b SessionBinding, allowAdminAll bool) memory.AccessContext {
+	if b.Audience != nil {
+		return b.Audience.Access()
+	}
 	if b.Profile == runtime.ProfileAdminPrivate {
 		return memory.AdminPrivateAccess(b.ChatID)
 	}
