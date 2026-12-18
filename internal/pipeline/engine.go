@@ -230,8 +230,11 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if err := e.applyForget(ctx, chName, chatID, window); err != nil {
 		return ProactiveResult{}, err
 	}
+	generation := e.generation(chName, chatID, false)
 	authorized := valid
-	valid = func() bool { return authorized() && e.recallReady(ctx, chName, chatID) && e.windowReady(ctx, window) }
+	valid = func() bool {
+		return generation == e.generation(chName, chatID, false) && authorized() && e.recallReady(ctx, chName, chatID) && e.windowReady(ctx, window)
+	}
 	defer e.applyForget(ctx, chName, chatID, window)
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
@@ -264,7 +267,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		MediaSandboxDir: sandboxDir,
 	}
 	hooks := mcp.TurnHooks{}
-	delivery := e.newDelivery(&spec, account, valid, &hooks)
+	delivery := e.newDelivery(ctx, &spec, account, valid, &hooks)
 	defer delivery.seal()
 	e.bindTools(ctx, &spec, valid, hooks)
 
@@ -507,7 +510,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// Keep the receipt pending until the batch reaches the Agent.
-	item := DebouncedItem{Kind: ev.Kind,
+	item := DebouncedItem{Kind: ev.Kind, HadQuote: ev.Quote != nil,
 		Separate:    ev.Kind == channel.KindImage && !cfg.Pipeline.MergeAlbum,
 		ReceiptID:   ev.ReceiptID,
 		MessageID:   ev.MessageID,
@@ -708,7 +711,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply, Admin: e.adminTurn(cfg, *batch, valid)}
-	delivery := e.newDelivery(&spec, batch.AccountID, valid, &hooks)
+	delivery := e.newDelivery(ctx, &spec, batch.AccountID, valid, &hooks)
 	defer delivery.seal()
 	e.bindTools(ctx, &spec, valid, hooks)
 
@@ -765,12 +768,12 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	_, err = delivery.finish(ctx, res, cfg.Pipeline, batch.Profile)
+	output, err := delivery.finish(ctx, res, cfg.Pipeline, batch.Profile)
 	if err != nil {
 		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)
 	}
 	if delivery.wrote && e.store != nil {
-		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker {
+		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker && len(output.Bubbles) > 0 {
 			ev.MessageID = aud.Source
 			ev.Text = aud.Text
 			e.sample(ctx, ev)

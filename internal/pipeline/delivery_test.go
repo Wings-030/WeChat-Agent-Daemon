@@ -52,7 +52,7 @@ func TestDeliveryOrder(t *testing.T) {
 		ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}, unknown: tc.unknown}
 		e.channels.Register(ch)
 		hooks := mcp.TurnHooks{}
-		d := e.newDelivery(&runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &hooks)
+		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &hooks)
 		req := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "sticker"}
 		if err = hooks.Queue(ctx, req); err != nil {
 			t.Fatal(err)
@@ -66,6 +66,114 @@ func TestDeliveryOrder(t *testing.T) {
 		}
 		if hooks.Queue(ctx, req) == nil {
 			t.Fatal("queue after finish")
+		}
+	}
+}
+
+func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := &Engine{channels: channel.NewRegistry(), store: db}
+	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
+	e.channels.Register(ch)
+	if err = db.SyncSaved(ctx, "a", []store.Sticker{{ID: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	p := store.StickerPolicy{Mode: "random"}
+	save := func() {
+		if err := db.SaveStickerPolicy(ctx, "a", "chat", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	var h mcp.TurnHooks
+	start := func() *delivery {
+		h = mcp.TurnHooks{}
+		return e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &h)
+	}
+	r := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "x"}
+	d := start()
+	if err = h.React(ctx, mcp.Reaction{}); err != nil {
+		t.Fatal(err)
+	}
+	if h.Queue(ctx, r) == nil {
+		t.Fatal("separate quotas")
+	}
+	off := false
+	p.Enabled = &off
+	save()
+	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfileChatPublic); err == nil || len(ch.events) != 0 {
+		t.Fatal("sent after disable")
+	}
+	start()
+	if h.Queue != nil || h.React != nil {
+		t.Fatal("disabled hooks")
+	}
+	recent := 1
+	p.Enabled = nil
+	p.Recent = &recent
+	save()
+	d = start()
+	if err = h.Queue(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfileChatPublic); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	if h.Queue(ctx, r) == nil {
+		t.Fatal("recent duplicate")
+	}
+	p.Recent = nil
+	seconds := 60
+	p.Cooldown = &seconds
+	save()
+	start()
+	r.StickerID = "y"
+	if h.Queue(ctx, r) == nil {
+		t.Fatal("cooldown")
+	}
+}
+
+func TestStickerStopsAfterToolFailureOrPause(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, reason := range []string{"pause", "unknown", "cancelled", "revoked"} {
+		e := &Engine{channels: channel.NewRegistry(), store: db}
+		ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}, unknown: true}
+		e.channels.Register(ch)
+		var h mcp.TurnHooks
+		active := true
+		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return active }, &h)
+		if err = h.Queue(ctx, mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "s"}); err != nil {
+			t.Fatal(err)
+		}
+		result := runtime.TurnResult{}
+		switch reason {
+		case "pause":
+			e.paused.Store(true)
+		case "unknown":
+			_, _ = h.SendText(ctx, mcp.SendTextRequest{ChatID: "chat", Text: "tool"})
+		case "cancelled":
+			result.StopReason = "cancelled"
+		case "revoked":
+			active = false
+		}
+		if _, err = d.finish(ctx, result, config.PipelineConfig{}, runtime.ProfileChatPublic); err == nil || d.wrote {
+			t.Fatal(reason, ch.events)
+		}
+		for _, evt := range ch.events {
+			if evt == "s" {
+				t.Fatal(reason)
+			}
 		}
 	}
 }

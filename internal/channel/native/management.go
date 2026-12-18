@@ -181,7 +181,7 @@ func (a *Adapter) Manage(ctx context.Context, auth Authority, q ManagementReques
 			return a.pollManagement(ctx, old)
 		}
 	}
-	body, e := a.prepareManagement(ctx, &ep, q)
+	body, e := a.prepareManagement(ctx, &ep, q, auth)
 	if e != nil {
 		return out, e
 	}
@@ -324,12 +324,12 @@ func (a *Adapter) pollManagement(ctx context.Context, op store.NativeOperation) 
 	return a.saveOutcome(ctx, op, raw)
 }
 
-func (a *Adapter) prepareManagement(ctx context.Context, ep *endpoint, q ManagementRequest) (any, error) {
+func (a *Adapter) prepareManagement(ctx context.Context, ep *endpoint, q ManagementRequest, auth Authority) (any, error) {
 	switch q.Action {
 	case "sticker_move", "sticker_delete", "sticker_download", "sticker_preview", "sticker_sync", "sticker_add":
 		return a.savedRequest(ctx, ep, q)
 	case "forward":
-		return a.prepareForward(ctx, ep, q)
+		return a.prepareForward(ctx, ep, q, auth)
 	case "contacts", "requests":
 		query := url.Values{"limit": {"100"}}
 		if q.Cursor != "" {

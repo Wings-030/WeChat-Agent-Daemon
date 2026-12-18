@@ -81,7 +81,7 @@ func adminText(cfg *config.Config, b DebouncedBatch) (string, bool) {
 		return "", false
 	}
 	text := item.Text
-	if item.Kind != channel.KindText || item.Quote != nil {
+	if item.Kind != channel.KindText || item.HadQuote || item.Quote != nil {
 		text = ""
 	}
 	switch b.Channel {

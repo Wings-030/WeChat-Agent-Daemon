@@ -804,6 +804,7 @@ func (a *Adapter) handleNativeEvent(ctx context.Context, ev nativeEvent, handler
 }
 
 type nativeMessage struct {
+	AccountID      string    `json:"accountId"`
 	Body           string    `json:"body"`
 	Recall         *struct{} `json:"recall"`
 	ID             string    `json:"id"`
@@ -1182,6 +1183,9 @@ func (a *Adapter) fetchMessage(ctx context.Context, messageID string) (nativeMes
 	var msg nativeMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return nativeMessage{}, fmt.Errorf("native: decode message %s: %w", messageID, err)
+	}
+	if msg.AccountID != "" && msg.AccountID != a.cfg.AccountID {
+		return nativeMessage{}, denied
 	}
 	return msg, nil
 }

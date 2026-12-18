@@ -41,6 +41,11 @@ func TestBoundAdminInstructions(t *testing.T) {
 	if text, _ := adminText(c, b); text != "" {
 		t.Fatal("quoted command")
 	}
+	b.Items[0].Quote = nil
+	b.Items[0].HadQuote = true
+	if text, _ := adminText(c, b); text != "" {
+		t.Fatal("recalled quote authorized")
+	}
 	b.IsGroup = true
 	if _, ok := adminText(c, b); ok {
 		t.Fatal("group admin")

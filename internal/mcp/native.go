@@ -23,7 +23,7 @@ func nativeTools(b SessionBinding) []toolDefinition {
 	if b.Channel != "native" {
 		return nil
 	}
-	if b.Capabilities.SendSticker {
+	if b.Capabilities.SendSticker && b.Hooks.Queue != nil {
 		tools = append(tools,
 			toolDefinition{"wechat_list_stickers", "List Saved stickers or the contents of an added official pack.", objectSchema(map[string]any{"pack_id": stringProp("Optional added pack ID")}, nil)},
 			toolDefinition{"wechat_list_sticker_packs", "List added official sticker packs.", objectSchema(map[string]any{}, nil)},

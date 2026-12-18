@@ -569,7 +569,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		stop := context.AfterFunc(b.Lifetime, cancel)
 		defer func() { stop(); cancel() }()
 	}
-	if (b.Valid != nil && !b.Valid()) || !s.isToolPermitted(b, toolName) {
+	if ctx.Err() != nil || (b.Lifetime != nil && b.Lifetime.Err() != nil) || (b.Valid != nil && !b.Valid()) || !s.isToolPermitted(b, toolName) {
 		s.recordToolAudit(ctx, b, toolName, "denied", "tool_not_permitted_for_profile_or_capabilities", time.Since(start))
 		return structuredToolError("permission_denied", fmt.Sprintf("tool %q is not permitted in this session", toolName))
 	}
@@ -630,7 +630,11 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		return structuredToolError(errCode, "工具调用失败，请根据错误代码检查权限和请求状态。")
 	}
 
-	s.recordToolAudit(ctx, b, toolName, "allowed", "ok", time.Since(start))
+	reason := "ok"
+	if toolName == "wechat_send_sticker" || toolName == "wechat_react_sticker" {
+		reason = "queued"
+	}
+	s.recordToolAudit(ctx, b, toolName, "allowed", reason, time.Since(start))
 	encoded, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return structuredToolError("encode_error", marshalErr.Error())
@@ -963,7 +967,7 @@ func (s *Server) recordToolAudit(ctx context.Context, b SessionBinding, toolName
 	if s.audit == nil {
 		return
 	}
-	_, _ = s.audit.RecordAudit(ctx, store.AuditLog{
+	_, _ = s.audit.RecordAudit(context.WithoutCancel(ctx), store.AuditLog{
 		Channel:    b.Channel,
 		ChatID:     b.ChatID,
 		SenderID:   b.SenderID,

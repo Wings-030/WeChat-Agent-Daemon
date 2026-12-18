@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -29,9 +30,10 @@ type delivery struct {
 	closed, wrote         bool
 	failed                error
 	stickers              []mcp.SendStickerRequest
+	mode                  string
 }
 
-func (e *Engine) newDelivery(spec *runtime.SessionSpec, account string, valid func() bool, hooks *mcp.TurnHooks) *delivery {
+func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, account string, valid func() bool, hooks *mcp.TurnHooks) *delivery {
 	d := &delivery{e: e, account: account, chat: spec.ChatID, sender: spec.SenderID, valid: valid, group: hooks.Text}
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
@@ -39,8 +41,15 @@ func (e *Engine) newDelivery(spec *runtime.SessionSpec, account string, valid fu
 	if spec.Channel == "native" && d.ch != nil {
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
-			hooks.Queue = d.queue
-			hooks.React = d.react
+			p, _, err := e.store.StickerPolicy(ctx, account, d.chat)
+			if err == nil && *p.Enabled {
+				d.mode = p.Mode
+				hooks.Queue = d.queue
+				if p.Mode != "exact" {
+					hooks.React = d.react
+				}
+				spec.SystemPrompt += fmt.Sprintf("\n本轮可自行决定是否调用表情工具。使用倾向 %s，选图模式 %s，最多 %d 张。只传简短情绪或场景，禁止传聊天原文。queued 表示已排队，文字后发送。单发表情时留空正文，[SKIP] 会取消表情。", p.Tendency, p.Mode, *p.Limit)
+			}
 		}
 	}
 	return d
@@ -72,7 +81,14 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 	return res, err
 }
 
-func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest) error {
+func stickerKey(r mcp.SendStickerRequest) string {
+	if r.SourceKind == "prepared" {
+		return "prepared:" + r.PreparedID
+	}
+	return r.StickerID
+}
+
+func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest, index int) error {
 	if ctx.Err() != nil || !d.valid() || d.e.IsPaused() || r.ChatID != d.chat {
 		return context.Canceled
 	}
@@ -81,7 +97,30 @@ func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest) error {
 		return context.Canceled
 	}
 	if err := src.CheckSticker(ctx, d.account, r); err != nil {
-		return err
+		return &mcp.GatewayError{Code: "not_found"}
+	}
+	p, _, err := d.e.store.StickerPolicy(ctx, d.account, d.chat)
+	if err != nil || !*p.Enabled || p.Mode != d.mode {
+		return &mcp.GatewayError{Code: "permission_denied"}
+	}
+	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, d.chat, p)
+	if err != nil || index >= *p.Limit || cooling || recent[stickerKey(r)] || index > 0 && *p.Cooldown > 0 {
+		return &mcp.GatewayError{Code: "rate_limited"}
+	}
+	if *p.Recent > 0 {
+		for _, prior := range d.stickers[:index] {
+			if stickerKey(prior) == stickerKey(r) {
+				return &mcp.GatewayError{Code: "rate_limited"}
+			}
+		}
+	}
+	if r.SourceKind == "saved" {
+		item, err := d.e.store.SavedSticker(ctx, d.account, r.StickerID)
+		if err != nil || !allowedSticker(item, p) {
+			return &mcp.GatewayError{Code: "permission_denied"}
+		}
+	} else if len(*p.Categories) > 0 {
+		return &mcp.GatewayError{Code: "permission_denied"}
 	}
 	live, _ := d.e.channels.Get("native")
 	if live != d.ch || ctx.Err() != nil || !d.valid() || d.e.IsPaused() {
@@ -93,10 +132,10 @@ func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest) error {
 func (d *delivery) queue(ctx context.Context, r mcp.SendStickerRequest) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || d.failed != nil || len(d.stickers) >= 1 {
+	if d.closed || d.failed != nil || ctx.Err() != nil {
 		return &mcp.GatewayError{Code: "rate_limited"}
 	}
-	if err := d.check(ctx, r); err != nil {
+	if err := d.check(ctx, r, len(d.stickers)); err != nil {
 		return err
 	}
 	d.stickers = append(d.stickers, r)
@@ -123,10 +162,10 @@ func waitDelivery(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest) (err error) {
+func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, index int) (err error) {
 	audit := store.AuditLog{Channel: "native", ChatID: d.chat, SenderID: d.sender, ToolName: "sticker_delivery", Decision: "denied", Reason: "unavailable"}
 	defer func() { _, _ = d.e.store.RecordAudit(context.WithoutCancel(ctx), audit) }()
-	if err = d.check(ctx, r); err != nil {
+	if err = d.check(ctx, r, index); err != nil {
 		return err
 	}
 	res, err := d.ch.SendSticker(ctx, r)
@@ -142,7 +181,7 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest) (e
 	}
 	audit.Decision, audit.Reason = "allowed", "accepted"
 	d.wrote = true
-	return nil
+	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, d.chat, stickerKey(r))
 }
 
 func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, profile runtime.Profile) (HumanizedOutput, error) {
@@ -155,6 +194,7 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 		return out, d.failed
 	}
 	if out.Skipped && !out.Empty {
+		d.stickers = nil
 		return out, nil
 	}
 	if !d.valid() || ctx.Err() != nil || d.ch == nil {
@@ -181,13 +221,13 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 			_, _ = d.e.store.AppendChatLog(ctx, store.ChatLog{AccountID: d.account, Channel: d.ch.Name(), ChatID: d.chat, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: bubble, OccurredAt: time.Now().UTC()})
 		}
 	}
-	for _, r := range d.stickers {
+	for i, r := range d.stickers {
 		if d.wrote {
 			if err := waitDelivery(ctx, computeLogDelay(3, cfg, rand.Float64())); err != nil {
 				return out, err
 			}
 		}
-		if err := d.sendSticker(ctx, r); err != nil {
+		if err := d.sendSticker(ctx, r, i); err != nil {
 			return out, err
 		}
 	}

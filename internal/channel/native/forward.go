@@ -16,7 +16,7 @@ type Forward struct {
 	Note        string   `json:"note,omitempty"`
 }
 
-func (a *Adapter) prepareForward(ctx context.Context, ep *endpoint, q ManagementRequest) (any, error) {
+func (a *Adapter) prepareForward(ctx context.Context, ep *endpoint, q ManagementRequest, auth Authority) (any, error) {
 	var f Forward
 	d := json.NewDecoder(bytes.NewReader(q.Data))
 	d.DisallowUnknownFields()
@@ -39,17 +39,29 @@ func (a *Adapter) prepareForward(ctx context.Context, ep *endpoint, q Management
 		return nil, invalid
 	}
 	for _, id := range f.IDs {
+		if !auth.Valid() {
+			return nil, denied
+		}
 		msg, e := a.fetchMessage(ctx, id)
 		if e != nil || msg.ID != id || msg.ThreadID != f.Source || msg.Recall != nil || msg.Type <= 0 || msg.Type >= 10000 {
 			return nil, invalid
 		}
-		if f.Mode == "separate" {
+		if f.Mode == "separate" && ep.scope&Media == 0 {
 			switch msg.Type {
 			case 3, 34, 43, 47, 62:
 				ep.scope |= Media
 			case 49:
 				if msg.AppMessageType == 6 {
 					ep.scope |= Media
+				}
+			}
+			// Probe the actual account token once before submitting any media batch.
+			if ep.scope&Media != 0 {
+				if auth.Allowed&Media == 0 || !auth.Valid() {
+					return nil, denied
+				}
+				if _, err := a.doJSON(ctx, "GET", a.root()+"messages/"+url.PathEscape(id)+"/media", nil, ""); err != nil {
+					return nil, denied
 				}
 			}
 		}
