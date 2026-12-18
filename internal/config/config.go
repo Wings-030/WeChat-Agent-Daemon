@@ -172,6 +172,7 @@ func (s SecurityConfig) EffectiveCredentialDenylist() []string {
 
 // AccessConfig controls DM and group chat admission rules.
 type AccessConfig struct {
+	ChaseBot         map[string][]string    `yaml:"chase_bot"`
 	DMMode           string                 `yaml:"dm_mode"`
 	DMWhitelist      []string               `yaml:"dm_whitelist"`
 	GroupMode        string                 `yaml:"group_mode"`
@@ -190,6 +191,9 @@ type ProbabilityReplyConfig struct {
 
 // PipelineConfig controls debounce and humanization output settings.
 type PipelineConfig struct {
+	MergeAlbum          bool     `yaml:"merge_album"`
+	ReadReceipt         string   `yaml:"read_receipt"`
+	Typing              bool     `yaml:"typing"`
 	MemoryDMRounds      int      `yaml:"memory_dm_rounds"`
 	MemoryGroupMessages int      `yaml:"memory_group_messages"`
 	DebounceWindow      Duration `yaml:"debounce_window"`
@@ -296,6 +300,7 @@ func Default() *Config {
 			},
 		},
 		Pipeline: PipelineConfig{
+			MergeAlbum: true, ReadReceipt: "never", Typing: true,
 			DebounceWindow:    Duration(3 * time.Second),
 			MaxBubbles:        4,
 			LongTextThreshold: 250,
@@ -535,6 +540,14 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("access.probability_reply.cooldown must be >= 0"))
 	}
 
+	if c.Pipeline.ReadReceipt != "never" && c.Pipeline.ReadReceipt != "on_inbound" {
+		errs = append(errs, errors.New("pipeline.read_receipt must be never or on_inbound"))
+	}
+	for group, users := range c.Access.ChaseBot {
+		if !strings.HasSuffix(group, "@chatroom") || len(users) == 0 {
+			errs = append(errs, errors.New("access.chase_bot requires a group and sender IDs"))
+		}
+	}
 	if c.Pipeline.DebounceWindow < 0 {
 		errs = append(errs, errors.New("pipeline.debounce_window must be >= 0"))
 	}
