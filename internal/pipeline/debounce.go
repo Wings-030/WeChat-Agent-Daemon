@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -11,15 +12,16 @@ import (
 
 // DebouncedItem captures one message within a coalesced sender window.
 type DebouncedItem struct {
-	HadQuote    bool
-	Kind        channel.MessageKind
-	Separate    bool
-	ReceiptID   int64
-	MessageID   string
-	Text        string
-	Quote       *channel.QuoteInfo
-	Attachments []channel.MediaAttachment
-	OccurredAt  time.Time
+	Mention, FollowUp bool
+	HadQuote          bool
+	Kind              channel.MessageKind
+	Separate          bool
+	ReceiptID         int64
+	MessageID         string
+	Text              string
+	Quote             *channel.QuoteInfo
+	Attachments       []channel.MediaAttachment
+	OccurredAt        time.Time
 }
 
 // DebouncedBatch represents sequential messages coalesced from one sender in one chat.
@@ -73,24 +75,33 @@ func (d *Debouncer) Dispatch(batch DebouncedBatch, onDue func(DebouncedBatch)) {
 
 // Add appends item to the sender's pending batch and resets the debounce timer.
 // A zero window queues the item immediately in per-chat arrival order.
-func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Duration, onDue func(DebouncedBatch)) {
+func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Duration, onDue func(DebouncedBatch)) bool {
 	if window <= 0 {
+		if item.FollowUp {
+			return false
+		}
 		meta.Items = []DebouncedItem{item}
 		d.Dispatch(meta, onDue)
-		return
+		return true
 	}
 	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID) + "\x00" + meta.AccountID + "\x00" + string(meta.Profile)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return
+		return true
 	}
 
 	if old := d.pending[key]; old != nil && (old.batch.binding != meta.binding || old.batch.generation != meta.generation) {
 		old.timer.Stop()
 		delete(d.pending, key)
 	}
-	if item.Separate {
+	if item.FollowUp {
+		pb := d.pending[key]
+		if pb == nil || !slices.ContainsFunc(pb.batch.Items, func(it DebouncedItem) bool { return it.Mention }) {
+			return false
+		}
+	}
+	if item.Separate && !item.FollowUp {
 		if old := d.pending[key]; old != nil {
 			old.timer.Stop()
 			delete(d.pending, key)
@@ -98,13 +109,13 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		}
 		meta.Items = []DebouncedItem{item}
 		d.Dispatch(meta, onDue)
-		return
+		return true
 	}
 	if pb, ok := d.pending[key]; ok {
 		if item.ReceiptID != 0 {
 			for _, existing := range pb.batch.Items {
 				if existing.ReceiptID == item.ReceiptID {
-					return
+					return true
 				}
 			}
 		}
@@ -116,7 +127,7 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		next := &pendingBatch{batch: pb.batch, onDue: pb.onDue}
 		next.timer = time.AfterFunc(window, func() { d.flushKey(key, next) })
 		d.pending[key] = next
-		return
+		return true
 	}
 
 	meta.Items = []DebouncedItem{item}
@@ -128,6 +139,7 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		d.flushKey(key, pb)
 	})
 	d.pending[key] = pb
+	return true
 }
 
 func (d *Debouncer) flushKey(key string, expected *pendingBatch) {

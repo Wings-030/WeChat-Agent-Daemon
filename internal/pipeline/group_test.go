@@ -130,3 +130,38 @@ func TestLiveLimitAndChatModels(t *testing.T) {
 		t.Fatal("leaked slot")
 	}
 }
+
+func TestMentionFollowUps(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Pipeline.DebounceWindow = config.Duration(time.Hour)
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Runtime: &stubRuntime{}})
+	defer e.Close()
+	ev := channel.InboundEvent{Channel: "native", IsGroup: true, Type: channel.EventMessage, ChatID: "g@chatroom", SenderID: "a", Kind: channel.KindText, Text: "@bot", MentionsSelf: true, MessageID: "m"}
+	e.HandleEvent(t.Context(), ev)
+	ev.MentionsSelf = false
+	ev.SenderID = "b"
+	ev.Text = "other"
+	ev.MessageID = "other"
+	e.HandleEvent(t.Context(), ev)
+	ev.SenderID = "a"
+	for _, kind := range []channel.MessageKind{channel.KindText, channel.KindImage, channel.KindFile} {
+		ev.Kind = kind
+		ev.MessageID = string(kind)
+		ev.Text = "more"
+		ev.Attachments = []channel.MediaAttachment{{Kind: kind, LocalPath: "file"}}
+		e.HandleEvent(t.Context(), ev)
+	}
+	d := e.debouncer
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.pending) != 1 {
+		t.Fatal(len(d.pending))
+	}
+	for _, p := range d.pending {
+		items := p.batch.Items
+		if len(items) != 4 || !items[0].Mention || items[1].Text != "more" || items[2].Attachments[0].Kind != channel.KindImage || !items[3].FollowUp {
+			t.Fatal(items)
+		}
+	}
+}
