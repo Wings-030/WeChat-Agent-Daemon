@@ -193,6 +193,15 @@
 
 ---
 
+### 阶段 5 协议补充
+
+以下字段按 v4.10.1 的 `interfaces/http/routes.txt` 与 `packages/shared/src/native.generated.ts` 对照，尚待实机验证。
+
+- 消息正文读取 `body`，存在 `recall` 时屏蔽内容。按会话路径使用 `search` 查询。撤回仅使用宿主读取的原始 `serverId`，轮询 `account-operations/{id}`。
+- 已读使用 `expectedVersion`，输入状态使用 `active`。已添加表情包使用 `sticker-packs?membership=added`，包内表情读取 `sticker-packs/{id}/stickers`。
+- 预处理表情使用 `sticker-preparations`，发送时使用 `source.preparationId`。媒体任务读取 `state`，发送意图读取 `status`。
+- `media_batch` 接受 2 至 99 项，至少 3 项才可启用 `asSet`。其他发送类型包括 `contact_card`、`share`、`group_note` 与 `pat`。
+
 ## 3. `weixin_oc`（`ilinkai.weixin.qq.com`）协议契约
 
 本项目将该渠道限定为管理员私聊。扫码确认时将 `ilink_user_id` 与机器人凭据一起保存，入站以 `from_user_id` 核对绑定者。缺失身份时拒绝绑定，重新确认时替换旧绑定。
