@@ -15,6 +15,8 @@ type GraphNode struct {
 	Kind       string   `json:"kind"` // person | topic | memory
 	Label      string   `json:"label"`
 	Cluster    string   `json:"cluster"`
+	Person     string   `json:"person,omitempty"`
+	PersonName string   `json:"personName,omitempty"`
 	Aliases    []string `json:"aliases,omitempty"`
 	Content    string   `json:"content,omitempty"`
 	Category   string   `json:"category,omitempty"`
@@ -40,7 +42,8 @@ type GraphEdge struct {
 	Label  string  `json:"label,omitempty"`
 }
 
-// GraphPayload carries the scoped constellation nodes, edges, and summary metadata.
+// GraphPayload carries the constellation nodes, edges, and summary metadata for
+// the authenticated single-admin WebUI console.
 type GraphPayload struct {
 	Nodes         []GraphNode `json:"nodes"`
 	Edges         []GraphEdge `json:"edges"`
@@ -49,10 +52,10 @@ type GraphPayload struct {
 	PendingResets int         `json:"pendingResets"`
 }
 
-// Graph builds a privacy-scoped constellation graph restricted to public global
-// rules and the verified owner's own non-group memories (identical boundary to Inspect).
+// Graph builds a full-visibility memory constellation for the authenticated
+// single-admin WebUI console (global L0, social L1, group L2, contact DM L3,
+// and owner private L4). Runtime chat-time recall remains strictly isolated per audience.
 func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
-	a := Audience{Person: owner, Admin: true}
 	out := GraphPayload{
 		Nodes: []GraphNode{},
 		Edges: []GraphEdge{},
@@ -71,33 +74,58 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		return GraphPayload{}, err
 	}
 
-	aliasRows, err := tx.QueryContext(ctx, `SELECT DISTINCT alias FROM identities WHERE person=? AND person<>'' AND alias<>'' ORDER BY alias LIMIT 30`, owner)
+	personAliases := make(map[string][]string)
+	aliasRows, err := tx.QueryContext(ctx, `SELECT person, alias FROM identities WHERE person<>'' AND alias<>'' ORDER BY seen DESC, alias`)
 	if err != nil {
 		return GraphPayload{}, err
 	}
 	for aliasRows.Next() {
-		var alias string
-		if err = aliasRows.Scan(&alias); err != nil {
+		var p, alias string
+		if err = aliasRows.Scan(&p, &alias); err != nil {
 			aliasRows.Close()
 			return GraphPayload{}, err
 		}
-		out.Aliases = append(out.Aliases, alias)
+		dup := false
+		for _, existing := range personAliases[p] {
+			if existing == alias {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			personAliases[p] = append(personAliases[p], alias)
+		}
 	}
 	aliasRows.Close()
 	if err = aliasRows.Err(); err != nil {
 		return GraphPayload{}, err
 	}
+	if owner != "" {
+		out.Aliases = personAliases[owner]
+	}
+
+	personLabel := func(personID string) string {
+		if list := personAliases[personID]; len(list) > 0 {
+			return list[0]
+		}
+		if personID == owner && owner != "" {
+			return "管理员本人"
+		}
+		if len(personID) > 10 {
+			return "联系人 " + personID[:8]
+		}
+		return personID
+	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.created_at_ms,
- coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),
+ coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),coalesce(e.person,''),
  coalesce(e.level,0),coalesce(e.expires,0),coalesce(e.pinned,0),
  EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id),
  coalesce(rc.reads,0)
  FROM memories m
  LEFT JOIN evidence e ON e.memory_id=m.id
  LEFT JOIN recall_counts rc ON rc.memory_id=m.id
- WHERE (m.scope=? OR (e.person=? AND e.person<>'' AND m.scope IN (?,?)))
- ORDER BY m.created_at_ms DESC,m.id LIMIT 160`, ScopeGlobal, owner, a.scope(1), a.scope(4))
+ ORDER BY m.created_at_ms DESC,m.id LIMIT 220`)
 	if err != nil {
 		return GraphPayload{}, err
 	}
@@ -112,7 +140,7 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		var n GraphNode
 		if err = rows.Scan(
 			&n.ID, &n.Content, &n.Category, &n.Created,
-			&n.Previous, &n.Window, &n.Source, &n.Other,
+			&n.Previous, &n.Window, &n.Source, &n.Other, &n.Person,
 			&n.Level, &n.Expires, &n.Pinned,
 			&n.Disputed, &n.Reads,
 		); err != nil {
@@ -121,7 +149,10 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		}
 		n.Kind = "memory"
 		n.Label = shortMemoryLabel(n.Content, 18)
-		n.Cluster = classifyMemoryCluster(n)
+		if n.Person != "" {
+			n.PersonName = personLabel(n.Person)
+		}
+		n.Cluster = classifyMemoryCluster(n, owner)
 		visibleIDs[n.ID] = len(mems)
 		if n.Previous != "" {
 			superseded[n.Previous] = true
@@ -133,7 +164,6 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		return GraphPayload{}, err
 	}
 
-	// Collect visible derivation links (child summary -> parent evidence).
 	type derivPair struct{ child, parent string }
 	var derivs []derivPair
 	dRows, err := tx.QueryContext(ctx, `SELECT child, parent FROM derivations`)
@@ -161,25 +191,22 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		return GraphPayload{}, err
 	}
 
-	// Build hub nodes: primary verified owner person node + topic cluster hubs.
+	// Build primary verified owner star hub (if configured).
 	ownerNodeID := ""
 	if owner != "" {
 		ownerNodeID = "person:owner"
-		label := "管理员本人"
-		if len(out.Aliases) > 0 {
-			label = out.Aliases[0]
-		}
 		out.Nodes = append(out.Nodes, GraphNode{
 			ID:      ownerNodeID,
 			Kind:    "person",
-			Label:   label,
+			Label:   personLabel(owner),
 			Cluster: "核心身份",
+			Person:  owner,
 			Aliases: out.Aliases,
 			Level:   4,
 		})
 	}
 
-	topicSeen := make(map[string]bool)
+	hubSeen := make(map[string]bool)
 	edgeSeen := make(map[string]bool)
 	addEdge := func(src, dst, kind, label string, weight float64) {
 		if src == "" || dst == "" || src == dst {
@@ -206,22 +233,66 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		}
 		mems[i].node = n
 
-		topicID := "topic:" + n.Cluster
-		if !topicSeen[topicID] {
-			topicSeen[topicID] = true
-			out.Nodes = append(out.Nodes, GraphNode{
-				ID:      topicID,
-				Kind:    "topic",
-				Label:   n.Cluster,
-				Cluster: n.Cluster,
-				Level:   n.Level,
-			})
-			if ownerNodeID != "" && n.Cluster != "全局规则" {
-				addEdge(ownerNodeID, topicID, "belongs", "所属星团", 0.7)
+		isContactMemory := n.Person != "" && n.Person != owner && (n.Level == 3 || n.Level == 1)
+		if isContactMemory {
+			// Give each non-owner contact their own Person Star & constellation cluster!
+			contactNodeID := "person:contact:" + n.Person
+			if !hubSeen[contactNodeID] {
+				hubSeen[contactNodeID] = true
+				out.Nodes = append(out.Nodes, GraphNode{
+					ID:      contactNodeID,
+					Kind:    "person",
+					Label:   n.PersonName,
+					Cluster: n.Cluster,
+					Person:  n.Person,
+					Aliases: personAliases[n.Person],
+					Level:   n.Level,
+				})
+				if ownerNodeID != "" {
+					addEdge(ownerNodeID, contactNodeID, "belongs", "联系人", 0.55)
+				}
+			}
+			out.Nodes = append(out.Nodes, n)
+			addEdge(contactNodeID, n.ID, "belongs", "联系人记忆", 1.0)
+		} else {
+			topicID := "topic:" + n.Cluster
+			if !hubSeen[topicID] {
+				hubSeen[topicID] = true
+				out.Nodes = append(out.Nodes, GraphNode{
+					ID:      topicID,
+					Kind:    "topic",
+					Label:   n.Cluster,
+					Cluster: n.Cluster,
+					Level:   n.Level,
+				})
+				if ownerNodeID != "" && n.Cluster != "全局规则" {
+					addEdge(ownerNodeID, topicID, "belongs", "所属星团", 0.7)
+				}
+			}
+			out.Nodes = append(out.Nodes, n)
+			addEdge(topicID, n.ID, "belongs", "归属主题", 1.0)
+
+			// For group memories spoken by another contact, link to their contact star if present.
+			if n.Level == 2 && n.Person != "" && n.Person != owner {
+				contactNodeID := "person:contact:" + n.Person
+				if !hubSeen[contactNodeID] {
+					hubSeen[contactNodeID] = true
+					out.Nodes = append(out.Nodes, GraphNode{
+						ID:      contactNodeID,
+						Kind:    "person",
+						Label:   n.PersonName,
+						Cluster: n.PersonName,
+						Person:  n.Person,
+						Aliases: personAliases[n.Person],
+						Level:   3,
+					})
+					if ownerNodeID != "" {
+						addEdge(ownerNodeID, contactNodeID, "belongs", "联系人", 0.55)
+					}
+				}
+				addEdge(contactNodeID, n.ID, "belongs", "群聊发言人", 0.7)
 			}
 		}
-		out.Nodes = append(out.Nodes, n)
-		addEdge(topicID, n.ID, "belongs", "归属主题", 1.0)
 
 		if n.Previous != "" {
 			if _, ok := visibleIDs[n.Previous]; ok {
@@ -230,13 +301,14 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		}
 		if n.Other != "" {
 			otherID := "person:other:" + n.Other
-			if !topicSeen[otherID] {
-				topicSeen[otherID] = true
+			if !hubSeen[otherID] {
+				hubSeen[otherID] = true
 				out.Nodes = append(out.Nodes, GraphNode{
 					ID:      otherID,
 					Kind:    "person",
-					Label:   n.Other,
+					Label:   personLabel(n.Other),
 					Cluster: n.Cluster,
+					Person:  n.Other,
 					Level:   n.Level,
 				})
 			}
@@ -248,8 +320,7 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		addEdge(d.child, d.parent, "derived", "派生归纳", 0.95)
 	}
 
-	// Add semantic / keyword co-occurrence edges between distinct memory nodes
-	// (capped per node to keep the constellation airy and readable).
+	// Add semantic / keyword co-occurrence bridges between distinct memory nodes.
 	s.vecMu.RLock()
 	vecs := make(map[string][]float32, len(mems))
 	for _, m := range mems {
@@ -316,9 +387,18 @@ func shortMemoryLabel(content string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
-func classifyMemoryCluster(n GraphNode) string {
+func classifyMemoryCluster(n GraphNode, owner string) string {
 	if n.Level == 0 {
 		return "全局规则"
+	}
+	if n.Level == 2 {
+		return "群聊记忆"
+	}
+	if n.Person != "" && n.Person != owner {
+		if n.PersonName != "" {
+			return n.PersonName
+		}
+		return "联系人记忆"
 	}
 	text := strings.ToLower(n.Content)
 	switch {

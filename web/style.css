@@ -428,6 +428,8 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .dot-person { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
 .dot-topic { background: #38bdf8; border-radius: 1px !important; transform: rotate(45deg); box-shadow: 0 0 8px #38bdf8; }
 .dot-l4 { background: #a78bfa; box-shadow: 0 0 7px #a78bfa; }
+.dot-l3 { background: #fb923c; box-shadow: 0 0 7px #fb923c; }
+.dot-l2 { background: #22d3ee; box-shadow: 0 0 7px #22d3ee; }
 .dot-l1 { background: #34d399; box-shadow: 0 0 7px #34d399; }
 .dot-l0 { background: #e2e8f0; box-shadow: 0 0 6px #e2e8f0; }
 .dot-pin { background: transparent; border: 1.5px dashed #fbbf24; }
@@ -511,6 +513,8 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 }
 .star-tag.is-person { background: rgba(251, 191, 36, 0.18); border-color: rgba(251, 191, 36, 0.5); color: #fde68a; }
 .star-tag.is-topic { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+.star-tag.is-l3 { background: rgba(251, 146, 60, 0.18); border-color: rgba(251, 146, 60, 0.5); color: #fed7aa; }
+.star-tag.is-l2 { background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.5); color: #a5f3fc; }
 .star-tag.is-l1 { background: rgba(52, 211, 153, 0.18); border-color: rgba(52, 211, 153, 0.5); color: #a7f3d0; }
 .star-tag.is-l0 { background: rgba(226, 232, 240, 0.15); border-color: rgba(226, 232, 240, 0.4); color: #f1f5f9; }
 .star-detail-meta { font: 11.5px/1.6 var(--mono); color: #94a3b8; }

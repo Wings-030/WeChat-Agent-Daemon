@@ -206,21 +206,22 @@ webui:
 	resp.Body.Close()
 
 	a := memory.Audience{Person: "stranger", Window: "dm", Source: "1"}
-	if _, err := mem.Remember(ctx, a, "private-body"); err != nil {
+	if _, err := mem.Remember(ctx, a, "contact-dm-body"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		client *http.Client
-		body   string
-		code   int
-	}{{http.DefaultClient, "{}", 401}, {client, `{"person":"stranger"}`, 400}, {client, "{}", 200}} {
+		client   *http.Client
+		body     string
+		code     int
+		wantBody bool
+	}{{http.DefaultClient, "{}", 401, false}, {client, `{"person":"stranger"}`, 400, false}, {client, "{}", 200, true}} {
 		resp, err = tc.client.Post(srv.BaseURL()+"/api/memory", "application/json", strings.NewReader(tc.body))
 		if err != nil {
 			t.Fatal(err)
 		}
 		data, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != tc.code || strings.Contains(string(data), "private-body") {
+		if resp.StatusCode != tc.code || strings.Contains(string(data), "contact-dm-body") != tc.wantBody {
 			t.Fatal(resp.StatusCode, string(data))
 		}
 	}
@@ -231,7 +232,7 @@ webui:
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != 200 || strings.Contains(string(raw), "private-body") || strings.Contains(string(raw), "ArgsSummary") {
+		if resp.StatusCode != 200 || strings.Contains(string(raw), "contact-dm-body") || strings.Contains(string(raw), "ArgsSummary") {
 			t.Fatal(view, resp.StatusCode)
 		}
 	}

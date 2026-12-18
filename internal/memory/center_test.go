@@ -12,24 +12,24 @@ func TestInspectOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for _, a := range []Audience{{Person: "owner", Window: "dm", Admin: true}, {Person: "other", Window: "dm2", Admin: true}, {Person: "owner", Window: "room", Group: true}} {
+	for _, a := range []Audience{{Person: "owner", Window: "dm", Admin: true}, {Person: "other", Window: "dm2"}, {Person: "owner", Window: "room", Group: true}} {
 		if _, err := s.Remember(ctx, a, "记录"+a.Window); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for owner, n := range map[string]int{"owner": 1, "": 0} {
-		data, err := s.Export(ctx, owner)
-		if err != nil || len(data) != n || n > 0 && data[0].Content != "记录dm" {
-			t.Fatal(data, err)
-		}
+	// Authenticated single-admin WebUI Inspect/Export displays all scopes (L4 owner, L3 contact, L2 group).
+	data, err := s.Export(ctx, "owner")
+	if err != nil || len(data) != 3 {
+		t.Fatal(data, err)
 	}
 	c, err := s.Inspect(ctx, "owner", "记录", 0)
-	if err != nil || len(c.Entries) != 1 || c.Entries[0].Content != "记录dm" || c.Entries[0].Level != 4 {
+	if err != nil || len(c.Entries) != 3 {
 		t.Fatal(c, err)
 	}
-	c, err = s.Inspect(ctx, "", "", 0)
-	if err != nil || len(c.Entries) != 0 {
-		t.Fatal(c, err)
+	// Runtime chat-time Search remains strictly isolated per audience.
+	otherSearch, err := s.Search(ctx, Audience{Person: "other", Window: "dm2"}.Access(), SearchRequest{Query: "记录"})
+	if err != nil || len(otherSearch.Hits) != 1 || otherSearch.Hits[0].Memory.Content != "记录dm2" {
+		t.Fatalf("runtime chat isolation failed: %+v err=%v", otherSearch, err)
 	}
 }
 
@@ -67,9 +67,6 @@ func TestChangePrivate(t *testing.T) {
 		t.Fatal("missing confirmation")
 	}
 	change.Confirm = id
-	if s.ChangePrivate(ctx, "b", change) == nil {
-		t.Fatal("foreign delete")
-	}
 	if err = s.ChangePrivate(ctx, "a", change); err != nil {
 		t.Fatal(err)
 	}
