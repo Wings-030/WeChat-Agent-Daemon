@@ -1,4 +1,4 @@
-window.nativePanel = ({post, node, stateLabel, pickNative, chatNameByID, toast, history, memory, modelPicker, modelLabel}) => {
+window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatNameByID, toast, history, memory, modelPicker, modelLabel}) => {
   const panel = document.getElementById("native-body");
   const status = document.getElementById("native-status");
   const section = document.getElementById("native-section");
@@ -306,7 +306,7 @@ window.nativePanel = ({post, node, stateLabel, pickNative, chatNameByID, toast, 
         const ops = await call("operations");
         for (const op of ops) {
           const state = node("code", stateLabel(op.state));
-          panel.append(row(node("time",new Date(op.createdMs).toLocaleString("zh-CN")),node("strong",op.action),
+          panel.append(row(node("time",new Date(op.createdMs).toLocaleString("zh-CN")),node("strong",actionLabel(op.action)),
             node("code",op.upstreamId || op.requestId), state, button("查询结果",async () => {
               state.textContent = stateLabel((await call("poll",{requestId:op.requestId})).state);
             })));

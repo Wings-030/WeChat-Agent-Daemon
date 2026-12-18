@@ -441,7 +441,17 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		cmd, ok := parseLocalCommand(ev)
 		return ok && profile == runtime.ProfileAdminPrivate && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
 	}
+	reportSkip := func(reason string) {
+		if e.store != nil && !ev.IsFromSelf && reason != "" {
+			_, _ = e.store.RecordAudit(ctx, store.AuditLog{Channel: ev.Channel, ChatID: ev.ChatID, ToolName: "reply_check", Decision: "denied", Reason: reason})
+		}
+	}
 	if !allowed() {
+		if e.IsPaused() {
+			reportSkip("paused")
+		} else if result := e.acl.CheckAccess(cfg, ev, profile); !result.Allowed {
+			reportSkip(result.Reason)
+		}
 		e.finish(ctx, ids)
 		return
 	}
@@ -575,6 +585,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	trig := e.acl.CheckAdmission(cfg, ev, profile)
 	if !trig.Allowed {
+		reportSkip(trig.Reason)
 		e.finish(ctx, ids)
 		return
 	}
@@ -582,6 +593,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	// Rate limiting.
 	if !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, profile) {
 		e.finish(ctx, ids)
+		reportSkip("rate_limit")
 		e.logger.Warn("chat rate limit exceeded", "channel", ev.Channel, "chat_id", ev.ChatID)
 		return
 	}

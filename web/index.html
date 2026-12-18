@@ -29,7 +29,7 @@
         <button class="tab" data-tab="proactive"><b>02</b>主动发言</button>
         <button class="tab" data-tab="config"><b>03</b>Agent 设置</button>
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
-        <button class="tab" data-tab="activity"><b>05</b>流水与审计</button>
+        <button class="tab" data-tab="activity"><b>05</b>活动记录</button>
         <button class="tab" data-tab="tasks"><b>06</b>定时任务</button>
         <button class="tab" data-tab="ops"><b>07</b>运维</button>
         <button class="tab" data-tab="native"><b>08</b>微信管理</button>
@@ -260,12 +260,13 @@
         <div id="native-body"></div>
       </section>
       <section id="tab-activity" class="tab-panel hidden">
-        <header class="heading"><div><small>05 / Activity</small><h1>流水与审计</h1></div><button id="activity-refresh">↻　刷新记录</button></header>
+        <header class="heading"><div><small>05 / Activity</small><h1>活动记录</h1></div><button id="activity-refresh">↻　刷新记录</button></header>
         <div class="ops-toolbar">
           <select id="activity-view" aria-label="记录类型">
-            <option value="tools">工具调用</option><option value="denied">权限拦截</option>
-            <option value="memory">记忆操作</option><option value="messages">会话流水</option>
+            <option value="messages">聊天记录</option><option value="denied">异常与拦截</option>
+            <option value="tools">工具调用</option><option value="memory">记忆操作</option>
           </select>
+          <select id="activity-period" aria-label="筛选最近 100 条"><option value="0">最近 100 条</option><option value="1">近一小时</option><option value="24">近一天</option><option value="168">近七天</option></select>
           <select id="activity-chat" hidden aria-label="选择会话"></select>
         </div>
         <p id="activity-hint" role="status"></p>
