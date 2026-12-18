@@ -8,22 +8,19 @@ WeChat Agent Daemon is a self-hosted AI assistant for WeChat on Linux. It is a d
 
 | Feature | What you can do |
 | --- | --- |
+| WeChat sign-in | Reuse a local Agent WeChat login or scan a QR code in the console. Select an account and enable replies without editing a configuration file. |
 | Chat replies | Choose which friends and groups get replies. In groups, the assistant can wait for a mention or a wake phrase, or occasionally join the conversation on its own. |
+| Group permissions | In allowed Native groups, the assistant checks the sender's WeChat ID on each turn. Administrators can run server commands in the shared chat while other members keep their usual permissions. |
 | Assistant settings | Set the tone of replies, choose a model and reasoning level offered by `agy`, and add shortcuts for common answers. |
+| Chat commands | View all six built-in commands and your custom shortcuts in the console. Send `/help` in WeChat to see which commands you can use. |
 | Long-term memory | Search saved facts, explore connections in the interactive memory graph, and correct, forget or export memories. Group replies use only memories the group may see. |
 | Messages and reminders | Preview and edit a draft before sending it. Schedule a one-time reminder or set it to repeat, for example every Monday at 9 a.m. server time. |
 | WeChat management | Use the Native channel to manage contacts, friend requests, labels and stickers, and review past actions. |
 | Optional voice features | Connect speech services to transcribe incoming voice messages and send spoken replies. |
+| Linux service management | Install, update or uninstall the service with the included scripts. If an update fails its startup check, the previous installation is restored automatically. |
 | Service monitoring | Check channel status and remaining AI quota, review message history, pause automatic replies and schedule backups. |
 
 **Data and privacy.** Chat history, memories and tasks are stored locally in SQLite. The AI service receives prompts and relevant context. Optional speech and embedding services receive the content they process.
-
-## What's new
-
-- **Native sign-in from the console.** The console detects existing local Agent WeChat sessions. You can also scan a QR code, select an account and enable replies without editing the configuration file.
-- **Administrator access in groups.** In allowed Native groups, the assistant checks the sender's WeChat ID on each turn. Administrators can run server commands in the shared chat. Other members keep their usual permissions.
-- **Built-in command list.** The console shows all six built-in commands alongside your custom shortcuts. Send `/help` in WeChat to see the commands available to you.
-- **Linux service scripts.** Install, update or uninstall the service from the command line. If an update fails its startup check, the script restores the previous installation.
 
 ## Requirements
 
