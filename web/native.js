@@ -1,4 +1,4 @@
-window.nativePanel = ({post, node, toast, history, memory}) => {
+window.nativePanel = ({post, node, toast, history, memory, modelPicker}) => {
   const panel = document.getElementById("native-body");
   const status = document.getElementById("native-status");
   const section = document.getElementById("native-section");
@@ -72,7 +72,15 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
         if (preview) panel.append("本地模拟记录 · 不运行后台任务");
         const {settings,history,jobs,total,described,vectors}=await call("sticker_settings");
         const fields={};
-        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）",AutoAnalyze:"新增收藏自动识图及向量化",Paused:"暂停分析",Model:"agy 识图模型 ID",Concurrency:"并发数 1–3"})) {
+        for (const [k,title] of Object.entries({AutoSave:"启用高频收藏",Days:"滚动天数",Global:"全局阈值",PerChat:"单会话阈值",Daily:"每日上限",Exclude:"排除内容哈希（逗号分隔）",AutoAnalyze:"新增收藏自动识图及向量化",Paused:"暂停分析",Model:"识图模型",Concurrency:"并发数 1–3"})) {
+          if (k==="Model" && typeof modelPicker==="function") {
+            const el=node("input"); el.type="hidden";
+            const picker=modelPicker(settings[k]||"",id=>{el.value=id;});
+            el.value=picker.querySelector(".model-effort").value||picker.querySelector(".model-family").value||"";
+            fields[k]=el;
+            panel.append(row(node("strong",title),picker,el));
+            continue;
+          }
           const el=input(title,settings[k]);
           if (typeof settings[k]==="boolean") {el.type="checkbox";el.checked=settings[k];}
           fields[k]=el;panel.append(row(node("strong",title),el));

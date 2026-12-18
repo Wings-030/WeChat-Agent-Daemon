@@ -306,6 +306,7 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 
 .model-picker { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(112px, .85fr); gap: 8px; width: 100%; }
 .model-picker:has(.model-effort[hidden]) { grid-template-columns: 1fr; }
+.native-row .model-picker { flex:1 1 280px; width:auto; }
 .kv-editor, .chat-quick-wrap { grid-column: 1/-1; display: grid; gap: 10px; }
 .kv-list { display: grid; gap: 8px; }
 .kv-empty { color: var(--dim); font-size: 13px; padding: 10px 12px; background: var(--rail); border-radius: 3px; }
