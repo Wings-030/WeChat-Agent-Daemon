@@ -83,7 +83,7 @@
         <dl class="runtime">
           <div><dt>Agent 引擎</dt><dd id="stat-engine">—</dd></div>
           <div><dt>默认模型</dt><dd id="model">—</dd></div>
-          <div><dt>全局并发上限</dt><dd id="concurrency">—</dd></div>
+          <div><dt>同时处理的对话数</dt><dd id="concurrency">—</dd></div>
         </dl>
       </section>
       <section id="tab-proactive" class="tab-panel hidden">
@@ -316,8 +316,8 @@
               <button type="button" data-group="1">管理员</button>
               <button type="button" data-group="2">回复范围</button>
               <button type="button" data-group="3">聊天方式</button>
-              <button type="button" data-group="4">运行与限流</button>
-              <button type="button" data-group="5">外设服务</button>
+              <button type="button" data-group="4">高级设置</button>
+              <button type="button" data-group="5">模型与服务</button>
             </nav>
             <div id="sections">
               <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
@@ -431,7 +431,7 @@
                 </select></label>
               </section>
               <section id="group-5">
-                <h2>运行与限流</h2>
+                <h2>高级设置</h2>
                 <div class="row field">
                   <label for="cfg-review">空闲时整理记忆（分钟，0 关闭，至少 5）</label>
                   <input id="cfg-review" data-path="pipeline.idle_review" data-default="0s" required type="number" data-unit="60" step="any" min="0">
@@ -457,6 +457,25 @@
                   <label for="cfg-strip-period">清理气泡末尾中文句号</label>
                 </div>
                 <div class="row field">
+                  <label for="cfg-backup">备份间隔（小时，0 关闭，至少 1）</label>
+                  <input id="cfg-backup" data-path="daemon.backup_interval" data-default="0s" required type="number" data-unit="3600" step="any" min="0">
+                </div>
+                <div class="row field">
+                  <label for="cfg-concurrency">同时处理的对话数</label>
+                  <input id="cfg-concurrency" data-path="runtime.global_concurrency" data-default="5" type="number" required min="1">
+                </div>
+                <div class="row field">
+                  <label for="cfg-public-rpm">普通聊天每分钟最多请求次数</label>
+                  <input id="cfg-public-rpm" data-path="security.public_rate_limit_per_min" data-default="12" type="number" required min="0">
+                </div>
+                <div class="row field">
+                  <label for="cfg-image-rph">普通聊天每小时最多生成图片数</label>
+                  <input id="cfg-image-rph" data-path="security.image_gen_rate_limit_per_hour" data-default="6" type="number" required min="0">
+                </div>
+              </section>
+              <section id="group-6">
+                <h2>模型与服务</h2>
+                <div class="row field">
                   <label for="cfg-agy-model-family">Antigravity 全局模型</label>
                   <input type="hidden" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="gemini-4-neon-high">
                   <div class="model-picker" id="default-model-picker">
@@ -464,31 +483,13 @@
                     <select id="cfg-agy-model-effort" class="model-effort" aria-label="推理档位"></select>
                   </div>
                 </div>
-                <div class="row field">
-                  <label for="cfg-backup">备份间隔（小时，0 关闭，至少 1）</label>
-                  <input id="cfg-backup" data-path="daemon.backup_interval" data-default="0s" required type="number" data-unit="3600" step="any" min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-concurrency">全局并发上限</label>
-                  <input id="cfg-concurrency" data-path="runtime.global_concurrency" data-default="5" type="number" required min="1">
-                </div>
-                <div class="row field">
-                  <label for="cfg-public-rpm">chat_public 每分钟限频</label>
-                  <input id="cfg-public-rpm" data-path="security.public_rate_limit_per_min" data-default="12" type="number" required min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-image-rph">chat_public 生图每小时限频</label>
-                  <input id="cfg-image-rph" data-path="security.image_gen_rate_limit_per_hour" data-default="6" type="number" required min="0">
-                </div>
-              </section>
-              <section id="group-6">
-                <h2>外设服务</h2>
+                <button type="button" id="refresh-models">刷新可用模型</button>
                 <div class="row checkbox-inline">
                   <input id="cfg-stt-enabled" data-path="peripherals.stt.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-stt-enabled">启用入站语音转写 STT</label>
+                  <label for="cfg-stt-enabled">听懂语音消息</label>
                 </div>
                 <div class="row field">
-                  <label for="cfg-stt-url">STT Base URL</label>
+                  <label for="cfg-stt-url">STT 服务地址</label>
                   <input id="cfg-stt-url" type="url" data-path="peripherals.stt.base_url" data-default="https://api.siliconflow.cn/v1" placeholder="https://api.siliconflow.cn/v1" autocomplete="off">
                 </div>
                 <div class="row field">
@@ -501,10 +502,10 @@
                 </div>
                 <div class="row checkbox-inline">
                   <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
-                  <label for="cfg-tts-enabled">启用出站语音 TTS</label>
+                  <label for="cfg-tts-enabled">使用语音回复</label>
                 </div>
                 <div class="row field">
-                  <label for="cfg-tts-base-url">TTS Base URL</label>
+                  <label for="cfg-tts-base-url">TTS 服务地址</label>
                   <input id="cfg-tts-base-url" type="url" data-path="peripherals.tts.base_url" data-default="https://api.fish.audio">
                 </div>
                 <div class="row field">
@@ -537,10 +538,10 @@
                 </div>
                 <div class="row checkbox-inline">
                   <input id="cfg-emb-enabled" data-path="peripherals.embedding.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-emb-enabled">启用记忆向量化 Embedding</label>
+                  <label for="cfg-emb-enabled">按意思查找记忆和表情</label>
                 </div>
                 <div class="row field">
-                  <label for="cfg-emb-url">Embedding Base URL</label>
+                  <label for="cfg-emb-url">Embedding 服务地址</label>
                   <input id="cfg-emb-url" type="url" data-path="peripherals.embedding.base_url" data-default="https://dashscope.aliyuncs.com/compatible-mode/v1" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off">
                 </div>
                 <div class="row field">
