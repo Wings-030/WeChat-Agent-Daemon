@@ -105,3 +105,44 @@ func TestFrequentStickersWindowsAndThresholds(t *testing.T) {
 		t.Fatal(err, why, len(src))
 	}
 }
+
+func TestPruneStickerHitsInactiveAccounts(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now()
+	for _, a := range []string{"short", "default"} {
+		p, err := db.StickerSettings(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a == "short" {
+			p.Days = 1
+			if err = db.SetStickerSettings(ctx, a, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := db.CountSticker(ctx, StickerHit{Account: a, Message: "m", At: now.Unix()}, p); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, days := range []int{1, 2, 7, 8} {
+		want := 2
+		if days > 1 {
+			want--
+		}
+		if days > 7 {
+			want--
+		}
+		if err = db.PruneStickerHits(ctx, now.AddDate(0, 0, days)); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err = db.db.QueryRow("SELECT count(*) FROM sticker_hits").Scan(&n); err != nil || n != want {
+			t.Fatal(n, err)
+		}
+	}
+}

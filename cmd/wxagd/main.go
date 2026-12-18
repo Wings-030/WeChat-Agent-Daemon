@@ -369,8 +369,12 @@ func run() error {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
-			if err := coreStore.PruneInbox(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			now := time.Now()
+			if err := coreStore.PruneInbox(ctx, now); err != nil && ctx.Err() == nil {
 				logger.Warn("prune inbox", "error", err)
+			}
+			if err := coreStore.PruneStickerHits(ctx, now); err != nil && ctx.Err() == nil {
+				logger.Warn("prune sticker hits", "error", err)
 			}
 			select {
 			case <-ctx.Done():

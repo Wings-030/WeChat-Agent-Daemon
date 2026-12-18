@@ -83,10 +83,6 @@ func (s *Store) CountSticker(ctx context.Context, h StickerHit, p StickerSetting
 	if h.At < cutoff || h.At > time.Now().Unix()+60 {
 		return false, nil
 	}
-	_, err := s.db.ExecContext(ctx, "DELETE FROM sticker_hits WHERE account=? AND at<?", h.Account, cutoff)
-	if err != nil {
-		return false, err
-	}
 	res, e := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_hits SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS
  (SELECT 1 FROM chat_logs WHERE channel='native' AND account_id=? AND message_id=? AND recalled=1)`, h.Account, h.Message, h.Chat, h.Asset, h.Hash, h.Content, h.At, h.Account, h.Message)
 	if e != nil {
@@ -148,4 +144,35 @@ func (s *Store) CollectionHistory(ctx context.Context, a string) ([]map[string]s
 		out = append(out, map[string]string{"id": id, "reason": reason, "key": key, "state": state})
 	}
 	return out, rows.Err()
+}
+
+// PruneStickerHits also covers inactive accounts and disabled collection.
+func (s *Store) PruneStickerHits(ctx context.Context, now time.Time) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT account FROM sticker_hits")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var accounts []string
+	for rows.Next() {
+		var account string
+		if err = rows.Scan(&account); err != nil {
+			return err
+		}
+		accounts = append(accounts, account)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, account := range accounts {
+		p, err := s.StickerSettings(ctx, account)
+		if err != nil {
+			return err
+		}
+		cutoff := now.AddDate(0, 0, -p.Days).Unix()
+		if _, err = s.db.ExecContext(ctx, "DELETE FROM sticker_hits WHERE account=? AND at<?", account, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
 }
