@@ -92,9 +92,9 @@
               <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID" required pattern=".*\S.*"></label>
             </div>
             <div class="stack">
-              <h2>发言内容</h2>
+              <div class="actions"><h2>发言内容</h2><button class="chip" type="button" id="manage-presets">管理预设</button></div>
               <label>给 Agent 的提示词<textarea id="proactive-prompt" rows="6" placeholder="希望 Agent 和对方聊些什么？" required></textarea></label>
-              <div class="actions">
+              <div class="actions" id="preset-list">
                 <button class="chip" type="button" data-preset="自然地打个早安招呼，关心一下今天的状态。">早安问候</button>
                 <button class="chip" type="button" data-preset="结合最近聊过的话题，用轻松自然的口吻主动搭句话。">日常暖场</button>
                 <button class="chip" type="button" data-preset="提醒对方注意休息喝水，语气简短自然。">贴心提醒</button>
@@ -219,6 +219,14 @@
                 <div class="row field">
                   <label for="cfg-persona-prompt">全局人格系统提示词</label>
                   <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
+                </div>
+                <div class="row field">
+                  <label for="cfg-presets">主动发言预设</label>
+                  <textarea id="cfg-presets" rows="4" data-pairs data-path="pipeline.presets" data-default="" placeholder="早安问候 = 自然地打个招呼"></textarea>
+                </div>
+                <div class="row field">
+                  <label for="cfg-commands">自定义快捷指令</label>
+                  <textarea id="cfg-commands" rows="4" data-pairs data-path="pipeline.commands" data-default="" placeholder="/hours = 工作日 09:00–18:00"></textarea>
                 </div>
               </section>
               <section id="group-1">
