@@ -153,6 +153,20 @@
     effSel.onchange = () => onChange?.(effSel.value);
   }
 
+  function modelPicker(selectedID, onChange, disabled = false) {
+    const wrap = document.createElement("div");
+    wrap.className = "model-picker";
+    const family = document.createElement("select");
+    family.className = "model-family";
+    family.setAttribute("aria-label", "识图模型");
+    const effort = document.createElement("select");
+    effort.className = "model-effort";
+    effort.setAttribute("aria-label", "推理档位");
+    wrap.append(family, effort);
+    syncModelPicker(wrap, selectedID, onChange, disabled);
+    return wrap;
+  }
+
   function chatNameByID(id) {
     const found = cachedChats.find(c => c.channel === "native" && c.chatId === id);
     return found && found.name && found.name !== id ? `${found.name} (${id})` : id;
@@ -247,7 +261,7 @@
   }
 
   const nativePanel = window.nativePanel({
-    post: adminPost, node, toast: showToast,
+    post: adminPost, node, toast: showToast, modelPicker,
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
