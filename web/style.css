@@ -222,3 +222,11 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { transition: none !important; animation: none !important; }
 }
+
+#memory-form { display: flex; gap: 10px; margin: 24px 0; }
+#memory-query { min-width: 0; flex: 1; }
+#memory-list article { padding: 18px 0; border-top: 1px solid var(--line); }
+#memory-list small { display: block; color: var(--dim); }
+#memory-list p { white-space: pre-wrap; margin: 8px 0; font-size: 16px; }
+#tab-memory { overflow-wrap: anywhere; }
+@media (max-width: 540px) { aside nav { flex-wrap: wrap; } aside nav .tab { width: 50%; } }

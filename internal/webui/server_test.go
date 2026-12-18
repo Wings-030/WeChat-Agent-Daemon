@@ -201,6 +201,25 @@ webui:
 	}
 	resp.Body.Close()
 
+	a := memory.Audience{Person: "stranger", Window: "dm", Source: "1"}
+	if _, err := mem.Remember(ctx, a, "private-body"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		client *http.Client
+		body   string
+		code   int
+	}{{http.DefaultClient, "{}", 401}, {client, `{"person":"stranger"}`, 400}, {client, "{}", 200}} {
+		resp, err = tc.client.Post(srv.BaseURL()+"/api/memory", "application/json", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.code || strings.Contains(string(data), "private-body") {
+			t.Fatal(resp.StatusCode, string(data))
+		}
+	}
 	// 4. GET /api/config must NEVER leak raw secrets.
 	resp, err = client.Get(srv.BaseURL() + "/api/config")
 	if err != nil || resp.StatusCode != http.StatusOK {
