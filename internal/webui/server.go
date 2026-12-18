@@ -422,6 +422,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":         s.version,
+		"preview":         s.previewNative != nil,
 		"engine":          cfg.Runtime.DefaultEngine,
 		"paused":          paused,
 		"nativeEnabled":   nativeEnabled,

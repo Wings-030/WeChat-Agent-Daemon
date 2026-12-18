@@ -16,7 +16,7 @@
     <form id="login-form">
       <small>WXAGD / ADMIN</small>
       <h1>登录控制台</h1>
-      <label>管理员令牌<input id="login-token" type="password" autocomplete="current-password" required></label>
+      <label>管理员令牌（由部署者提供，请勿输入微信密码）<input id="login-token" type="password" autocomplete="current-password" required></label>
       <p id="login-error" role="alert" class="error hidden"></p>
       <button class="primary">登录 <span aria-hidden="true">→</span></button>
     </form>
@@ -47,9 +47,39 @@
         <span id="badge-status" class="badge">连接中</span>
         <button id="btn-toggle-pause" disabled>紧急暂停</button>
       </div>
+      <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
       <p id="health-alert" class="error" role="status" hidden></p>
       <section id="tab-overview" class="tab-panel">
         <header class="heading"><div><small>01 / Overview</small><h1>系统总览</h1></div><button id="refresh">↻　刷新状态</button></header>
+        <div class="section-title"><h2>微信渠道</h2><small id="connected">—</small></div>
+        <article class="channel">
+          <div><h3>微信 · 好友和群聊</h3></div>
+          <div><span id="native-status-badge" class="badge">—</span><p id="native-status-detail"></p></div>
+          <div class="actions">
+            <button id="btn-native-connect" disabled>尝试重连</button>
+            <button id="btn-native-qr" disabled>扫码登录</button>
+          </div>
+        </article>
+        <article class="channel">
+          <div><h3>Weixin OC · 仅本人私聊</h3></div>
+          <div><span id="weixinoc-status-badge" class="badge">—</span><p id="weixinoc-status-detail"></p></div>
+          <div class="actions">
+            <button id="btn-weixinoc-toggle" disabled>启用渠道</button>
+            <button id="btn-weixinoc-qr" >扫码登录</button>
+          </div>
+        </article>
+
+        <div class="section-title"><h2>回复范围</h2><button id="edit-scope">修改范围</button></div>
+        <p id="saved-scope">正在读取…</p>
+        <small>紧急暂停会停止自动回复、领取定时任务和记忆整理。手动发送仍可能发往微信。</small>
+        <div class="section-title"><h2>Agent 服务</h2><small id="updated"></small></div>
+        <p id="ai-health"></p>
+        <dl class="runtime">
+          <div><dt>引擎</dt><dd id="stat-engine">—</dd></div>
+          <div><dt>默认模型</dt><dd id="model">—</dd></div>
+        </dl>
+        <details><summary>运行信息和额度详情</summary>
+        <p>同时处理的对话数上限 <span id="concurrency">—</span></p>
         <dl class="metrics">
           <div><dt>运行时长</dt><dd id="stat-uptime">—</dd></div>
           <div><dt>会话映射</dt><dd id="stat-sessions">—</dd></div>
@@ -62,29 +92,7 @@
           <div><dt>进行中 / 平均耗时</dt><dd id="agy-active">—</dd></div>
           <div><dt>已报告 Token</dt><dd id="agy-tokens">—</dd></div>
         </dl>
-        <div class="section-title"><h2>微信渠道</h2><small id="connected">—</small></div>
-        <article class="channel">
-          <div><h3>WeChat Native</h3><code>agent-wechat-native</code></div>
-          <div><span id="native-status-badge" class="badge">—</span><p id="native-status-detail"></p></div>
-          <div class="actions">
-            <button id="btn-native-connect" disabled>尝试重连</button>
-            <button id="btn-native-qr" disabled>扫码登录</button>
-          </div>
-        </article>
-        <article class="channel">
-          <div><h3>Weixin OC</h3><code>weixin_oc</code></div>
-          <div><span id="weixinoc-status-badge" class="badge">—</span><p id="weixinoc-status-detail"></p></div>
-          <div class="actions">
-            <button id="btn-weixinoc-toggle" disabled>启用渠道</button>
-            <button id="btn-weixinoc-qr" >扫码登录</button>
-          </div>
-        </article>
-        <div class="section-title"><h2>运行环境</h2><small id="updated"></small></div>
-        <dl class="runtime">
-          <div><dt>Agent 引擎</dt><dd id="stat-engine">—</dd></div>
-          <div><dt>默认模型</dt><dd id="model">—</dd></div>
-          <div><dt>同时处理的对话数</dt><dd id="concurrency">—</dd></div>
-        </dl>
+        </details>
       </section>
       <section id="tab-proactive" class="tab-panel hidden">
         <header class="heading"><div><small>02 / Compose</small><h1>发消息</h1></div></header>

@@ -430,12 +430,16 @@
     $("quota-groups").replaceChildren(...groups.values());
   }
 
+  $("edit-scope").onclick = () => { openTab("config"); selectGroup(2); };
   async function loadOverview() {
     const request = ++overviewRequest;
     try {
       const data = await api("/api/overview");
       if (request !== overviewRequest) return;
       currentOverview = data;
+      $("demo-mode").hidden = !data.preview;
+      const m=data.monitor||{};
+      $("ai-health").textContent=!m.Sampled||m.Stale?"暂时无法确认最新额度":(m.Buckets||[]).filter(b=>b.Window==="5h").map(b=>b.Group+" · "+Math.round(b.Remaining*100)+"%").join("　") || "已获取用量 · 展开查看详情";
       $("health-alert").textContent = (data.alerts || []).join(" · ");
       $("health-alert").hidden = !data.alerts?.length;
       renderQuota(data.monitor || {});
@@ -446,7 +450,7 @@
       $("stat-engine").textContent = data.engine === "agy" ? "Antigravity" : data.engine;
       $("stat-sessions").textContent = data.activeSessions.toLocaleString();
       $("stat-memories").textContent = data.memoryCount.toLocaleString();
-      $("badge-status").textContent = data.paused ? "自动回复已暂停" : "运行中";
+      $("badge-status").textContent = data.paused ? "自动回复已暂停" : "自动回复已开启";
       $("badge-status").className = data.paused ? "badge badge-danger" : "badge badge-ok";
       $("btn-toggle-pause").textContent = data.paused ? "恢复自动回复" : "紧急暂停";
       $("btn-toggle-pause").disabled = false;
@@ -1028,8 +1032,6 @@
   }
   function taskCronLabel(expr) {
     if (!expr) return "单次";
-    const preset = [...$("task-cron-preset").options].find(o => o.value === expr && o.value !== "__custom__");
-    if (preset) return preset.textContent.trim();
     const parts = expr.trim().split(/\s+/), weekdays = ["日","一","二","三","四","五","六"];
     if (parts.length !== 5) return "自定义周期（" + expr + "）";
     const [minute, hour, day, month, weekday] = parts, isNum = s => /^\d+$/.test(s);
@@ -1856,6 +1858,9 @@
     if (access.group_mode === "disabled") access.group_scope = "disabled";
     if (access.group_mode === "probability") access.probability_reply.enabled = true;
     access.probability_reply.probability = Number((access.probability_reply.probability * 100).toPrecision(12));
+    $("saved-scope").textContent = "私聊 · "+(access.dm_mode==="open"?"所有好友":access.dm_mode==="disabled"?"仅管理员":"管理员和 "+(access.dm_whitelist||[]).length+" 位好友")+
+      "　群聊 · "+(access.group_scope==="disabled"?"关闭":access.group_scope==="all"?"所有群":"仅 "+(access.group_whitelist||[]).length+" 个指定群")+
+      "　主动接话 · "+(access.group_scope!=="disabled"&&access.probability_reply.enabled?"开启":"关闭");
     renderPresets(config.pipeline.presets);
     if ($("preset-editor").hidden) assign($("cfg-presets"),config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;
