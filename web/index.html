@@ -354,6 +354,16 @@
                   <input id="cfg-dm-whitelist" data-path="access.dm_whitelist" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_a, wxid_b">
                 </div>
                 <div class="row field">
+                  <label for="cfg-group-reply">群聊回复方式 · 仅影响出站首条文字，不改变唤醒条件</label>
+                  <select id="cfg-group-reply" data-path="access.group_reply" data-default="quote">
+                    <option value="quote">引用原消息</option><option value="mention">@ 发言者</option>
+                  </select>
+                </div>
+                <div class="row field">
+                  <label for="cfg-group-replies">单群回复方式 · 移除后继承全局</label>
+                  <textarea id="cfg-group-replies" hidden data-pairs data-kv-key="群 ID（以 @chatroom 结尾）" data-kv-add="添加群设置" data-path="access.group_replies" data-default=""></textarea>
+                </div>
+                <div class="row field">
                   <label for="cfg-group-mode">群聊触发模式</label>
                   <select id="cfg-group-mode" data-path="access.group_mode" data-default="mention_or_prefix">
                     <option value="mention_or_prefix">@ 或前缀唤醒</option>

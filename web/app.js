@@ -1402,8 +1402,13 @@
       keyIn.placeholder = field.dataset.kvKey || "名称";
       keyIn.disabled = field.disabled;
       keyIn.oninput = syncField;
-      const valIn = node("input", "", "kv-val");
-      valIn.type = "text";
+      const groupMode = field.id === "cfg-group-replies";
+      const valIn = node(groupMode ? "select" : "input", "", "kv-val");
+      if (groupMode) {
+        valIn.add(new Option("引用原消息","quote"));
+        valIn.add(new Option("@ 发言者","mention"));
+        v ||= "quote";
+      } else valIn.type = "text";
       valIn.value = v;
       valIn.placeholder = field.dataset.kvVal || "内容";
       valIn.disabled = field.disabled;

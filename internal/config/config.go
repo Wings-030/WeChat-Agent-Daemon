@@ -177,6 +177,8 @@ type AccessConfig struct {
 	ChaseBot         map[string][]string    `yaml:"chase_bot"`
 	DMMode           string                 `yaml:"dm_mode"`
 	DMWhitelist      []string               `yaml:"dm_whitelist"`
+	GroupReply       string                 `yaml:"group_reply"`
+	GroupReplies     map[string]string      `yaml:"group_replies"`
 	GroupMode        string                 `yaml:"group_mode"`
 	GroupWhitelist   []string               `yaml:"group_whitelist"`
 	WakePrefixes     []string               `yaml:"wake_prefixes"`
@@ -296,8 +298,8 @@ func Default() *Config {
 			ImageGenRateLimitPerHour: 6,
 		},
 		Access: AccessConfig{
-			DMMode:    "whitelist",
-			GroupMode: "mention_or_prefix",
+			DMMode:     "whitelist",
+			GroupReply: "quote", GroupReplies: map[string]string{}, GroupMode: "mention_or_prefix",
 			ProbabilityReply: ProbabilityReplyConfig{
 				Enabled:     false,
 				Probability: 0.15,
@@ -558,6 +560,14 @@ func (c *Config) Validate() error {
 	case "whitelist", "open", "disabled":
 	default:
 		errs = append(errs, fmt.Errorf("access.dm_mode %q must be one of whitelist, open, disabled", c.Access.DMMode))
+	}
+	if c.Access.GroupReply != "quote" && c.Access.GroupReply != "mention" {
+		errs = append(errs, errors.New("access.group_reply must be quote or mention"))
+	}
+	for group, mode := range c.Access.GroupReplies {
+		if !strings.HasSuffix(group, "@chatroom") || strings.TrimSpace(group) != group || mode != "quote" && mode != "mention" {
+			errs = append(errs, errors.New("access.group_replies requires group IDs and quote or mention"))
+		}
 	}
 	switch c.Access.GroupMode {
 	case "mention_or_prefix", "probability", "disabled":

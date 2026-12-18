@@ -144,7 +144,7 @@ func (e *Engine) SetPaused(v bool) {
 	e.paused.Store(v)
 }
 
-func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid func() bool) {
+func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid func() bool, hooks mcp.TurnHooks) {
 	spec.Valid = valid
 	if e.mcpSrv == nil {
 		return
@@ -153,7 +153,7 @@ func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid
 	if e.channels != nil {
 		caps = e.channels.Capabilities(spec.Channel)
 	}
-	e.mcpSrv.AttachTurn(ctx, spec, caps)
+	e.mcpSrv.AttachTurn(ctx, spec, caps, hooks)
 }
 
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
@@ -258,7 +258,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, profile),
 		MediaSandboxDir: sandboxDir,
 	}
-	e.bindTools(ctx, &spec, valid)
+	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{})
 
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
@@ -706,7 +706,12 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, memProfile, batch.Profile),
 		MediaSandboxDir: sandboxDir,
 	}
-	e.bindTools(ctx, &spec, valid)
+	mode := cfg.Access.GroupReply
+	if override := cfg.Access.GroupReplies[batch.ChatID]; override != "" {
+		mode = override
+	}
+	reply := e.groupReply(*batch, mode, valid)
+	e.bindTools(ctx, &spec, valid, mcp.TurnHooks{Text: reply})
 
 	// Agent tools can send messages during RunTurn, before a text reply exists.
 	if !valid() {
@@ -792,10 +797,13 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		if !valid() {
 			return
 		}
-		if sendErr := sendText(ctx, ch, mcp.SendTextRequest{
-			ChatID: batch.ChatID,
-			Text:   bubble,
-		}); sendErr != nil {
+		var sendErr error
+		if reply != nil {
+			_, sendErr = reply(ctx, bubble)
+		} else {
+			sendErr = sendText(ctx, ch, mcp.SendTextRequest{ChatID: batch.ChatID, Text: bubble})
+		}
+		if sendErr != nil {
 			e.logger.Error("outbound bubble send failed; stopping without blind retry",
 				"channel", batch.Channel, "chat_id", batch.ChatID, "bubble_index", i, "error", sendErr)
 			return
