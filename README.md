@@ -1,15 +1,12 @@
 # WeChat-Agent-Daemon
 
-基于 Go 自研的个人微信 Agent 守护进程：统一接入 `agent-wechat-native` 与 `weixin_oc` 双微信渠道，以 `agy` / `codex` / `claude` 等 Agent CLI 作为对话与工具执行引擎，内置自研 SQLite 长期记忆、STT/TTS 语音能力、持久化定时调度器与中文管理 WebUI。
+`wxagd` 是单管理员自托管的微信助手。Go 守护进程统一接入 Native 和 Weixin OC，通过 Antigravity CLI（`agy`）处理对话，使用 SQLite 保存会话、长期记忆和定时任务。
 
-> **阶段 4.5 已验收通过**（2026-12-18）　阶段 5、阶段 6 代码已完成，待实机验收。[查看阶段记录](docs/roadmap.md)。
+**阶段 0–6（含 4.5）已验收。** [开发路线图](docs/roadmap.md) · [需求规格](docs/requirements.md) · [记忆架构](docs/memory-architecture.md) · [协议契约](docs/contracts.md)
 
-## 文档
+## 本地预览
 
-- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.5）
-- 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
-- [统一身份与长期记忆设计](docs/memory-architecture.md)（阶段 4.5，已验收）
-- 外部协议契约：[docs/contracts.md](docs/contracts.md)
+运行 `go run ./cmd/wxagd -preview`，在浏览器打开 `http://127.0.0.1:8765`，使用预览令牌 `preview-admin-token` 登录。预览使用隔离的示例数据。可通过 `-preview-addr` 和 `-preview-token` 修改监听地址和令牌。
 
 ## 首次部署
 
@@ -21,9 +18,10 @@
 
 ## 管理控制台
 
-控制台采用原生 HTML、CSS 和 JavaScript，通过 Go Embed 随守护进程分发。修改前端资源后需要重新编译并替换二进制文件。外观可跟随系统或手动切换深浅色，偏好保存在当前浏览器。
+WebUI 随 Go 二进制分发，修改 `web/` 后需重新编译。总览显示渠道状态、agy 共享额度和模型档位。管理页提供流水审计、定时任务、备份恢复与告警。
 
-- **系统总览**显示运行时长、会话映射、长期记忆和双渠道状态。页面可见时约每 15 秒刷新状态，也可手动刷新。顶部可暂停或恢复自动回复。保存其他配置不会改变暂停状态。重启时读取 `daemon.paused`。
+- **记忆中心**支持按联系人和群聊查看、导出记忆，并通过交互式星图浏览关联。聊天回复仍按接收方权限检索。
+- **运维**默认关闭定时备份和空闲复盘。可分别设置 `daemon.backup_interval` 和 `pipeline.idle_review`。
 - **主动发言**支持选择已有会话或手动输入会话 ID。提交前请核对渠道与接收方。暂停自动回复后，手动发言仍可发送。
 - **系统配置**支持搜索中文名称或配置字段、单项恢复默认值和批量放弃修改。切换分区会保留未保存的修改。密钥留空保留原值。全局并发上限保存后生效，已开始的回合继续执行。
 - **Weixin OC** 仅用于管理员私聊。在总览扫码后自动绑定扫码者，重新扫码会替换原绑定。旧配置若未记录身份或存在多个 ID，请重新扫码一次。无需手动填写管理员 ID。
@@ -62,53 +60,6 @@ Native 另支持查询 Saved 表情、已添加的表情包、准备图片或 GI
 - 发现事实冲突时，Agent 可通过 `memory_save` 的 `conflicts_with` 标记待确认事实。系统暂停常规召回。本人发送「更正为：新内容」后，Agent 可用 `replaces` 指定当前记忆 ID，提交与确认文本一致的内容。更正必须保持原有受众。查询过去的版本使用 `memory_search` 的 `history_only`。
 - 先核对记忆 ID 和删除范围。发送 `/forget <记忆ID>` 直接执行本地遗忘，无需调用模型。此操作会删除该事实的全部版本、争议记录及同一来源消息产生的其他事实。只有原发言者在具有写权限的窗口可以操作。MCP 工具另需收到本人发送的「遗忘：记忆ID」。
 - 相关窗口在下次使用前清理会话缓存并隔离旧历史。此操作不会撤回已发消息，也不会物理删除聊天流水和既有备份。恢复旧备份前必须另行保留和核对遗忘记录。
-
-## 当前进度
-
-- **阶段 0（已完成）**：已冻结 `agy acp --stdio`、`agent-wechat-native` v4.10.1 与 `weixin_oc` 协议契约（见 [docs/contracts.md](docs/contracts.md)）。
-- **阶段 1（已完成）**：已完成脱敏日志（`internal/logging`）、配置校验与热重载（`internal/config`）、核心 SQLite 存储（`internal/store`）、作用域隔离混合记忆库（`internal/memory`）、守护进程入口（`cmd/wxagd`）、配置模板与 Linux 静态编译脚本。
-- **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
-- **阶段 3（已完成，待实流验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与紧急暂停网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
-- **阶段 4（代码已完成，待 `sgroot` 实流验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
-- **阶段 4.5（已验收）**　按人物身份管理跨私聊、跨群记忆与关系。管理员 Native 和 OC 共享获准的长期记忆，各自保留独立 Agent 会话。写入时分级，按轮次或消息数整理，支持更正和遗忘。记忆中心可查询全局公开记录，核验 `admins.memory_owner` 双端绑定后可查看本人授权记录，新增、更正和遗忘本人 L4 私密记忆。新增时可设置到期时间或长期保留。遗忘会清除版本链、同来源记录及通过 `derived_from` 关联的摘要。
-- **阶段 5（代码完成，待实机验收）**　实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
-
-- **阶段 6（代码已完成，待验收）**　系统总览展示 agy 共享额度、重置时间和调用统计。新增「05 流水与审计」「06 定时任务」「07 运维」三个独立栏目。支持会话模型档位、快捷指令、主动发言预设、记忆授权与导出、双端身份管理、空闲复盘、备份恢复和告警。详见[阶段 6 实现与验收清单](docs/roadmap.md#stage-6)。
-
-## 目录规划
-
-```text
-WeChat-Agent-Daemon/
-├── cmd/
-│   └── wxagd/                  # 主守护进程入口
-├── configs/
-│   └── config.example.yaml     # 主配置模板
-├── docs/
-│   ├── requirements.md         # 需求规格方案（v1.5）
-│   ├── roadmap.md              # 阶段开发路线图
-│   ├── memory-architecture.md  # 阶段 4.5 记忆系统设计
-│   └── contracts.md            # 外部协议契约（阶段 0 定案）
-├── internal/
-│   ├── channel/
-│   │   ├── native/             # agent-wechat-native v4 渠道适配器
-│   │   └── weixinoc/           # weixin_oc (ilinkai) 渠道适配器
-│   ├── config/                 # 配置加载、校验与热重载
-│   ├── logging/                # 结构化日志与敏感信息脱敏
-│   ├── mcp/                    # 本地 MCP Server（微信/记忆/语音/表情/定时工具）
-│   ├── media/                  # STT / TTS 外设适配与入站媒体沙箱
-│   ├── memory/                 # 自研 SQLite 长期记忆（Profile + FTS5 + 内存向量）
-│   ├── pipeline/               # 白名单、群唤醒/概率插话、防抖、拟人化输出
-│   ├── runtime/
-│   │   ├── agy/                # Antigravity CLI 适配器（独立数据目录隔离）
-│   │   ├── codex/              # Codex CLI 适配器（阶段 7）
-│   │   └── claude/             # Claude CLI 适配器（阶段 7）
-│   ├── scheduler/              # SQLite 持久化定时调度器
-│   ├── store/                  # 核心 SQLite 存储（收件箱、游标、去重、会话映射、流水、审计）
-│   └── webui/                  # 管理员 WebUI HTTP 服务与静态资源内嵌
-├── scripts/
-│   └── build-linux.ps1         # Windows → Linux amd64 静态交叉编译脚本
-└── web/                        # WebUI 前端资源
-```
 
 ## 构建与校验
 
