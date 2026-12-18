@@ -44,7 +44,7 @@ func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc1/connect":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "op-1", "status": "succeeded"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "op-1", "state": "succeeded"})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/events":
 			// Return one image message in catch-up pagination.
@@ -82,21 +82,20 @@ func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/messages/m-img-1":
 			selfTrue := true
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":         "m-img-1",
-				"threadId":   "group1@chatroom",
-				"direction":  "incoming",
-				"senderId":   "wxid_alice",
-				"senderName": "Alice",
-				"type":       3,
-				"text":       "",
-				"mentions":   map[string]any{"self": &selfTrue},
-				"quote":      map[string]any{"messageId": "q-1", "state": "recalled", "embeddedText": "should-be-dropped"},
+				"id":        "m-img-1",
+				"threadId":  "group1@chatroom",
+				"direction": "incoming",
+				"senderId":  "wxid_alice",
+				"type":      3,
+				"body":      "",
+				"mentions":  map[string]any{"self": &selfTrue},
+				"quote":     map[string]any{"messageId": "q-1", "state": "recalled", "embeddedText": "should-be-dropped"},
 			})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc1/messages/m-img-1/media":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{"assetId": "asset-1", "cached": true, "mimeType": "image/png", "filename": "pic.png"},
+					{"id": "asset-1", "kind": "image", "variant": "standard", "state": "available", "contentType": "image/png", "filename": "pic.png"},
 				},
 			})
 
@@ -125,7 +124,7 @@ func TestNativeCatchUpSSEMediaSendAndCursorPersistence(t *testing.T) {
 			seenSendBodies = append(seenSendBodies, body)
 			mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "send-1", "status": "accepted"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "send-1", "state": "accepted"})
 
 		default:
 			http.NotFound(w, r)
@@ -352,4 +351,124 @@ func TestNativeVoiceUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestDownloadMessageMediaUsesUpstreamAssetContract(t *testing.T) {
+	t.Run("available asset is fetched without transfer", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/accounts/acc/messages/m1/media":
+				_, _ = io.WriteString(w, `{"items":[
+					{"id":"thumb-1","kind":"image","variant":"thumbnail","state":"pending"},
+					{"id":"std-1","kind":"image","variant":"standard","state":"available","contentType":"image/png","filename":"pic.png"}
+				]}`)
+			case "/v1/accounts/acc/media/std-1/content":
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = io.WriteString(w, "png-bytes")
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		sb, err := media.NewSandbox(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, Token: "tok", AccountID: "acc"}, Sandbox: sb})
+		att := a.downloadMessageMedia(t.Context(), "m1", "chat", channel.KindImage, 0)
+		if att.DownloadErr != "" || att.LocalPath == "" {
+			t.Fatalf("download failed: %+v", att)
+		}
+		if att.MimeType != "image/png" || att.Filename != "pic.png" {
+			t.Fatalf("asset metadata not mapped: %+v", att)
+		}
+		data, err := os.ReadFile(att.LocalPath)
+		if err != nil || string(data) != "png-bytes" {
+			t.Fatalf("unexpected downloaded bytes: %q err=%v", data, err)
+		}
+	})
+
+	t.Run("pending asset is transferred and polled by state", func(t *testing.T) {
+		var (
+			mu          sync.Mutex
+			transfers   int
+			polls       int
+			transferReq map[string]any
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc/messages/m1/media":
+				_, _ = io.WriteString(w, `{"items":[{"id":"asset-1","kind":"image","variant":"original","state":"pending","contentType":null}]}`)
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc/messages/m1/media-transfers":
+				mu.Lock()
+				transfers++
+				_ = json.NewDecoder(r.Body).Decode(&transferReq)
+				mu.Unlock()
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"id":"job-1","accountId":"acc","kind":"download","state":"queued","phase":"queued"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc/media-jobs/job-1":
+				mu.Lock()
+				polls++
+				n := polls
+				mu.Unlock()
+				if n == 1 {
+					_, _ = io.WriteString(w, `{"id":"job-1","state":"running","reason":null}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"job-1","state":"available","reason":null}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc/media/asset-1/content":
+				w.Header().Set("Content-Type", "image/jpeg")
+				_, _ = io.WriteString(w, "fresh-jpg")
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		sb, err := media.NewSandbox(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, Token: "tok", AccountID: "acc"}, Sandbox: sb})
+		att := a.downloadMessageMedia(t.Context(), "m1", "chat", channel.KindImage, 0)
+		if att.DownloadErr != "" || att.LocalPath == "" {
+			t.Fatalf("download failed: %+v", att)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if transfers != 1 || polls != 2 {
+			t.Fatalf("transfers=%d polls=%d", transfers, polls)
+		}
+		if transferReq["messageId"] != "m1" || transferReq["assetId"] != "asset-1" || transferReq["quality"] != "best" {
+			t.Fatalf("unexpected transfer request: %v", transferReq)
+		}
+	})
+
+	t.Run("failed job reports upstream reason", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc/messages/m1/media":
+				_, _ = io.WriteString(w, `{"items":[{"id":"asset-2","kind":"file","variant":"original","state":"pending"}]}`)
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/accounts/acc/messages/m1/media-transfers":
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"id":"job-2","state":"queued"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/accounts/acc/media-jobs/job-2":
+				_, _ = io.WriteString(w, `{"id":"job-2","state":"failed","reason":"media_expired"}`)
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		sb, err := media.NewSandbox(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, Token: "tok", AccountID: "acc"}, Sandbox: sb})
+		att := a.downloadMessageMedia(t.Context(), "m1", "chat", channel.KindFile, 0)
+		if att.DownloadErr == "" || !strings.Contains(att.DownloadErr, "media_expired") {
+			t.Fatalf("expected failure reason, got %+v", att)
+		}
+	})
 }

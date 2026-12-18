@@ -1048,43 +1048,25 @@ func (a *Adapter) downloadMessageMedia(ctx context.Context, messageID, chatID st
 	}
 
 	var assetsResp struct {
-		Items []struct {
-			ID       string `json:"id"`
-			AssetID  string `json:"assetId"`
-			Cached   bool   `json:"cached"`
-			Status   string `json:"status"`
-			MimeType string `json:"mimeType"`
-			Filename string `json:"filename"`
-		} `json:"items"`
+		Items []mediaAsset `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &assetsResp); err != nil || len(assetsResp.Items) == 0 {
+	if err := json.Unmarshal(raw, &assetsResp); err != nil {
 		// Also try top-level JSON array shape.
-		var arr []struct {
-			ID       string `json:"id"`
-			AssetID  string `json:"assetId"`
-			Cached   bool   `json:"cached"`
-			Status   string `json:"status"`
-			MimeType string `json:"mimeType"`
-			Filename string `json:"filename"`
-		}
-		if json.Unmarshal(raw, &arr) == nil && len(arr) > 0 {
+		var arr []mediaAsset
+		if json.Unmarshal(raw, &arr) == nil {
 			assetsResp.Items = arr
 		}
 	}
-	if len(assetsResp.Items) == 0 {
+	asset, ok := preferredMediaAsset(assetsResp.Items)
+	if !ok {
 		att.DownloadErr = "no media asset found"
 		return att
 	}
-
-	asset := assetsResp.Items[0]
-	assetID := asset.AssetID
-	if assetID == "" {
-		assetID = asset.ID
-	}
-	att.MimeType = asset.MimeType
+	assetID := asset.ID
+	att.MimeType = asset.ContentType
 	att.Filename = asset.Filename
 
-	if !asset.Cached && asset.Status != "ready" && asset.Status != "cached" {
+	if asset.State != "available" {
 		if transferErr := a.triggerAndWaitMediaTransfer(ctx, messageID, assetID); transferErr != nil {
 			att.DownloadErr = transferErr.Error()
 			return att
@@ -1123,6 +1105,69 @@ func (a *Adapter) downloadMessageMedia(ctx context.Context, messageID, chatID st
 	return att
 }
 
+// mediaAsset is one attachment copy as returned by the upstream media routes.
+type mediaAsset struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Variant     string `json:"variant"`
+	State       string `json:"state"`
+	ContentType string `json:"contentType"`
+	Filename    string `json:"filename"`
+}
+
+// preferredMediaAsset picks the main copy instead of a small thumbnail, and
+// prefers a copy whose bytes are already available.
+func preferredMediaAsset(items []mediaAsset) (mediaAsset, bool) {
+	var pending *mediaAsset
+	for i := range items {
+		item := &items[i]
+		if item.ID == "" || item.Variant == "thumbnail" {
+			continue
+		}
+		if item.State == "available" {
+			return *item, true
+		}
+		if pending == nil {
+			pending = item
+		}
+	}
+	if pending != nil {
+		return *pending, true
+	}
+	for _, item := range items {
+		if item.ID != "" {
+			return item, true
+		}
+	}
+	return mediaAsset{}, false
+}
+
+// mediaJob is the subset of the upstream MediaJob needed to wait for a download.
+type mediaJob struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
+
+func (j mediaJob) done() bool {
+	switch j.State {
+	case "available", "succeeded", "completed":
+		return true
+	}
+	return false
+}
+
+func (j mediaJob) failure() error {
+	switch j.State {
+	case "failed", "cancelled", "expired", "unsupported", "needs_review", "partial":
+		if j.Reason != "" {
+			return fmt.Errorf("media transfer %s: %s", j.State, j.Reason)
+		}
+		return fmt.Errorf("media transfer %s", j.State)
+	}
+	return nil
+}
+
 func (a *Adapter) triggerAndWaitMediaTransfer(ctx context.Context, messageID, assetID string) error {
 	path := fmt.Sprintf("/v1/accounts/%s/messages/%s/media-transfers",
 		url.PathEscape(a.cfg.AccountID), url.PathEscape(messageID))
@@ -1134,15 +1179,15 @@ func (a *Adapter) triggerAndWaitMediaTransfer(ctx context.Context, messageID, as
 	if err != nil {
 		return err
 	}
-	var job struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}
+	var job mediaJob
 	if err := json.Unmarshal(raw, &job); err != nil || job.ID == "" {
+		return fmt.Errorf("native: invalid media transfer response")
+	}
+	if job.done() {
 		return nil
 	}
-	if job.Status == "succeeded" || job.Status == "completed" {
-		return nil
+	if err := job.failure(); err != nil {
+		return err
 	}
 
 	pollPath := fmt.Sprintf("/v1/accounts/%s/media-jobs/%s",
@@ -1156,18 +1201,18 @@ func (a *Adapter) triggerAndWaitMediaTransfer(ctx context.Context, messageID, as
 		if err != nil {
 			return err
 		}
-		var state struct {
-			Status string `json:"status"`
-			Error  string `json:"error"`
-		}
+		var state mediaJob
 		if err := json.Unmarshal(jRaw, &state); err != nil {
 			return err
 		}
-		switch state.Status {
-		case "succeeded", "completed":
+		if state.ID != "" && state.ID != job.ID {
+			return fmt.Errorf("native: media transfer job identity mismatch")
+		}
+		if state.done() {
 			return nil
-		case "failed", "cancelled":
-			return fmt.Errorf("media transfer %s: %s", state.Status, state.Error)
+		}
+		if err := state.failure(); err != nil {
+			return err
 		}
 	}
 	return fmt.Errorf("media transfer job %s timed out", job.ID)
