@@ -1,103 +1,70 @@
-# WeChat-Agent-Daemon
+# WeChat Agent Daemon
 
-`wxagd` 是单管理员自托管的微信助手。Go 守护进程统一接入 Native 和 Weixin OC，通过 Antigravity CLI（`agy`）处理对话，使用 SQLite 保存会话、长期记忆和定时任务。
+English · [简体中文](README.zh-CN.md)
 
-[记忆架构](docs/memory-architecture.md) · [协议契约](docs/contracts.md)
+Run an AI assistant for WeChat on your own Linux machine. It can answer questions in private chats and groups, remember preferences and send scheduled reminders. A built-in web console lets you choose who gets replies, review memories and pause the assistant.
 
-## 本地预览
+The daemon uses Antigravity CLI (`agy`) for conversations. It stores chat history, memories and tasks locally in SQLite. Prompts and relevant context go to the configured AI service. Optional speech and embedding services also receive the content they process.
 
-运行 `go run ./cmd/wxagd -preview`，在浏览器打开 `http://127.0.0.1:8765`，使用账号 `admin` 和初始密码 `wx123456` 登录。预览包含 24 位联系人、6 个群聊、14 条好友申请、32 条表情记录和 12 个定时任务。微信管理使用只读模拟数据，重启预览会重置临时库。可通过 `-preview-addr` 修改监听地址。
+## Install on Linux
 
-## 首次部署
+Use a regular account with a systemd user session, Git, Go 1.27.4 or later, `flock` and `agy` on your PATH. For group chats, you also need a running `agent-wechat-native` service. Weixin OC alone supports private messages with the linked administrator.
 
-**启用渠道后，自动回复和 WebUI 主动发言都会实际发送到微信。** 示例配置默认关闭两个渠道。
+Run these commands **inside the Linux VM**. You can use Windows just for the browser.
 
-1. 使用新数据目录和示例配置，首次启动自动建库。控制台初始账号为 `admin`，密码为 `wx123456`。建议在开放网络访问前，进入「Agent 设置 → 管理员 → 修改账号和密码」修改初始密码。
-2. 确认 Native 管理员 ID、私聊白名单和群聊规则。先确认没有其他自动回复程序在运行，再启用本服务。使用 `weixin_oc` 时，请确认同一账号没有其他客户端在轮询。
-3. 先在测试会话确认实际收发，再逐步扩大范围。需要停止自动回复时，使用 WebUI 紧急暂停或管理员私聊指令 `/pause`。
-
-## 管理控制台
-
-WebUI 随 Go 二进制分发，修改 `web/` 后需重新编译。总览显示渠道状态、agy 共享额度和模型档位。管理页提供流水审计、定时任务、备份恢复与告警。
-
-- **记忆中心**支持按联系人和群聊查看、导出记忆，并通过交互式星图浏览关联。聊天回复仍按接收方权限检索。
-- **运维**默认关闭定时备份和空闲复盘。可分别设置 `daemon.backup_interval` 和 `pipeline.idle_review`。
-- **主动发言**支持选择已有会话或手动输入会话 ID。提交前请核对渠道与接收方。暂停自动回复后，手动发言仍可发送。
-- **系统配置**支持搜索中文名称或配置字段、单项恢复默认值和批量放弃修改。切换分区会保留未保存的修改。密钥留空保留原值。全局并发上限保存后生效，已开始的回合继续执行。
-- **Weixin OC** 仅用于管理员私聊。在总览扫码后自动绑定扫码者，重新扫码会替换原绑定。旧配置若未记录身份或存在多个 ID，请重新扫码一次。无需手动填写管理员 ID。
-- **出站语音**默认关闭。在「系统配置 → 外设服务」填写 Fish Audio 密钥、默认音色 ID 并启用 TTS。Native 当前会话可使用 `wechat_send_voice(text)`。待合成文本会发送至所配置的服务，默认使用 `s3-pro`。默认每次最多 100 字，每个会话冷却 60 秒，所有会话每天共享 30 次合成额度。明确失败时改发文字，送达状态未知时不自动重发。
-- **外设服务**允许分别设置 STT 和 Embedding 的 Base URL、模型 ID 和密钥。基础地址应包含服务所需的版本路径，客户端分别追加 `/audio/transcriptions` 和 `/embeddings`。切换服务商时请同时更换密钥，留空会沿用原密钥。
-- **概率插话**可由群聊触发模式或独立开关启用。若只允许明确唤醒，请选择「@ 或前缀唤醒」并关闭概率插话开关。
-
-## 消息恢复与工具调用
-
-- 停用或换绑渠道会取消旧任务并丢弃该绑定尚未执行的消息。撤销管理员后，排队的旧权限指令将失效。已经完成的操作无法撤销。
-- `/reset` 会阻止旧消息进入新上下文，保留历史日志和长期记忆。群聊默认回看最近 30 分钟内最多 30 条入站背景消息，共 4000 字符（含时间和发言人），可在「系统配置 → 消息处理 → 群聊上下文」调整。当前提问和补充单独保留，渠道受理回复后推进读取位置。
-- 普通会话只能发送自己媒体沙箱里的文件。另允许发送本轮生成且位于当前 Agent 会话白名单目录的图片，渠道确认受理后才清理临时生成图。管理员文件不参与自动清理。
-- WebUI 改密后所有设备需重新登录。升级后旧管理令牌不再生效，尚未设置密码的实例使用初始账号密码。
-- 系统每小时清理过期去重记录和超过 7 天的已开始任务记录。未确认结果的任务不会自动重发。渠道受理仅表示请求被接受，无法证明对方已收到。
-
-- 同一个 Agent 进程在连续对话中复用 MCP 地址。每轮按当前发言者与权限临时激活工具，结束后停用。重建进程时重新绑定地址。
-- 首次启动创建数据库。Weixin OC 重新接收一条管理员消息才能取得按机器人账号隔离的回复凭据。Native 在本地事务提交后确认游标，Weixin OC 将整批消息、回复凭据与新同步位置一起提交。语音转写中断或等待合并时重启，渠道会从本账号的待处理记录继续，已保存的转写和入站流水不会重复写入。
-- 恢复仍受当前准入规则、暂停状态和事件有效期限制。媒体记录保存本地沙箱路径，文件过期后无法还原。开始执行本地指令或调用 Agent 后，发送结果可能无法确定，中断的轮次不会自动重发。升级前已经丢失的消息无法通过新收件箱补回。
-
-需要回顾早先讨论时，Agent 可用 `wechat_group_history` 按时间段或关键词翻本群的本地流水。每页默认 20 条、最多 50 条，长消息截断。只看当前账号和群，排除重置前、已撤回及标记遗忘的来源。未记录的消息无法补齐。自动附带的群聊上下文上限不限制这项按需查询。
-
-## 定时提醒与群交互
-
-管理员可在 Native 或 OC 私聊中创建、查看或取消提醒。任务绑定创建者和当前窗口。一次性任务使用带时区的 RFC3339 时间，周期任务使用服务器本地时区的五字段 Cron，例如 `30 8 * * 1-5` 表示工作日 08:30。任务存放在 `wxagd.db`。暂停期间不领取任务，恢复后将错过的多个周期合并为一次。已领取但未确认的发送不会自动重试。
-
-| 配置项 | 默认值 | 用途 |
-| --- | --- | --- |
-| `security.schedule_chats` | `[]` | 额外授权的 Native 会话 ID。仍需通过会话准入，群成员只能管理自己创建的任务。 |
-| `access.chase_bot` | `{}` | 群 ID 到发言者 ID 列表的映射，匹配后直接唤醒，仍受限流约束。 |
-| `pipeline.merge_album` | `true` | 在防抖窗口内合并同一发言者的图片。 |
-| `pipeline.read_receipt` | `never` | 设为 `on_inbound` 后，对已准入的 Native 消息按会话版本标记已读。 |
-| `pipeline.typing` | `true` | 私聊处理期间联动输入状态。 |
-
-Native 另支持查询 Saved 表情、已添加的表情包、准备图片或 GIF 表情、视频与相册、名片与网页分享、群接龙和拍一拍。消息搜索、附件下载与撤回均校验会话归属。仅可撤回本账号发出的消息。
-
-## 更正和遗忘记忆
-
-- 发现事实冲突时，Agent 可通过 `memory_save` 的 `conflicts_with` 标记待确认事实。系统暂停常规召回。本人发送「更正为：新内容」后，Agent 可用 `replaces` 指定当前记忆 ID，提交与确认文本一致的内容。更正必须保持原有受众。查询过去的版本使用 `memory_search` 的 `history_only`。
-- 先核对记忆 ID 和删除范围。发送 `/forget <记忆ID>` 直接执行本地遗忘，无需调用模型。此操作会删除该事实的全部版本、争议记录及同一来源消息产生的其他事实。只有原发言者在具有写权限的窗口可以操作。MCP 工具另需收到本人发送的「遗忘：记忆ID」。
-- 相关窗口在下次使用前清理会话缓存并隔离旧历史。此操作不会撤回已发消息，也不会物理删除聊天流水和既有备份。恢复旧备份前必须另行保留和核对遗忘记录。
-
-## 构建与校验
-
-```powershell
-# 运行单元测试
-go test ./...
-
-# 校验配置模板
-go run ./cmd/wxagd -check-config -config configs/config.example.yaml
-
-# Windows → Linux amd64 纯静态交叉编译（输出 dist/wxagd-linux-amd64）
-.\scripts\build-linux.ps1
-
-# 在目标 Linux 主机上运行单轮隔离 agy 冒烟测试（不连接微信渠道）
-./wxagd-linux-amd64 -config configs/config.yaml -smoke-prompt "你好" -smoke-profile chat_public -smoke-model gemini-4-hydrogen-low
+```bash
+git clone https://github.com/Wings-030/WeChat-Agent-Daemon.git
+cd WeChat-Agent-Daemon
+./install.sh
 ```
 
-## 微信管理与管理员私聊
+The installer builds the app, creates a [configuration](configs/config.example.yaml) and starts a user service. It enables lingering so the service starts at boot and keeps running after logout. Both WeChat connections start disabled.
 
-在「微信管理」查看联系人、申请和操作状态。管理员私聊可让 Agent 查询通讯录、查找精确微信 ID 或列出好友申请。写操作单独发一条文字，使用列表中的稳定 ID，避免重名。只按本轮最后一条消息授权，引用消息不授权。
+## First connection
 
-- `通过好友申请 <申请 ID>`
-- `添加好友 <精确微信 ID> <验证消息>`
-- `逐条转发 <来源会话 ID> <目标会话 ID> <消息 ID 以英文逗号分隔> [尾注]`
-- `合并转发 <来源会话 ID> <目标会话 ID> <消息 ID 以英文逗号分隔> [标题 | 尾注]`
+1. **Sign in to agy.** Administrator DMs and public chats use separate login directories. Run the following for each directory that needs a login. You can use the same account for both.
 
-转发按输入顺序使用同一 Native 账号下的 1 至 100 个本地消息 ID。合并时可省略标题和分隔符，单独填写尾注。请先查询消息列表并核对目标。
+```bash
+agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
+agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
+```
 
-从 OC 私聊操作时需先在记忆中心核验双端本人绑定，并在消息开头指定 `Native <账号 ID> `。结果未知时请在微信管理中查询操作记录，避免重复发送。
+2. **Open the console** at [http://127.0.0.1:8765](http://127.0.0.1:8765). From Windows, replace `user@VM_IP` with your Linux username and VM address, then leave this PowerShell window open.
 
-管理员 agy 进程沿用免确认模式，继承宿主进程的操作系统权限。部署时请核对该进程对配置文件、环境变量和 Native 管理端口的访问权限。MCP 工具授权只约束经过 MCP 的请求。
+```powershell
+ssh -N -L 8765:127.0.0.1:8765 user@VM_IP
+```
 
-## 表情回复
+3. **Change the initial password.** Sign in with `admin` / `wx123456`. Go to **Agent 设置 → 管理员** to change your credentials. Keep the console off the public internet. In **模型与服务**, choose a model and reasoning level available to your CLI account.
+4. **Choose a connection.** Set the reply scope in **回复范围** before you connect. Start with one test chat. Stop any other bot polling the same account.
 
-在「微信管理 → 表情策略」设置全局默认值，或输入 Native 会话 ID 覆盖单项设置。默认精确选择，每轮最多一张。可选语义、分类随机、完全随机或混合模式。选择其他模式后，仍可精确指定表情。设置分类白名单时，只允许符合分类的 Saved 表情。
+   - **Native** supports friends and groups. Set your own WeChat ID under **管理员**. In `~/.local/share/wxagd/current/config.yaml`, set `channels.native.base_url`, `token` and `account_id` from your Native service, then set `enabled: true`. Restart the service.
+   - **Weixin OC** supports administrator DMs only. Scan the Weixin OC QR code on **总览** to link your account.
 
-- 在表情中心同步收藏。随机模式无需识图。语义模式可用本地标注，或在「自动收藏与分析」生成描述向量。启用 Embedding 后，描述向量化和语义查询会向配置的服务提交表情描述或简短检索词。
-- Agent 自行决定是否请求表情。工具返回 `queued` 后，Go 等待本轮文字全部受理再发。空正文可单独发表情，显式 `[SKIP]` 取消待发表情。实际结果可在流水与审计中查找 `sticker_delivery`。
-- 精确与语义工具共享冷却、去重和单轮上限。冷却大于零时本轮只允许一张。未确认的发送不会自动重试。
+5. **Send `/help`** in an allowed chat. In groups, mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
+
+## Chat commands
+
+| Command | Action | Who |
+| --- | --- | --- |
+| `/help` | List available commands | Allowed users |
+| `/reset` | Start a new session in this chat | Allowed users |
+| `/forget <ID>` | Remove your memory and related records from the same source | Allowed users |
+| `/status` | Check service and channel health | Admin |
+| `/pause` | Pause automatic replies | Admin |
+| `/resume` | Resume automatic replies | Admin |
+
+## Manage the service
+
+Run scripts from the cloned repository as the installation user.
+
+| Task | Command |
+| --- | --- |
+| Check status | `systemctl --user status wxagd` |
+| Restart | `systemctl --user restart wxagd` |
+| Follow logs | `journalctl --user -u wxagd -f` |
+| Update from main | `./update.sh` |
+| Uninstall and keep data | `./uninstall.sh` |
+| Delete the installation and its backups after confirmation | `./uninstall.sh --purge` |
+
+Updates build and check the configuration before stopping the service. The installer keeps the last working installation in `~/.local/share/wxagd/previous/current` and restores it if the new service fails its startup check. Back up any data stored outside `current` separately. Uninstalling leaves your source checkout, personal agy login and user lingering in place.
