@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"testing"
 	"time"
 	"wechat-agent-daemon/internal/channel"
@@ -100,5 +101,32 @@ func TestLocalShortcuts(t *testing.T) {
 	c.Pipeline.Commands["/reset"] = "blocked"
 	if c.Validate() == nil {
 		t.Fatal("override")
+	}
+}
+
+func TestLiveLimitAndChatModels(t *testing.T) {
+	c := config.Default()
+	c.Runtime.Agy.ChatModels = map[string]string{"native:alice": "gemini-4-neon-low"}
+	if c.Runtime.Agy.ModelFor("native", "alice") != "gemini-4-neon-low" || c.Runtime.Agy.ModelFor("weixinoc", "alice") != c.Runtime.Agy.DefaultModel {
+		t.Fatal("model scope")
+	}
+	e := Engine{slots: newTurnLimit(1)}
+	if !e.slots.acquire(t.Context()) {
+		t.Fatal()
+	}
+	e.SetConcurrency(2)
+	if !e.slots.acquire(t.Context()) {
+		t.Fatal()
+	}
+	e.SetConcurrency(1)
+	e.slots.release()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if e.slots.acquire(ctx) {
+		t.Fatal("new turn admitted during shrink")
+	}
+	e.slots.release()
+	if e.slots.busy() {
+		t.Fatal("leaked slot")
 	}
 }

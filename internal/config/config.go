@@ -124,15 +124,16 @@ type RuntimeConfig struct {
 
 // AgyConfig configures Antigravity CLI process isolation and paths.
 type AgyConfig struct {
-	BinaryPath           string   `yaml:"binary_path"`
-	DefaultModel         string   `yaml:"default_model"`
-	PublicGeminiDir      string   `yaml:"public_gemini_dir"`
-	PublicAppDataDir     string   `yaml:"public_app_data_dir"`
-	PublicSandboxCWD     string   `yaml:"public_sandbox_cwd"`
-	AdminGeminiDir       string   `yaml:"admin_gemini_dir"`
-	AdminAppDataDir      string   `yaml:"admin_app_data_dir"`
-	AdminCWD             string   `yaml:"admin_cwd"`
-	ImageOutputAllowlist []string `yaml:"image_output_allowlist"`
+	ChatModels           map[string]string `yaml:"chat_models"`
+	BinaryPath           string            `yaml:"binary_path"`
+	DefaultModel         string            `yaml:"default_model"`
+	PublicGeminiDir      string            `yaml:"public_gemini_dir"`
+	PublicAppDataDir     string            `yaml:"public_app_data_dir"`
+	PublicSandboxCWD     string            `yaml:"public_sandbox_cwd"`
+	AdminGeminiDir       string            `yaml:"admin_gemini_dir"`
+	AdminAppDataDir      string            `yaml:"admin_app_data_dir"`
+	AdminCWD             string            `yaml:"admin_cwd"`
+	ImageOutputAllowlist []string          `yaml:"image_output_allowlist"`
 }
 
 // PersonaConfig defines the single global Gemini persona prompt.
@@ -493,6 +494,12 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Runtime.DefaultEngine) != "agy" {
 		errs = append(errs, fmt.Errorf("runtime.default_engine %q is unsupported in current stage; only \"agy\" is active", c.Runtime.DefaultEngine))
 	}
+	for key, model := range c.Runtime.Agy.ChatModels {
+		ch, id, _ := strings.Cut(key, ":")
+		if (ch != "native" && ch != "weixinoc") || strings.TrimSpace(id) == "" || strings.TrimSpace(model) == "" || strings.ContainsAny(model, " \t\n\r") {
+			errs = append(errs, errors.New("runtime.agy.chat_models expects channel:chat and a model ID"))
+		}
+	}
 	if c.Runtime.GlobalConcurrency < 1 {
 		errs = append(errs, errors.New("runtime.global_concurrency must be >= 1"))
 	}
@@ -672,4 +679,11 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func (a AgyConfig) ModelFor(channel, chat string) string {
+	if model := a.ChatModels[channel+":"+chat]; model != "" {
+		return model
+	}
+	return a.DefaultModel
 }

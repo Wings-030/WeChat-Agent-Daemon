@@ -44,6 +44,7 @@ runtime:
   idle_process_ttl: 15m
   cold_start_history_limit: 20
   agy:
+    chat_models: {} # {"native:wxid_user": "gemini-4-neon-low"}
     binary_path: /root/.local/bin/agy
     default_model: gemini-4-neon-high
     # chat_public is strictly isolated from /root/.gemini/antigravity-cli so interactive /resume stays clean.
