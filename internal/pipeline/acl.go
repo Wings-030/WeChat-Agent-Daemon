@@ -71,7 +71,7 @@ func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile r
 	text := strings.TrimSpace(ev.Text)
 
 	if !ev.IsGroup {
-		if profile == runtime.ProfileAdminPrivate {
+		if profile == runtime.ProfileAdmin {
 			return TriggerResult{Allowed: true, Reason: "admin_dm", CleanText: text}
 		}
 		switch cfg.Access.DMMode {

@@ -37,11 +37,12 @@ type PermissionDecision struct {
 	Reason  string
 }
 
-// DetermineProfile uses the channel's sender identity, never the room ID or nickname.
+// DetermineProfile uses the channel's sender identity, never the room ID or
+// nickname. The configured administrator ID is an administrator in every chat.
 func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGroup bool) Profile {
 	sender := strings.TrimSpace(senderID)
 	if sender == "" || strings.HasSuffix(sender, "@chatroom") {
-		return ProfileChatPublic
+		return ProfilePublic
 	}
 
 	var list []string
@@ -49,24 +50,21 @@ func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGr
 	case "native":
 		list = admins.NativeIDs
 	case "weixinoc", "weixin_oc":
-		// QR login binds one private owner. Never elevate a missing or ambiguous identity.
+		// QR login binds one private owner. Group members never elevate.
 		if isGroup || len(admins.WeixinOCIDs) != 1 {
-			return ProfileChatPublic
+			return ProfilePublic
 		}
 		list = admins.WeixinOCIDs
 	default:
-		return ProfileChatPublic
+		return ProfilePublic
 	}
 
 	for _, id := range list {
 		if strings.TrimSpace(id) == sender {
-			if isGroup {
-				return ProfileAdminGroup
-			}
-			return ProfileAdminPrivate
+			return ProfileAdmin
 		}
 	}
-	return ProfileChatPublic
+	return ProfilePublic
 }
 
 // SlidingWindowLimiter enforces per-key count limits over a rolling time window.
@@ -225,34 +223,18 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		return PermissionDecision{Allowed: false, Reason: "hard_denylist_forbidden_tool"}
 	}
 
-	if req.Profile != ProfileAdminPrivate {
-		for _, val := range extractArgStrings(req.Args) {
-			if IsCredentialPath(val, patterns) {
-				return PermissionDecision{Allowed: false, Reason: "hard_denylist_credential_path"}
-			}
+	// The credential path denylist applies to every profile.
+	for _, val := range extractArgStrings(req.Args) {
+		if IsCredentialPath(val, patterns) {
+			return PermissionDecision{Allowed: false, Reason: "hard_denylist_credential_path"}
 		}
+	}
+	// 2. The administrator ID allows all non-denylisted capabilities in any chat.
+	if req.Profile == ProfileAdmin {
+		return PermissionDecision{Allowed: true, Reason: "admin_allow"}
 	}
 
-	// Group administrators retain the credential boundary even for shell arguments.
-	if req.Profile == ProfileAdminGroup {
-		if req.Channel != "native" || !strings.HasSuffix(req.ChatID, "@chatroom") || req.SenderID == "" || strings.HasSuffix(req.SenderID, "@chatroom") {
-			return PermissionDecision{Reason: "invalid_group_identity"}
-		}
-		for _, arg := range extractArgStrings(req.Args) {
-			for _, part := range strings.Fields(arg) {
-				if IsCredentialPath(strings.Trim(part, "'\";"), patterns) {
-					return PermissionDecision{Reason: "hard_denylist_credential_path"}
-				}
-			}
-		}
-		return PermissionDecision{Allowed: true, Reason: "admin_group_allow"}
-	}
-	// 2. admin_private allows all non-denylisted Antigravity capabilities directly.
-	if req.Profile == ProfileAdminPrivate {
-		return PermissionDecision{Allowed: true, Reason: "admin_private_allow"}
-	}
-
-	// 3. chat_public enforces strict default-deny.
+	// 3. Everyone else enforces strict default-deny.
 	kind := strings.ToLower(strings.TrimSpace(req.ToolKind))
 	switch kind {
 	case "execute", "edit", "delete":

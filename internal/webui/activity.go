@@ -40,7 +40,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		private := cs.Profile == string(runtime.ProfileAdminPrivate) && runtime.DetermineProfile(cfg.Admins, ch, chat, false) == runtime.ProfileAdminPrivate
+		private := cs.Profile == string(runtime.ProfileAdmin) && runtime.DetermineProfile(cfg.Admins, ch, chat, false) == runtime.ProfileAdmin
 		for i := len(logs) - 1; i >= 0; i-- {
 			l := logs[i]
 			body := "正文受限"

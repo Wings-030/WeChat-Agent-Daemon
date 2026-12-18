@@ -18,7 +18,7 @@ func TestTargetedWake(t *testing.T) {
 	ev := channel.InboundEvent{Channel: "native", IsGroup: true, ChatID: "g@chatroom", SenderID: "u", Text: "hello"}
 	check := func(want bool) {
 		t.Helper()
-		if r := a.CheckAdmission(c, ev, runtime.ProfileChatPublic); r.Allowed != want {
+		if r := a.CheckAdmission(c, ev, runtime.ProfilePublic); r.Allowed != want {
 			t.Fatal(r)
 		}
 	}
@@ -96,7 +96,7 @@ func TestLocalShortcuts(t *testing.T) {
 		t.Fatal(cmd)
 	}
 	e := &Engine{cfgFn: func() *config.Config { return c }}
-	if got := e.executeLocalCommand(t.Context(), ev, runtime.ProfileChatPublic, cmd); got != "9–5" {
+	if got := e.executeLocalCommand(t.Context(), ev, runtime.ProfilePublic, cmd); got != "9–5" {
 		t.Fatal(got)
 	}
 	c.Pipeline.Commands["/reset"] = "blocked"

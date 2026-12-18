@@ -61,7 +61,7 @@ func TestDeliveryOrder(t *testing.T) {
 		if len(ch.events) != 0 {
 			t.Fatal("sent before finish")
 		}
-		_, err = d.finish(ctx, runtime.TurnResult{Text: tc.text}, config.PipelineConfig{}, runtime.ProfileChatPublic)
+		_, err = d.finish(ctx, runtime.TurnResult{Text: tc.text}, config.PipelineConfig{}, runtime.ProfilePublic)
 		if (err != nil) != tc.unknown || !reflect.DeepEqual(ch.events, tc.want) {
 			t.Fatal(tc, ch.events, err)
 		}
@@ -112,7 +112,7 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	off := false
 	p.Enabled = &off
 	save()
-	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfileChatPublic); err == nil || len(ch.events) != 0 {
+	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfilePublic); err == nil || len(ch.events) != 0 {
 		t.Fatal("sent after disable")
 	}
 	start()
@@ -127,7 +127,7 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	if err = h.Queue(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfileChatPublic); err != nil {
+	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, runtime.ProfilePublic); err != nil {
 		t.Fatal(err)
 	}
 	start()
@@ -173,7 +173,7 @@ func TestStickerStopsAfterToolFailureOrPause(t *testing.T) {
 		case "revoked":
 			active = false
 		}
-		if _, err = d.finish(ctx, result, config.PipelineConfig{}, runtime.ProfileChatPublic); err == nil || d.wrote {
+		if _, err = d.finish(ctx, result, config.PipelineConfig{}, runtime.ProfilePublic); err == nil || d.wrote {
 			t.Fatal(reason, ch.events)
 		}
 		for _, evt := range ch.events {

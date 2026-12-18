@@ -274,12 +274,9 @@ runtime:
   agy:
     binary_path: agy
     default_model: gemini-4-neon-high
-    public_gemini_dir: %s/agy-public-gemini
-    public_app_data_dir: wxagd-public
-    public_sandbox_cwd: %s/sandbox-empty
-    admin_gemini_dir: %s/agy-admin-gemini
-    admin_app_data_dir: antigravity-cli
-    admin_cwd: %s
+    gemini_dir: %s/agy-gemini
+    app_data_dir: wxagd-public
+    cwd: %s
 
 persona:
   system_prompt: |
@@ -287,8 +284,6 @@ persona:
     面对管理员私聊时可直接执行日程、记忆整理与信息查询，并给出清晰结论。
 
 security:
-  schedule_chats:
-    - 10001@chatroom
   public_rate_limit_per_min: 12
   image_gen_rate_limit_per_hour: 6
 
@@ -370,7 +365,7 @@ mcp:
 		previewOCOwner,
 		previewNativeAccount,
 		previewOCBot,
-		dataDir, dataDir, dataDir, dataDir,
+		dataDir, root,
 		listenAddr,
 	)
 
@@ -385,7 +380,7 @@ mcp:
 	env.CfgMgr = cfgMgr
 	cfg := cfgMgr.Get()
 
-	for _, dir := range []string{cfg.Daemon.DataDir, cfg.Daemon.MediaSandboxDir, cfg.Runtime.Agy.PublicSandboxCWD} {
+	for _, dir := range []string{cfg.Daemon.DataDir, cfg.Daemon.MediaSandboxDir, cfg.Runtime.Agy.CWD} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 		}
@@ -469,8 +464,8 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 
 	// 1. Seed active chat sessions.
 	sessions := []store.ChatSession{
-		{Channel: "native", ChatID: previewNativeOwner, Engine: "agy", Profile: string(runtime.ProfileAdminPrivate), AgentSessionID: "agy-sess-admin-native", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-6 * time.Minute), LastReplyAt: now.Add(-6 * time.Minute)},
-		{Channel: "weixinoc", ChatID: previewOCOwner, Engine: "agy", Profile: string(runtime.ProfileAdminPrivate), AgentSessionID: "agy-sess-admin-oc", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-19 * time.Minute), LastReplyAt: now.Add(-19 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, Engine: "agy", Profile: string(runtime.ProfileAdmin), AgentSessionID: "agy-sess-admin-native", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-6 * time.Minute), LastReplyAt: now.Add(-6 * time.Minute)},
+		{Channel: "weixinoc", ChatID: previewOCOwner, Engine: "agy", Profile: string(runtime.ProfileAdmin), AgentSessionID: "agy-sess-admin-oc", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-19 * time.Minute), LastReplyAt: now.Add(-19 * time.Minute)},
 	}
 	for _, cs := range sessions {
 		if err := env.Store.UpsertChatSession(ctx, cs); err != nil {
@@ -525,9 +520,9 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	}
 
 	// 4. Seed scheduled tasks and execution history.
-	nativeAdminTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner, Profile: string(runtime.ProfileAdminPrivate)}
-	ocAdminTarget := scheduler.Target{Channel: "weixinoc", Account: previewOCBot, Chat: previewOCOwner, Owner: previewOCOwner, Profile: string(runtime.ProfileAdminPrivate)}
-	groupTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: "10001@chatroom", Owner: previewNativeOwner, Profile: string(runtime.ProfileChatPublic)}
+	nativeAdminTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner, Profile: string(runtime.ProfileAdmin)}
+	ocAdminTarget := scheduler.Target{Channel: "weixinoc", Account: previewOCBot, Chat: previewOCOwner, Owner: previewOCOwner, Profile: string(runtime.ProfileAdmin)}
+	groupTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: "10001@chatroom", Owner: previewNativeOwner, Profile: string(runtime.ProfilePublic)}
 
 	t1, err := env.Store.CreateTask(ctx, nativeAdminTarget, "提醒我今天 09:30 有产品站会，顺便简洁报一下上海天气和穿衣建议。", "", "0 9 * * 1-5", now.Add(-26*time.Hour))
 	if err != nil {

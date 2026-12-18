@@ -79,7 +79,7 @@ func TestLocalForget(t *testing.T) {
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Memory: m, Runtime: rt})
 	defer e.Close()
 	ev := channel.InboundEvent{Channel: "native", AccountID: "account", ChatID: "room@chatroom", IsGroup: true, SenderID: "alice"}
-	a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, true, runtime.ProfileChatPublic)
+	a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, true, runtime.ProfilePublic)
 	a.Source = "one"
 	fact, err := m.Remember(ctx, a, "地点上海")
 	if err != nil {
@@ -92,7 +92,7 @@ func TestLocalForget(t *testing.T) {
 	}
 	for _, sender := range []string{"bob", "alice"} {
 		ev.SenderID = sender
-		reply := e.executeLocalCommand(ctx, ev, runtime.ProfileChatPublic, cmd)
+		reply := e.executeLocalCommand(ctx, ev, runtime.ProfilePublic, cmd)
 		blocked, err := m.Forgotten(ctx, a.Window, a.Source)
 		if err != nil || blocked != (sender == "alice") {
 			t.Fatal(sender, reply, err)

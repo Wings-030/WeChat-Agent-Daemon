@@ -7,7 +7,7 @@ import (
 
 func TestNativeSendBoundary(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	b := SessionBinding{ChatID: "g@chatroom", SenderID: "alice", Profile: runtime.ProfileChatPublic}
+	b := SessionBinding{ChatID: "g@chatroom", SenderID: "alice", Profile: runtime.ProfilePublic}
 	for _, tc := range []struct {
 		tool string
 		args map[string]any

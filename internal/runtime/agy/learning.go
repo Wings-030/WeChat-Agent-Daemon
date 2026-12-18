@@ -18,7 +18,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) ([]runtime.Me
 		return nil, err
 	}
 	defer os.RemoveAll(cwd)
-	c, err := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy, runtime.ProfileChatPublic), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	c, err := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) ([]runtime.Me
 		return nil, err
 	}
 	if isSafeSessionID(sid) {
-		defer a.cleanSessionCache(cfg, runtime.ProfileChatPublic, sid)
+		defer a.cleanSessionCache(cfg, sid)
 	}
 	raw, _ := json.Marshal(texts)
 	var b strings.Builder

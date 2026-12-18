@@ -10,7 +10,7 @@ WeChat Agent Daemon 是一款可在 Linux 上自行部署的微信 AI 助手，�
 | --- | --- |
 | 微信登录 | 在控制台复用本机 Agent WeChat 已登录的账号，或扫码登录。选好账号即可启用渠道，无需编辑配置文件。 |
 | 私聊与群聊 | 指定哪些好友和群聊可以收到回复。群里可以只在有人 @ 助手或使用唤醒词时回复，也可以允许助手偶尔主动接话。 |
-| 群聊权限 | 在允许接入的 Native 群聊中，助手每轮都会核对发送者的微信 ID。管理员可以在原有群聊会话中执行服务器命令，其他成员的权限不变。 |
+| 群聊权限 | 在允许接入的 Native 群聊中，助手每轮都会核对发送者的微信 ID。管理员 ID 在任何聊天里都保留完整工具权限，其他成员仍为受限的普通身份。 |
 | 助手设置 | 调整回复语气，从 `agy` 实际提供的模型和推理档位中选择，也可以为常见问题设置快捷回复。 |
 | 聊天指令 | 在控制台查看六条内置指令和自定义快捷回复。在微信中发送 `/help`，即可查看自己有权使用的指令。 |
 | 长期记忆 | 搜索已保存的信息，在交互式星图中查看关联，也可以更正、遗忘或导出记忆。群聊回复只使用允许群成员查看的记忆。 |
@@ -94,7 +94,7 @@ chmod 600 ~/.local/share/wxagd/current/config.yaml ~/.config/systemd/user/wxagd.
 
 编辑 `~/.local/share/wxagd/current/config.yaml`（模板见 [configs/config.example.yaml](configs/config.example.yaml)）。至少确认以下项目：
 
-- `runtime.agy.binary_path`：部署用户能执行的 `agy` 绝对路径（例如 `/home/user/.local/bin/agy`）；同时设置 `runtime.agy.default_model`。
+- `runtime.agy.binary_path`：部署用户能执行的 `agy` 绝对路径（例如 `/home/user/.local/bin/agy`）；同时设置 `runtime.agy.default_model`。`runtime.agy.gemini_dir`、`runtime.agy.app_data_dir` 和 `runtime.agy.cwd` 指向所有会话共用的同一份 agy 登录与工作目录；工具权限由管理员 ID 决定，不靠分开登录。
 - `webui.listen_addr`：默认 `127.0.0.1:8765`。保持只监听本机，通过 SSH 隧道访问。
 - `channels.native.enabled` 与 `channels.native.account_id`：Agent WeChat 已登录时可以启用并填写账号；也可以先保持关闭，首次连接时在控制台启用。`base_url` 默认 `http://127.0.0.1:6174`。
 - `admins.native_ids`：管理员本人的微信 ID；`access.dm_whitelist`、`access.group_whitelist` 和 `access.group_mode` 控制哪些私聊和群聊会收到回复。
@@ -142,15 +142,14 @@ systemctl --user is-active wxagd.service
 
 ### 无桌面环境的 agy 登录注意
 
-两个 `agy` 配置都要分别登录（见[首次使用](#首次使用)）。`agy` 检测到 SSH 会话时会把 token 存在文件里；systemd 用户服务既没有 SSH 会话，也没有桌面 keyring。登录后请确认每个 profile 的 app-data 目录里都有当前格式的 `antigravity-oauth-token`。如果只在服务里出现模型刷新或额度显示“未登录”，而 SSH 里 `agy models` 正常，请对这个 profile 重新执行登录命令（或把同一账号刚登录生成的 `antigravity-oauth-token` 放进该 app-data 目录）；旧版 `antigravity-oauth-token-unified` 可能不会被读取。
+所有会话共用同一个 agy 账号与 app-data 目录（见[首次使用](#首次使用)），只需登录一次。`agy` 检测到 SSH 会话时会把 token 存在文件里；systemd 用户服务既没有 SSH 会话，也没有桌面 keyring。登录后请确认 `runtime.agy.app_data_dir` 配置的 app-data 目录里有当前格式的 `antigravity-oauth-token`。如果只在服务里出现模型刷新或额度显示“未登录”，而 SSH 里 `agy models` 正常，请重新执行登录命令。
 
 ## 首次使用
 
-1. **登录 agy。** 管理员私聊与普通会话使用独立的登录目录。哪个目录还没登录，就执行对应的命令。两边可以用同一个账号。
+1. **登录 agy。** 所有会话共用同一个 agy 账号与 app-data 目录，登录一次即可：
 
    ```bash
    agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
-   agy acp --gemini-dir "$HOME/.local/share/wxagd/current/data/agy-public-gemini" --app-data-dir wxagd-public --login
    ```
 
 2. **打开控制台** [http://127.0.0.1:8765](http://127.0.0.1:8765)。如果 Linux 服务器在远端，请在自己的电脑上执行下面的命令，将用户名和服务器地址换成实际值，并保持终端开启。

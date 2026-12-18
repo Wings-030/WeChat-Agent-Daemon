@@ -33,31 +33,29 @@ func scheduleTools() []toolDefinition {
 	}
 	return tools
 }
+
+// ScheduleAllowed decides whether a task target is authorized. The
+// administrator ID (the task owner) may schedule any chat on the native
+// channel; everyone else is limited to their own conversation.
 func ScheduleAllowed(c *config.Config, t scheduler.Target) bool {
 	if t.Owner == "" || t.Chat == "" || t.Account == "" || t.Owner == "webui_admin" {
 		return false
 	}
-	group := strings.HasSuffix(t.Chat, "@chatroom")
-	if !group && t.Owner != t.Chat && (t.Channel != "native" || runtime.DetermineProfile(c.Admins, t.Channel, t.Owner, false) != runtime.ProfileAdminPrivate) {
-		return false
-	}
-	profile := runtime.DetermineProfile(c.Admins, t.Channel, t.Chat, group)
-	if string(profile) != t.Profile {
-		return false
-	}
+	admin := runtime.Profile(t.Profile) == runtime.ProfileAdmin
 	if t.Channel == "weixinoc" {
-		return c.Channels.WeixinOC.Enabled && c.Channels.WeixinOC.BotID == t.Account && profile == runtime.ProfileAdminPrivate
+		return admin && c.Channels.WeixinOC.Enabled && c.Channels.WeixinOC.BotID == t.Account
 	}
-	if profile != runtime.ProfileAdminPrivate {
-		if group {
-			if !c.Access.AllowsGroup(t.Chat) {
-				return false
-			}
-		} else if c.Access.DMMode != "open" && !(c.Access.DMMode == "whitelist" && slices.Contains(c.Access.DMWhitelist, t.Chat)) {
-			return false
-		}
+	if t.Channel != "native" || !c.Channels.Native.Enabled || c.Channels.Native.AccountID != t.Account {
+		return false
 	}
-	return t.Channel == "native" && c.Channels.Native.Enabled && c.Channels.Native.AccountID == t.Account && (profile == runtime.ProfileAdminPrivate || slices.Contains(c.Security.ScheduleChats, t.Chat))
+	if admin {
+		return true
+	}
+	group := strings.HasSuffix(t.Chat, "@chatroom")
+	if group || t.Owner != t.Chat {
+		return false
+	}
+	return c.Access.DMMode == "open" || (c.Access.DMMode == "whitelist" && slices.Contains(c.Access.DMWhitelist, t.Chat))
 }
 func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 	if s.config == nil || s.state == nil || !b.Capabilities.SendText {
@@ -69,13 +67,6 @@ func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 		a = c.Channels.WeixinOC.BotID
 	}
 	t := scheduler.Target{Channel: b.Channel, Account: a, Chat: b.ChatID, Owner: b.SenderID, Profile: string(b.Profile)}
-	if b.Profile == runtime.ProfileAdminGroup {
-		if b.Channel != "native" || !strings.HasSuffix(b.ChatID, "@chatroom") || runtime.DetermineProfile(c.Admins, b.Channel, b.SenderID, true) != b.Profile {
-			return scheduler.Target{}, false
-		}
-		// Scheduled execution belongs to the room, never to the privileged turn.
-		t.Profile = string(runtime.ProfileChatPublic)
-	}
 	return t, ScheduleAllowed(c, t)
 }
 func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string, args map[string]any) (any, string, error) {
@@ -84,13 +75,11 @@ func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string
 		return nil, "permission_denied", errors.New("schedule denied")
 	}
 	if chat := strings.TrimSpace(strArg(args, "chat")); chat != "" && chat != target.Chat {
-		if b.Channel != "native" || b.Profile != runtime.ProfileAdminPrivate {
+		if b.Channel != "native" || b.Profile != runtime.ProfileAdmin {
 			return nil, "permission_denied", errors.New("cannot change chat")
 		}
 		target.Chat = chat
-		c := s.config()
-		target.Profile = string(runtime.DetermineProfile(c.Admins, b.Channel, chat, strings.HasSuffix(chat, "@chatroom")))
-		if !ScheduleAllowed(c, target) {
+		if !ScheduleAllowed(s.config(), target) {
 			return nil, "permission_denied", errors.New("target not authorized")
 		}
 	}

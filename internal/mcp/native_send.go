@@ -55,7 +55,7 @@ func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]a
 		body["userId"] = id
 	case "wechat_send_contact_card":
 		id := get("contact_id")
-		if !safeID(id) || b.Profile != runtime.ProfileAdminPrivate && id != b.SenderID {
+		if !safeID(id) || b.Profile != runtime.ProfileAdmin && id != b.SenderID {
 			return bad
 		}
 		body["kind"] = "contact_card"

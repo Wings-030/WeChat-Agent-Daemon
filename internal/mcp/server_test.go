@@ -141,7 +141,7 @@ func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
 		Channel:      "native",
 		ChatID:       "chatA",
 		SenderID:     "userA",
-		Profile:      runtime.ProfileChatPublic,
+		Profile:      runtime.ProfilePublic,
 		Capabilities: caps,
 	})
 	if err != nil {
@@ -267,12 +267,12 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 
 	pubTok, pubURL, _ := srv.RegisterSession(SessionBinding{
 		Channel: "native", ChatID: "chatA", SenderID: "userA",
-		Profile: runtime.ProfileChatPublic, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
+		Profile: runtime.ProfilePublic, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
 		Capabilities: DefaultP0Capabilities(),
 	})
 	admTok, admURL, _ := srv.RegisterSession(SessionBinding{
 		Channel: "native", ChatID: "admDM", SenderID: "adm",
-		Profile: runtime.ProfileAdminPrivate, Capabilities: DefaultP0Capabilities(),
+		Profile: runtime.ProfileAdmin, Capabilities: DefaultP0Capabilities(),
 	})
 
 	// 1. Allowed nanobanana image succeeds and is auto-cleaned after send.
@@ -354,7 +354,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 
 func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Profile: runtime.ProfileChatPublic}
+	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Profile: runtime.ProfilePublic}
 	token, endpoint, release, err := s.BindTurn(binding)("")
 	if err != nil {
 		t.Fatal(err)
@@ -394,14 +394,14 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 		if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.ValidateFileForSend(runtime.ProfileChatPublic, "", path); err == nil {
+		if _, err := b.ValidateFileForSend(runtime.ProfilePublic, "", path); err == nil {
 			t.Fatal("brain file allowed as generic attachment")
 		}
-		_, temporary, err := b.validateImage(runtime.ProfileChatPublic, "a", "", own, path)
+		_, temporary, err := b.validateImage(runtime.ProfilePublic, "a", "", own, path)
 		if (err == nil) != (dir == own) || temporary != (dir == own) {
 			t.Fatalf("wrong image access for %s", dir)
 		}
-		if _, temp, err := b.ValidateForSend(runtime.ProfileAdminPrivate, "owner", "", path); temp || err != nil {
+		if _, temp, err := b.ValidateForSend(runtime.ProfileAdmin, "owner", "", path); temp || err != nil {
 			t.Fatal("admin file eligible for cleanup")
 		}
 	}
@@ -423,17 +423,17 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 			t.Fatal("invalid junction", err, statErr)
 		}
 	}
-	if _, _, err := b.validateImage(runtime.ProfileChatPublic, "b", "", link, filepath.Join(own, "private.png")); err == nil {
+	if _, _, err := b.validateImage(runtime.ProfilePublic, "b", "", link, filepath.Join(own, "private.png")); err == nil {
 		t.Fatal("redirected output accepted")
 	}
-	if _, _, err := b.validateImage(runtime.ProfileChatPublic, "b", "", link, filepath.Join(link, "private.png")); err == nil {
+	if _, _, err := b.validateImage(runtime.ProfilePublic, "b", "", link, filepath.Join(link, "private.png")); err == nil {
 		t.Fatal("redirected output path accepted")
 	}
 }
 
 func TestToolErrorDoesNotEchoCredentials(t *testing.T) {
 	srv := NewServer(ServerOptions{Gateway: &fakeGateway{sendTextErr: &GatewayError{Code: "secret-marker", Message: "secret-marker"}}})
-	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfileChatPublic, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfilePublic, Capabilities: DefaultP0Capabilities()}
 	res := srv.executeToolCall(t.Context(), b, "wechat_send_text", map[string]any{"text": "test"})
 	raw, _ := json.Marshal(res)
 	if !res.IsError || bytes.Contains(raw, []byte("secret-marker")) {
@@ -453,7 +453,7 @@ func TestUnconfirmedImageIsRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(ServerOptions{Gateway: &pendingImageGateway{}, Images: NewImageBridge(ImageBridgeConfig{AllowlistDirs: []string{root}, AutoCleanup: true})})
-	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfileChatPublic, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
+	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfilePublic, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
 	_, code, err := srv.callSendImage(t.Context(), b, map[string]any{"path": path})
 	if err == nil || code != "send_unconfirmed" {
 		t.Fatal(code, err)

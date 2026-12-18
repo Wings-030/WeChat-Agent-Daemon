@@ -26,7 +26,7 @@ func TestDispatchScheduled(t *testing.T) {
 	reg.Register(ch)
 	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: &stubRuntime{}})
 	defer e.Close()
-	target := scheduler.Target{Channel: "native", Account: "acc", Chat: "alice", Owner: "alice", Profile: string(runtime.ProfileAdminPrivate)}
+	target := scheduler.Target{Channel: "native", Account: "acc", Chat: "alice", Owner: "alice", Profile: string(runtime.ProfileAdmin)}
 	now := time.Now()
 	for i := 1; i <= 3; i++ {
 		if _, err = st.CreateTask(ctx, target, "remind", now.Add(time.Second).Format(time.RFC3339Nano), "", now); err != nil {

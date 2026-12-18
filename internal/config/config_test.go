@@ -22,11 +22,8 @@ func TestParseMinimalAppliesDefaultsAndExampleCheck(t *testing.T) {
 	if cfg.Runtime.Agy.BinaryPath != "/root/.local/bin/agy" {
 		t.Fatalf("unexpected default agy binary path: %s", cfg.Runtime.Agy.BinaryPath)
 	}
-	if cfg.Runtime.Agy.PublicAppDataDir == "antigravity-cli" {
-		t.Fatalf("default public_app_data_dir must not collide with antigravity-cli")
-	}
-	if cfg.Runtime.Agy.AdminAppDataDir != "antigravity-cli" {
-		t.Fatalf("expected default admin_app_data_dir=antigravity-cli, got %s", cfg.Runtime.Agy.AdminAppDataDir)
+	if cfg.Runtime.Agy.AppDataDir != "antigravity-cli" {
+		t.Fatalf("expected default app_data_dir=antigravity-cli, got %s", cfg.Runtime.Agy.AppDataDir)
 	}
 
 	examplePath := filepath.Join("..", "..", "configs", "config.example.yaml")
@@ -69,33 +66,13 @@ func TestValidateIsolationAndSecurityInvariants(t *testing.T) {
 		want string
 	}{
 		{
-			name: "rejects antigravity-cli public_app_data_dir",
+			name: "requires gemini_dir",
 			yaml: `
 runtime:
   agy:
-    public_app_data_dir: antigravity-cli
+    gemini_dir: ""
 `,
-			want: "antigravity-cli",
-		},
-		{
-			name: "rejects matching public and admin app_data_dir",
-			yaml: `
-runtime:
-  agy:
-    public_app_data_dir: shared-dir
-    admin_app_data_dir: shared-dir
-`,
-			want: "must be distinct",
-		},
-		{
-			name: "rejects matching public and admin gemini_dir",
-			yaml: `
-runtime:
-  agy:
-    public_gemini_dir: /root/.gemini
-    admin_gemini_dir: /root/.gemini/
-`,
-			want: "must be distinct",
+			want: "gemini_dir",
 		},
 		{
 			name: "rejects non-loopback http for native channel",
@@ -261,7 +238,7 @@ func TestRelativeCLIPathsResolvedBeforeChdir(t *testing.T) {
 	cfg := Default()
 	cfg.Runtime.Agy.ImageOutputAllowlist = []string{"data/brain"}
 	cfg.ApplyDefaults()
-	for _, dir := range []string{cfg.Runtime.Agy.PublicSandboxCWD, cfg.Runtime.Agy.PublicGeminiDir, cfg.Runtime.Agy.ImageOutputAllowlist[0]} {
+	for _, dir := range []string{cfg.Runtime.Agy.CWD, cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.ImageOutputAllowlist[0]} {
 		if !filepath.IsAbs(dir) {
 			t.Fatalf("relative path: %s", dir)
 		}

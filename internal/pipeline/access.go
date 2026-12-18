@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"strings"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -79,13 +78,7 @@ func (e *Engine) access(cfg *config.Config, ev channel.InboundEvent, profile run
 	if !ok || id != ev.AccountID || profile != runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup) {
 		return false
 	}
-	if profile == runtime.ProfileAdminGroup && (ev.Channel != "native" || id == "" || !ev.IsGroup || !strings.HasSuffix(ev.ChatID, "@chatroom")) {
-		return false
-	}
-	if profile == runtime.ProfileAdminPrivate && ev.Channel == "native" && (ev.ChatID != ev.SenderID || strings.HasSuffix(ev.ChatID, "@chatroom")) {
-		return false
-	}
-	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdminPrivate || ev.ChatID != ev.SenderID) {
+	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdmin || ev.ChatID != ev.SenderID) {
 		return false
 	}
 	return e.acl.CheckAccess(cfg, ev, profile).Allowed

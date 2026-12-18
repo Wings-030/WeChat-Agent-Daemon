@@ -18,7 +18,7 @@ func TestBoundAdminInstructions(t *testing.T) {
 	c.Channels.WeixinOC.Enabled = true
 	c.Channels.WeixinOC.BotID = "o"
 	c.Admins.WeixinOCIDs = []string{"me"}
-	b := DebouncedBatch{Profile: runtime.ProfileAdminPrivate, Channel: "weixinoc", AccountID: "o", SenderID: "me", ChatID: "me", Items: []DebouncedItem{{MessageID: "m", Kind: channel.KindText, Text: "Native n 添加好友 wxid_friend hello world"}}}
+	b := DebouncedBatch{Profile: runtime.ProfileAdmin, Channel: "weixinoc", AccountID: "o", SenderID: "me", ChatID: "me", Items: []DebouncedItem{{MessageID: "m", Kind: channel.KindText, Text: "Native n 添加好友 wxid_friend hello world"}}}
 	if _, ok := adminText(c, b); ok {
 		t.Fatal("unpaired OC")
 	}
@@ -133,9 +133,9 @@ func TestGroupAdminTurnContext(t *testing.T) {
 	rt := &stubRuntime{}
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg, Runtime: rt})
 	defer e.Close()
-	b := DebouncedBatch{Channel: "native", AccountID: "bot", ChatID: "g@chatroom", IsGroup: true, SenderID: "owner", Profile: runtime.ProfileAdminGroup, Items: []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}}}
+	b := DebouncedBatch{Channel: "native", AccountID: "bot", ChatID: "g@chatroom", IsGroup: true, SenderID: "owner", Profile: runtime.ProfileAdmin, Items: []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}}}
 	rt.replyFn = func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error) {
-		if spec.Audience.Admin || !spec.Audience.Group || spec.Profile.IsAdmin() == b.passive || strings.Contains(input.Text, "已验证的微信管理员") == b.passive {
+		if spec.Audience.Admin || !spec.Audience.Group || !spec.Profile.IsAdmin() || !strings.Contains(input.Text, "已验证的微信管理员") {
 			t.Fatal(spec, input)
 		}
 		if !b.passive {
@@ -167,7 +167,7 @@ func TestCommandHelpBySender(t *testing.T) {
 	c := config.Default()
 	c.Pipeline.Commands = map[string]string{"/hours": "hidden reply", "/about": "hidden reply"}
 	e := &Engine{cfgFn: func() *config.Config { return c }}
-	for _, profile := range []runtime.Profile{runtime.ProfileChatPublic, runtime.ProfileAdminGroup, runtime.ProfileAdminPrivate} {
+	for _, profile := range []runtime.Profile{runtime.ProfilePublic, runtime.ProfileAdmin} {
 		help := e.executeLocalCommand(t.Context(), channel.InboundEvent{}, profile, parsedCommand{Name: "/help"})
 		for _, cmd := range config.BuiltinCommands() {
 			if strings.Contains(help, cmd.Name) != (!cmd.AdminOnly || profile.IsAdmin()) {

@@ -427,14 +427,6 @@ func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
 
 func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	tools := adminTools(b)
-	// Privileged room turns may use bound management tools and authorized
-	// reminders, but must not import chat history or send unfiltered media.
-	if b.Profile == runtime.ProfileAdminGroup {
-		if _, ok := s.scheduleTarget(b); ok {
-			tools = append(tools, scheduleTools()...)
-		}
-		return tools
-	}
 	caps := b.Capabilities
 	if _, ok := s.gateway.(NativeGateway); ok {
 		tools = append(tools, nativeTools(b)...)
@@ -520,7 +512,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			},
 		)
 	}
-	if caps.ListChats && b.Profile == runtime.ProfileAdminPrivate {
+	if caps.ListChats && b.Profile == runtime.ProfileAdmin {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_list_chats",
 			Description: "List WeChat threads (admin_private only).",
@@ -671,7 +663,7 @@ func (s *Server) resolveTargetChatID(b SessionBinding, args map[string]any) (str
 	if reqChat == "" {
 		return b.ChatID, "", nil
 	}
-	if b.Profile != runtime.ProfileAdminPrivate && reqChat != b.ChatID {
+	if b.Profile != runtime.ProfileAdmin && reqChat != b.ChatID {
 		return "", "permission_denied", errors.New("chat_public cannot target a different chat_id")
 	}
 	return reqChat, "", nil
@@ -687,7 +679,7 @@ func (s *Server) callSendText(ctx context.Context, b SessionBinding, args map[st
 		return nil, "invalid_arguments", errors.New("text must not be empty")
 	}
 	quote := strings.TrimSpace(strArg(args, "quote_message_id"))
-	if b.Hooks.Text == nil && quote != "" && b.Profile != runtime.ProfileAdminPrivate {
+	if b.Hooks.Text == nil && quote != "" && b.Profile != runtime.ProfileAdmin {
 		msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, quote)
 		if err != nil || msg.ChatID != chatID || msg.MessageID != quote {
 			return nil, "permission_denied", errors.New("message unavailable")
@@ -918,7 +910,7 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	}
 	scope := strings.TrimSpace(strArg(args, "scope"))
 	if scope == "" {
-		if b.Profile == runtime.ProfileAdminPrivate {
+		if b.Profile == runtime.ProfileAdmin {
 			scope = memory.ScopeAdminPrivate
 		} else {
 			scope = memory.ChatScope(b.ChatID)
@@ -970,7 +962,7 @@ func memoryAccessForBinding(b SessionBinding, allowAdminAll bool) memory.AccessC
 	if b.Audience != nil {
 		return b.Audience.Access()
 	}
-	if b.Profile == runtime.ProfileAdminPrivate {
+	if b.Profile == runtime.ProfileAdmin {
 		return memory.AdminPrivateAccess(b.ChatID)
 	}
 	return memory.PublicChatAccess(b.ChatID)

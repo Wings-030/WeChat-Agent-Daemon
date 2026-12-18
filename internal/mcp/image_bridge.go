@@ -132,7 +132,7 @@ func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandbo
 	// A configured root alone never establishes ownership. Only the runtime
 	// can bind a public session's output directory. Reject redirected roots.
 	owned := false
-	if outputDir != "" && profile == runtime.ProfileChatPublic {
+	if outputDir != "" && profile == runtime.ProfilePublic {
 		abs, err := filepath.Abs(outputDir)
 		real, resolveErr := filepath.EvalSymlinks(abs)
 		if err == nil && resolveErr == nil && real == abs {
@@ -145,7 +145,7 @@ func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandbo
 		_, inSandbox = runtime.IsPathWithinDir(resolved, mediaSandboxDir)
 	}
 
-	if profile != runtime.ProfileAdminPrivate {
+	if profile != runtime.ProfileAdmin {
 		if !fromAllowlist && !inSandbox {
 			return "", false, fmt.Errorf("%w: %s", ErrPathOutsideAllowlist, rawPath)
 		}
@@ -182,7 +182,7 @@ func (b *ImageBridge) ValidateFileForSend(profile runtime.Profile, mediaSandboxD
 		return "", ErrCredentialDenied
 	}
 
-	if profile != runtime.ProfileAdminPrivate {
+	if profile != runtime.ProfileAdmin {
 
 		inSandbox := false
 		if strings.TrimSpace(mediaSandboxDir) != "" {

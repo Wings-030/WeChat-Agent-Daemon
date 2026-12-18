@@ -49,17 +49,13 @@ runtime:
     chat_models: {} # {"native:wxid_user": "gemini-4-neon-low"}
     binary_path: /root/.local/bin/agy
     default_model: gemini-4-neon-high
-    # chat_public is strictly isolated from /root/.gemini/antigravity-cli so interactive /resume stays clean.
-    # admin_private defaults to antigravity-cli to share the admin's global CLI login and conversations.
-    public_gemini_dir: ./data/agy-public-gemini
-    public_app_data_dir: wxagd-public
-    public_sandbox_cwd: ./data/sandbox-empty
-    admin_gemini_dir: /root/.gemini
-    admin_app_data_dir: antigravity-cli
-    admin_cwd: /root
-    # 公共会话仅可发送自己会话子目录内本轮生成的图片。
+    # One shared Antigravity account for every chat. Tool permissions are
+    # decided in Go by the administrator ID, never by separate logins.
+    gemini_dir: /root/.gemini
+    app_data_dir: antigravity-cli
+    cwd: /root
     image_output_allowlist:
-      - ./data/agy-public-gemini/wxagd-public/brain
+      - /root/.gemini/antigravity-cli/brain
 
 persona:
   system_prompt: |
@@ -67,7 +63,6 @@ persona:
     面向管理员私聊任务时可直接、高效地执行并反馈结果。
 
 security:
-  schedule_chats: [] # Additional Native chat IDs, subject to normal admission rules.
   public_rate_limit_per_min: 12
   image_gen_rate_limit_per_hour: 6
   credential_denylist_patterns: []
