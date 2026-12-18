@@ -565,6 +565,9 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(c.Peripherals.TTS.APIKey) == "" {
 			errs = append(errs, errors.New("peripherals.tts.api_key is required when enabled"))
 		}
+		if strings.TrimSpace(c.Peripherals.TTS.ReferenceID) == "" {
+			errs = append(errs, errors.New("peripherals.tts.reference_id is required when enabled"))
+		}
 		if strings.TrimSpace(c.Peripherals.TTS.Model) == "" {
 			errs = append(errs, errors.New("peripherals.tts.model is required when enabled"))
 		}
