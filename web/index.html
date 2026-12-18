@@ -24,9 +24,10 @@
   <div id="app-view" class="shell hidden">
     <aside>
       <div class="brand"><svg width="36" height="28" viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 2h7l5 15L17 2h6l-8 24H9zm23 12 4-12h7l-8 24h-6l-3-8 3-9z"/></svg>WXAGD</div>
-      <nav aria-label="主导航">
+      <button id="menu-toggle" aria-controls="main-nav" aria-expanded="false">☰　<span id="menu-title">系统总览</span></button>
+      <nav id="main-nav" aria-label="主导航">
         <button class="tab active" data-tab="overview" aria-current="page"><b>01</b>系统总览</button>
-        <button class="tab" data-tab="proactive"><b>02</b>主动发言</button>
+        <button class="tab" data-tab="proactive"><b>02</b>发消息</button>
         <button class="tab" data-tab="config"><b>03</b>Agent 设置</button>
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
         <button class="tab" data-tab="activity"><b>05</b>活动记录</button>
