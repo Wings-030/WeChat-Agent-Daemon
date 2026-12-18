@@ -64,10 +64,11 @@ type SaveRequest struct {
 
 // SearchRequest specifies parameters for scoped memory retrieval.
 type SearchRequest struct {
-	Query     string
-	Scopes    []string
-	Limit     int
-	MinCosine float64
+	HistoryOnly bool // explicitly request expired versions instead of current facts
+	Query       string
+	Scopes      []string
+	Limit       int
+	MinCosine   float64
 }
 
 // SearchHit represents a single matched memory with hybrid ranking details.
@@ -456,6 +457,26 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 	defer func() { _ = tx.Rollback() }()
 
 	if e := req.Evidence; e != nil {
+		if e.Previous != "" {
+			if access.person == "" || access.person != e.Person || e.Source == "" {
+				return Memory{}, ErrScopeForbidden
+			}
+			// Compare and close in one write. Stale edits cannot fork the chain.
+			var pinned bool
+			err := tx.QueryRowContext(ctx, `UPDATE evidence SET expires=?
+    WHERE memory_id=? AND person=? AND level=? AND expires=0
+    AND memory_id IN (SELECT id FROM memories WHERE scope=?)
+    RETURNING kind,other,pinned`, nowMS, e.Previous, e.Person, e.Level, req.Scope).Scan(&e.Kind, &e.Other, &pinned)
+			if errors.Is(err, sql.ErrNoRows) {
+				return Memory{}, ErrScopeForbidden
+			}
+			if err != nil {
+				return Memory{}, fmt.Errorf("memory: close prior version: %w", err)
+			}
+			e.Pinned = e.Pinned || pinned
+			category = e.Kind
+			searchTokens = TokenizeForIndex(content + " " + category)
+		}
 		if e.Source != "" {
 			res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO processed VALUES(?)", key(e.Window, e.Source, req.Content))
 			if err != nil {
@@ -611,7 +632,7 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 
 	ftsQuery := BuildFTSQuery(req.Query)
 	if ftsQuery != "" {
-		ftsHits, err := s.queryFTS(ctx, ftsQuery, allowedScopes, unrestricted, limit*4)
+		ftsHits, err := s.queryFTS(ctx, ftsQuery, allowedScopes, unrestricted, limit*4, req.HistoryOnly)
 		if err != nil {
 			return SearchResponse{}, err
 		}
@@ -675,7 +696,7 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		}
 	}
 	if len(missingIDs) > 0 {
-		loaded, err := s.loadMemoriesByIDs(ctx, missingIDs, allowedScopes, unrestricted)
+		loaded, err := s.loadMemoriesByIDs(ctx, missingIDs, allowedScopes, unrestricted, req.HistoryOnly)
 		if err != nil {
 			return SearchResponse{}, err
 		}
@@ -722,7 +743,16 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 	}, nil
 }
 
-func (s *Store) queryFTS(ctx context.Context, ftsQuery string, allowedScopes []string, unrestricted bool, limit int) ([]SearchHit, error) {
+// Apply validity before ranking and limiting, including vector-only candidates.
+func versionFilter(history bool) string {
+	predicate := " NOT EXISTS"
+	if history {
+		predicate = " EXISTS"
+	}
+	return " AND" + predicate + " (SELECT 1 FROM evidence e WHERE e.memory_id=m.id AND e.expires>0 AND e.expires<=?)"
+}
+
+func (s *Store) queryFTS(ctx context.Context, ftsQuery string, allowedScopes []string, unrestricted bool, limit int, history bool) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -737,7 +767,8 @@ SELECT m.id, m.scope, m.category, m.content, m.importance, m.embedding_model,
 FROM memories_fts
 JOIN memories m ON m.id = memories_fts.memory_id
 WHERE memories_fts MATCH ?`)
-	args = append(args, ftsQuery)
+	sqlBuf.WriteString(versionFilter(history))
+	args = append(args, ftsQuery, time.Now().UnixMilli())
 
 	if !unrestricted {
 		placeholders := make([]string, len(allowedScopes))
@@ -784,7 +815,7 @@ WHERE memories_fts MATCH ?`)
 	return out, nil
 }
 
-func (s *Store) loadMemoriesByIDs(ctx context.Context, ids, allowedScopes []string, unrestricted bool) ([]Memory, error) {
+func (s *Store) loadMemoriesByIDs(ctx context.Context, ids, allowedScopes []string, unrestricted, history bool) ([]Memory, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -799,8 +830,10 @@ func (s *Store) loadMemoriesByIDs(ctx context.Context, ids, allowedScopes []stri
 	sqlBuf.WriteString(`
 SELECT id, scope, category, content, importance, embedding_model,
        embedding_dim, source, created_at_ms, updated_at_ms
-FROM memories
+FROM memories m
 WHERE id IN (` + strings.Join(idPlaceholders, ",") + `)`)
+	sqlBuf.WriteString(versionFilter(history))
+	args = append(args, time.Now().UnixMilli())
 
 	if !unrestricted {
 		scopePlaceholders := make([]string, len(allowedScopes))

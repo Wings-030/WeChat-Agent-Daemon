@@ -480,9 +480,10 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 				Name:        "memory_search",
 				Description: "Search scoped long-term memory facts relevant to the query.",
 				InputSchema: objectSchema(map[string]any{
-					"query":  stringProp("Search query."),
-					"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
-					"scopes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"query":        stringProp("Search query."),
+					"history_only": map[string]any{"type": "boolean", "description": "Only for explicit questions about past facts. Returns expired versions only."},
+					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+					"scopes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				}, []string{"query"}),
 			},
 			toolDefinition{
@@ -490,6 +491,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 				Description: "Save an atomic fact into scoped long-term memory.",
 				InputSchema: objectSchema(map[string]any{
 					"content":    stringProp("Concise factual memory statement."),
+					"replaces":   stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
 					"scope":      stringProp("Memory scope (defaults to current chat scope for chat_public)."),
 					"category":   stringProp("Optional category such as fact, preference, or schedule."),
 					"importance": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
@@ -774,10 +776,12 @@ func (s *Server) callMemorySearch(ctx context.Context, b SessionBinding, args ma
 		return nil, "invalid_arguments", errors.New("query is required")
 	}
 	access := memoryAccessForBinding(b, true)
+	history, _ := args["history_only"].(bool)
 	res, err := s.memory.Search(ctx, access, memory.SearchRequest{
-		Query:  query,
-		Scopes: strSliceArg(args, "scopes"),
-		Limit:  intArg(args, "limit", 5),
+		HistoryOnly: history,
+		Query:       query,
+		Scopes:      strSliceArg(args, "scopes"),
+		Limit:       intArg(args, "limit", 5),
 	})
 	if err != nil {
 		return nil, "memory_error", err
@@ -789,6 +793,16 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	content := strings.TrimSpace(strArg(args, "content"))
 	if content == "" {
 		return nil, "invalid_arguments", errors.New("content is required")
+	}
+	if _, ok := args["replaces"]; ok {
+		if b.Audience == nil || strings.TrimSpace(b.Audience.Text) != "更正为："+content {
+			return nil, "scope_forbidden", memory.ErrScopeForbidden
+		}
+		saved, err := s.memory.Correct(ctx, *b.Audience, strArg(args, "replaces"), content)
+		if err != nil {
+			return nil, "scope_forbidden", err
+		}
+		return saved, "", nil
 	}
 	if b.Audience != nil {
 		saved, err := s.memory.Remember(ctx, *b.Audience, content)
