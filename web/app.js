@@ -319,8 +319,11 @@
     return data;
   }
 
+  function actionLabel(key) {
+    return ({"native.forward":"转发消息",forward:"转发消息",sticker_sync:"同步收藏表情",sticker_add:"收藏表情",sticker_download:"下载表情",update_contact:"修改联系人",refresh_contact:"同步联系人",apply:"发送好友申请",accept:"通过好友申请",inspect_graph:"查看记忆关联",inspect:"查看记忆",save:"保存记忆",incoming:"收到消息",reply_check:"自动回复",text:"文字消息",image:"图片",voice:"语音",schedule_create:"创建任务",schedule_delete:"删除任务",wechat_send_text:"发送文字"})[key] || "其他操作";
+  }
   function stateLabel(key) {
-    return ({allowed:"已允许",denied:"已拦截",failed:"失败",partial:"部分完成",unknown:"结果待确认，请先查看微信",queued:"等待处理",running:"正在处理",succeeded:"执行成功",available:"可用",accepted:"渠道已受理",request_received:"等待你通过",request_sent:"等待对方通过"})[key] || key;
+    return ({incoming:"收到",outgoing:"发出",allowed:"已允许",denied:"已拦截",failed:"失败",partial:"部分完成",unknown:"结果待确认，请先查看微信",queued:"等待处理",running:"正在处理",succeeded:"执行成功",available:"可用",accepted:"渠道已受理",request_received:"等待你通过",request_sent:"等待对方通过"})[key] || key;
   }
   function seconds(v) {
     const units = {h:3600,m:60,s:1,ms:.001,us:1e-6,"µs":1e-6,"μs":1e-6,ns:1e-9};
@@ -328,7 +331,7 @@
   }
 
   const nativePanel = window.nativePanel({
-    post: adminPost, node, stateLabel, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
+    post: adminPost, node, stateLabel, actionLabel, pickNative, chatNameByID, toast: showToast, modelPicker, modelLabel,
     history(id) {
       $("activity-view").value = "messages";
       openTab("activity", id);
@@ -974,6 +977,7 @@
     const view = $("activity-view").value, chat = $("activity-chat");
     const hint = $("activity-hint"), list = $("activity-rows");
     chat.hidden = view !== "messages";
+    if (chat.filterInput) chat.filterInput.hidden=chat.hidden;
     list.replaceChildren();
     hint.textContent = "正在读取…";
     try {
@@ -983,7 +987,9 @@
           const previous = contact ? JSON.stringify(["native",contact]) : chat.value;
           const data = await api("/api/chats");
           if (id !== activityRequest) return;
-          chat.replaceChildren(...(data.chats || []).map(c => new Option(c.channel + " / " + (c.name || c.chatId), JSON.stringify([c.channel, c.chatId]))));
+          cachedChats=data.chats||[];
+          chat.replaceChildren(...cachedChats.map(c=>new Option(chatLabel(c),JSON.stringify([c.channel,c.chatId]))));
+          searchable(chat);
           if ([...chat.options].some(o => o.value === previous)) chat.value = previous;
           else if (contact) { chat.selectedIndex = -1; hint.textContent = "该联系人暂无流水"; return; }
         }
@@ -992,22 +998,37 @@
         params.set("channel", channel);
         params.set("chat", target);
       }
-      const {rows,account,preview} = await api("/api/activity?" + params);
+      const data = await api("/api/activity?" + params);
+      const {account,preview}=data;
+      const hours=Number($("activity-period").value);
+      const rows=(data.rows||[]).filter(r=>!hours||Date.now()-Date.parse(r.When)<=hours*3600000);
       if (id !== activityRequest) return;
       hint.textContent = !rows?.length ? "暂无记录" : chat.hidden ? "最近 " + rows.length + " 条记录" : preview ? "本地预览 · 以下为模拟聊天记录" : "仅展示当前管理员私聊的脱敏正文，其他会话仅显示收发信息。";
       const forward = params.get("channel")==="native" ? nativePanel.forward(account,params.get("chat"),$("forward-controls")) : null;
       for (const row of rows || []) {
         const item = node("article", "", "ops-row");
         const info = node("div");
-        info.append(node("h3", row.Name), node("p", row.Detail));
-        item.append(node("time", new Date(row.When).toLocaleString("zh-CN")), info,
-          node("code", stateLabel(row.State), row.State === "denied" ? "error" : ""));
+        const parts=row.Detail.split(" · ");
+        const reason=({group_not_triggered:"没有 @ 或使用助手称呼",group_prob_skipped:"本次未主动接话",group_prob_not_allowed:"此群未开启主动接话",group_disabled:"群聊回复已关闭",group_not_whitelisted:"群聊不在回复范围",dm_disabled:"仅管理员可私聊",dm_not_whitelisted:"好友不在回复范围",paused:"自动回复已暂停",rate_limit:"请求过于频繁，请稍后再试",outside_event_window:"消息已过期"})[parts[2]];
+        const detail=node("details");
+        detail.append(node("summary","技术详情"),node("code",[row.Name,row.Detail,row.State].join(" · ")));
+        const name=actionLabel(row.Name);
+        info.append(node("h3",name),node("p",view==="messages"||view==="memory"?row.Detail:
+          [chatNameByID(parts[1]),reason||(row.State==="denied"?"原因暂时无法确认":"")].filter(Boolean).join(" · ")));
+        if(reason && /范围|群聊回复|私聊/.test(reason)) {
+          const edit=node("button","修改回复范围");
+          edit.onclick=()=>$("edit-scope").click();
+          info.append(edit);
+        }
+        if(view!=="messages") info.append(detail);
+        item.append(node("time",new Date(row.When).toLocaleString("zh-CN")),info,
+          node("span",view==="memory"?"":stateLabel(row.State),row.State==="denied"?"error":""));
         if (forward) forward(info,row.nativeId);
         list.append(item);
       }
     } catch (err) { if (id === activityRequest) hint.textContent = err.message; }
   }
-  $("activity-view").onchange = $("activity-chat").onchange = () => loadActivity();
+  $("activity-period").onchange = $("activity-view").onchange = $("activity-chat").onchange = () => loadActivity();
   $("activity-refresh").onclick = () => loadActivity(true);
   function adminPost(path, data) {
     return api("/api/" + path, {method: "POST", headers: {"Content-Type":"application/json","X-Wxagd-Action":"admin"}, body: JSON.stringify(data)});
