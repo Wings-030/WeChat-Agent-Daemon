@@ -233,6 +233,23 @@ webui:
 			t.Fatal(view, resp.StatusCode)
 		}
 	}
+	for _, authorized := range []bool{false, true} {
+		req, err := http.NewRequest("POST", srv.BaseURL()+"/api/tasks", strings.NewReader(`{"action":"list"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorized {
+			req.Header.Set("X-Wxagd-Action", "admin")
+		}
+		result, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result.Body.Close()
+		if (result.StatusCode == 200) != authorized {
+			t.Fatal(result.StatusCode)
+		}
+	}
 	// 4. GET /api/config must NEVER leak raw secrets.
 	resp, err = client.Get(srv.BaseURL() + "/api/config")
 	if err != nil || resp.StatusCode != http.StatusOK {

@@ -59,6 +59,7 @@
 
   function showLogin() {
     session++;
+    clearTasks();
     clearActivity();
     clearMemory();
     $("memory-form").reset();
@@ -424,7 +425,103 @@
   }
   $("activity-view").onchange = $("activity-chat").onchange = () => loadActivity();
   $("activity-refresh").onclick = () => loadActivity(true);
+  function adminPost(path, data) {
+    return api("/api/" + path, {method: "POST", headers: {"Content-Type":"application/json","X-Wxagd-Action":"admin"}, body: JSON.stringify(data)});
+  }
+  let taskOffset = 0, taskRequest = 0;
+  function clearTasks() {
+    taskRequest++;
+    $("task-dialog").close();
+    $("task-form").reset();
+    $("task-options").replaceChildren();
+    $("task-rows").replaceChildren();
+  }
+  const taskState = {completed:"已执行", unconfirmed:"结果未确认", skipped:"未发言", denied:"权限失效", pending:"待执行"};
+  async function loadTasks(offset = 0) {
+    const request = ++taskRequest;
+    const list = $("task-rows"), status = $("task-status");
+    status.textContent = "读取中…";
+    $("task-prev").disabled = $("task-next").disabled = true;
+    list.replaceChildren();
+    try {
+      const data = await adminPost("tasks", {action:"list", offset});
+      if (request !== taskRequest) return;
+      taskOffset = offset;
+      $("task-zone").textContent = "服务器时间 " + data.zone + " · UTC" + (data.offset >= 0 ? "+" : "") + data.offset / 3600;
+      $("task-page").textContent = "第 " + (offset / 30 + 1) + " 页";
+      $("task-prev").disabled = !offset;
+      $("task-next").disabled = !data.more;
+      status.textContent = data.tasks.length ? "" : "暂无定时任务";
+      for (const t of data.tasks) {
+        const row = node("article", "", "task-item");
+        const head = node("div"), main = node("div"), actions = node("div", "", "actions");
+        head.append(node("small", t.Channel), node("h3", t.Chat), node("code", t.Cron || "单次"));
+        const next = t.Next === 1 ? "等待调度" : t.Next ? "下次 " + memoryDate.format(t.Next) : "无后续计划";
+        main.append(node("span", t.Paused ? "已暂停" : taskState[t.Status] || t.Status,
+          "badge " + (t.Paused || ["denied","unconfirmed"].includes(t.Status) ? "badge-warn" : "badge-ok")), node("p", t.Prompt), node("code", next));
+        const history = node("details");
+        history.append(node("summary","执行记录"));
+        history.ontoggle = async () => {
+          if (!history.open) return;
+          try {
+            const runs = await adminPost("tasks", {action:"history", id:t.ID});
+            history.replaceChildren(node("summary","执行记录"));
+            if (!runs.length) history.append(node("p","尚未执行"));
+            for (const run of runs) history.append(node("p", memoryDate.format(run.Started) + " · " + taskState[run.Status]));
+          } catch (err) { showToast(err.message,true); }
+        };
+        main.append(history);
+        for (const [action, label] of [[t.Paused ? "resume":"pause",t.Paused ? "恢复":"暂停"],["run","立即执行"],["delete","删除"]]) {
+          if ((!t.Next && action === "pause") || (action === "run" && (t.Paused || t.Next === 1))) continue;
+          const btn = node("button", label);
+          btn.onclick = async () => {
+            if (["run","delete"].includes(action) && !confirm("确认" + label + "「" + t.Chat + "」的任务？")) return;
+            btn.disabled = true;
+            try {
+              await adminPost("tasks",{id:t.ID, action});
+              if (request === taskRequest) loadTasks(action === "delete" && data.tasks.length === 1 ? Math.max(0, offset - 30) : offset);
+            } catch (err) { btn.disabled = false; showToast(err.message,true); }
+          };
+          actions.append(btn);
+        }
+        row.append(head,main,actions);
+        list.append(row);
+      }
+    } catch (err) { if (request === taskRequest) status.textContent = err.message; }
+  }
+  $("task-prev").onclick = () => loadTasks(taskOffset - 30);
+  $("task-next").onclick = () => loadTasks(taskOffset + 30);
+  $("task-refresh").onclick = () => loadTasks(taskOffset);
+  $("task-close").onclick = () => $("task-dialog").close();
+  $("task-mode").onchange = () => {
+    const repeat = $("task-mode").value === "cron";
+    $("task-once").hidden = $("task-at").disabled = repeat;
+    $("task-repeat").hidden = $("task-cron").disabled = !repeat;
+  };
+  $("task-new").onclick = async () => {
+    $("task-form").reset();
+    $("task-mode").onchange();
+    $("task-error").textContent = "";
+    $("task-dialog").showModal();
+    try {
+      const {chats} = await api("/api/chats");
+      $("task-options").replaceChildren(...(chats || []).map(c => new Option(c.channel + " " + c.name, c.chatId)));
+    } catch { /* Manual entry remains available. */ }
+  };
+  $("task-form").onsubmit = async event => {
+    event.preventDefault();
+    $("task-save").disabled = true;
+    const when = $("task-mode").value === "cron" ? {cron:$("task-cron").value.trim()} : {at:new Date($("task-at").value).toISOString()};
+    try {
+      await adminPost("tasks",{action:"create", channel:$("task-channel").value, chat:$("task-chat").value.trim(), prompt:$("task-prompt").value, ...when});
+      $("task-dialog").close();
+      loadTasks();
+    } catch (err) { $("task-error").textContent = err.message; }
+    finally { $("task-save").disabled = false; }
+  };
   function openTab(name) {
+    clearTasks();
+    if (name === "tasks") loadTasks();
     clearActivity();
     if (name === "activity") loadActivity();
     if (name === "memory") loadMemory(0);
