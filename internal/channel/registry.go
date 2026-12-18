@@ -10,13 +10,11 @@ import (
 )
 
 // Registry manages active WeChat Channel adapters and implements mcp.WeChatGateway
-// with Shadow-mode and emergency-pause outbound interception.
+// with emergency-pause outbound interception.
 type Registry struct {
-	mu          sync.RWMutex
-	channels    map[string]Channel
-	isShadow    func(chatID string) bool
-	isPaused    func() bool
-	onShadowOut func(channel, chatID, kind, summary string)
+	mu       sync.RWMutex
+	channels map[string]Channel
+	isPaused func() bool
 }
 
 // NewRegistry creates an empty channel Registry.
@@ -26,16 +24,10 @@ func NewRegistry() *Registry {
 	}
 }
 
-// SetOutboundGuards wires Shadow-mode and emergency-pause checks into MCP outbound tools.
-func (r *Registry) SetOutboundGuards(
-	isShadow func(chatID string) bool,
-	isPaused func() bool,
-	onShadowOut func(channel, chatID, kind, summary string),
-) {
+// SetPauseGuard wires emergency-pause checks into MCP outbound tools.
+func (r *Registry) SetPauseGuard(isPaused func() bool) {
 	r.mu.Lock()
-	r.isShadow = isShadow
 	r.isPaused = isPaused
-	r.onShadowOut = onShadowOut
 	r.mu.Unlock()
 }
 
@@ -99,27 +91,19 @@ func (r *Registry) Capabilities(name string) mcp.Capabilities {
 	return ch.Capabilities()
 }
 
-func (r *Registry) checkOutbound(channelName, chatID, kind, summary string) (intercepted bool, res mcp.SendResult, err error) {
+func (r *Registry) checkOutbound() error {
 	r.mu.RLock()
-	shadowFn := r.isShadow
 	pauseFn := r.isPaused
-	shadowCB := r.onShadowOut
 	r.mu.RUnlock()
 
-	if shadowFn != nil && shadowFn(chatID) {
-		if shadowCB != nil {
-			shadowCB(channelName, chatID, kind, summary)
-		}
-		return true, mcp.SendResult{Status: "shadow_intercepted"}, nil
-	}
 	if pauseFn != nil && pauseFn() {
-		return true, mcp.SendResult{}, &mcp.GatewayError{
+		return &mcp.GatewayError{
 			Code:      "daemon_paused",
 			Message:   "outbound sending is paused by administrator",
 			Retryable: false,
 		}
 	}
-	return false, mcp.SendResult{}, nil
+	return nil
 }
 
 func (r *Registry) requireChannel(name string) (Channel, error) {
@@ -136,8 +120,8 @@ func (r *Registry) requireChannel(name string) (Channel, error) {
 
 // SendText implements mcp.WeChatGateway.
 func (r *Registry) SendText(ctx context.Context, channelName string, req mcp.SendTextRequest) (mcp.SendResult, error) {
-	if intercepted, res, err := r.checkOutbound(channelName, req.ChatID, "text", req.Text); intercepted {
-		return res, err
+	if err := r.checkOutbound(); err != nil {
+		return mcp.SendResult{}, err
 	}
 	ch, err := r.requireChannel(channelName)
 	if err != nil {
@@ -148,8 +132,8 @@ func (r *Registry) SendText(ctx context.Context, channelName string, req mcp.Sen
 
 // SendImage implements mcp.WeChatGateway.
 func (r *Registry) SendImage(ctx context.Context, channelName string, req mcp.SendImageRequest) (mcp.SendResult, error) {
-	if intercepted, res, err := r.checkOutbound(channelName, req.ChatID, "image", req.Path); intercepted {
-		return res, err
+	if err := r.checkOutbound(); err != nil {
+		return mcp.SendResult{}, err
 	}
 	ch, err := r.requireChannel(channelName)
 	if err != nil {
@@ -160,8 +144,8 @@ func (r *Registry) SendImage(ctx context.Context, channelName string, req mcp.Se
 
 // SendFile implements mcp.WeChatGateway.
 func (r *Registry) SendFile(ctx context.Context, channelName string, req mcp.SendFileRequest) (mcp.SendResult, error) {
-	if intercepted, res, err := r.checkOutbound(channelName, req.ChatID, "file", req.Path); intercepted {
-		return res, err
+	if err := r.checkOutbound(); err != nil {
+		return mcp.SendResult{}, err
 	}
 	ch, err := r.requireChannel(channelName)
 	if err != nil {
@@ -172,8 +156,8 @@ func (r *Registry) SendFile(ctx context.Context, channelName string, req mcp.Sen
 
 // SendSticker implements mcp.WeChatGateway.
 func (r *Registry) SendSticker(ctx context.Context, channelName string, req mcp.SendStickerRequest) (mcp.SendResult, error) {
-	if intercepted, res, err := r.checkOutbound(channelName, req.ChatID, "sticker", req.SourceKind+":"+req.StickerID); intercepted {
-		return res, err
+	if err := r.checkOutbound(); err != nil {
+		return mcp.SendResult{}, err
 	}
 	ch, err := r.requireChannel(channelName)
 	if err != nil {

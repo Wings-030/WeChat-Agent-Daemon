@@ -3,7 +3,6 @@
 
   let currentOverview = null;
   let currentConfig = null;
-  let shadowTimer = null;
   let nativeQRTimer = null;
   let weixinocQRTimer = null;
 
@@ -51,10 +50,9 @@
   }
 
   function stopTimers() {
-    if (shadowTimer) clearInterval(shadowTimer);
     if (nativeQRTimer) clearInterval(nativeQRTimer);
     if (weixinocQRTimer) clearInterval(weixinocQRTimer);
-    shadowTimer = nativeQRTimer = weixinocQRTimer = null;
+    nativeQRTimer = weixinocQRTimer = null;
   }
 
   function splitList(str) {
@@ -98,7 +96,6 @@
       pauseBtn.textContent = "紧急暂停";
     }
 
-    $("badge-shadow").classList.toggle("hidden", !data.shadowEnabled);
 
     const byName = {};
     (data.channels || []).forEach((c) => { byName[c.channel] = c; });
@@ -137,74 +134,6 @@
     detail.textContent = `账号: ${st.accountId || "-"} · ${st.detail || "-"}`;
   }
 
-  async function loadShadow() {
-    const chatID = $("shadow-filter-chat").value.trim();
-    const q = new URLSearchParams({ limit: "50" });
-    if (chatID) q.set("chat_id", chatID);
-    const data = await api(`/api/shadow?${q.toString()}`);
-    const list = $("shadow-list");
-    const items = data.items || [];
-    if (items.length === 0) {
-      list.innerHTML = `<p class="muted">暂无 Shadow 拦截记录。</p>`;
-      return;
-    }
-    list.innerHTML = "";
-    for (const item of items) {
-      const card = document.createElement("div");
-      card.className = "shadow-item";
-
-      let bubbles = [];
-      try { bubbles = JSON.parse(item.bubblesJson || "[]"); } catch {}
-      let tools = [];
-      try { tools = JSON.parse(item.toolCallsJson || "[]"); } catch {}
-
-      const meta = document.createElement("div");
-      meta.className = "shadow-meta";
-      meta.innerHTML = `
-        <span class="badge">${escapeHtml(item.channel)}</span>
-        <strong>${escapeHtml(item.chatId)}</strong>
-        <span>触发: ${escapeHtml(item.triggerReason || "-")}</span>
-        <span>耗时: ${item.latencyMs ?? 0}ms</span>
-        ${item.skipped ? '<span class="badge badge-warn">[SKIP] 静默</span>' : ""}
-        <span>${new Date(item.createdAt).toLocaleString()}</span>
-      `;
-      card.appendChild(meta);
-
-      if (item.inputSummary) {
-        const inp = document.createElement("div");
-        inp.className = "muted";
-        inp.textContent = `入站摘要：${item.inputSummary}`;
-        card.appendChild(inp);
-      }
-
-      if (Array.isArray(bubbles) && bubbles.length > 0) {
-        const stack = document.createElement("div");
-        stack.className = "bubble-stack";
-        for (const b of bubbles) {
-          const el = document.createElement("div");
-          el.className = "bubble";
-          el.textContent = b;
-          stack.appendChild(el);
-        }
-        card.appendChild(stack);
-      } else if (item.draftReply) {
-        const raw = document.createElement("div");
-        raw.className = "bubble";
-        raw.textContent = item.draftReply;
-        card.appendChild(raw);
-      }
-
-      if (Array.isArray(tools) && tools.length > 0) {
-        const tDiv = document.createElement("div");
-        tDiv.className = "muted";
-        tDiv.textContent = "工具调用：" + tools.map((t) => `${t.name}(${t.status || t.decision || "ok"})`).join(", ");
-        card.appendChild(tDiv);
-      }
-
-      list.appendChild(card);
-    }
-  }
-
   async function loadChats() {
     try {
       const data = await api("/api/chats");
@@ -225,8 +154,6 @@
     const c = data.config;
 
     $("cfg-persona-prompt").value = c.persona?.system_prompt || "";
-    $("cfg-shadow-enabled").checked = Boolean(c.shadow?.enabled);
-    $("cfg-shadow-chats").value = joinList(c.shadow?.chat_ids);
     $("cfg-admin-native").value = joinList(c.admins?.native_ids);
     $("cfg-admin-weixinoc").value = joinList(c.admins?.weixinoc_ids);
 
@@ -314,7 +241,6 @@
       const name = btn.dataset.tab;
       $(`tab-${name}`).classList.remove("hidden");
       if (name === "overview") await loadOverview();
-      if (name === "shadow") await loadShadow();
       if (name === "proactive") await loadChats();
       if (name === "config") await loadConfig();
     });
@@ -400,9 +326,6 @@
     }
   });
 
-  $("btn-shadow-refresh").addEventListener("click", () => loadShadow().catch((e) => showToast(e.message, true)));
-  $("shadow-filter-chat").addEventListener("change", () => loadShadow().catch(() => {}));
-
   $("proactive-chat-select").addEventListener("change", (e) => {
     if (!e.target.value) return;
     const [ch, cid] = e.target.value.split("|");
@@ -428,13 +351,12 @@
           channel: $("proactive-channel").value,
           chatId: $("proactive-chat-id").value.trim(),
           prompt: $("proactive-prompt").value.trim(),
-          bypassShadow: $("proactive-bypass-shadow").checked,
         }),
       });
       const box = $("proactive-result");
       box.classList.remove("hidden");
       box.textContent = [
-        `状态：${res.shadowIntercepted ? "已被 试运行模式拦截（未真实发送）" : res.skipped ? "[SKIP] 模型决定不发送" : "已发送"}`,
+        `状态：${res.skipped ? "[SKIP] 模型决定不发送" : "已发送"}`,
         `耗时：${res.latencyMs}ms · 会话：${res.sessionId}`,
         `拆条结果：\n${(res.bubbles || []).map((b, i) => `${i + 1}. ${b}`).join("\n") || "(无)"}`,
       ].join("\n\n");
@@ -453,8 +375,6 @@
     const next = structuredClone(currentConfig.config);
 
     next.persona.system_prompt = $("cfg-persona-prompt").value;
-    next.shadow.enabled = $("cfg-shadow-enabled").checked;
-    next.shadow.chat_ids = splitList($("cfg-shadow-chats").value);
     next.admins.native_ids = splitList($("cfg-admin-native").value);
     next.admins.weixinoc_ids = splitList($("cfg-admin-weixinoc").value);
 
@@ -501,13 +421,7 @@
   });
 
   async function initDashboard() {
-    await Promise.all([loadOverview(), loadShadow(), loadConfig(), loadChats()]);
-    if (shadowTimer) clearInterval(shadowTimer);
-    shadowTimer = setInterval(() => {
-      if ($("shadow-auto-refresh").checked && !$("tab-shadow").classList.contains("hidden")) {
-        loadShadow().catch(() => {});
-      }
-    }, 5000);
+    await Promise.all([loadOverview(), loadConfig(), loadChats()]);
   }
 
   // Boot: check existing session cookie

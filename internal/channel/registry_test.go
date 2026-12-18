@@ -44,30 +44,15 @@ func (m *mockChannel) GetMessage(context.Context, string, string) (mcp.MessageSu
 }
 func (m *mockChannel) ListChats(context.Context, int) ([]mcp.ChatSummary, error) { return nil, nil }
 
-func TestRegistryShadowAndPauseGuards(t *testing.T) {
+func TestRegistryPauseGuard(t *testing.T) {
 	ctx := context.Background()
 	reg := NewRegistry()
 	ch := &mockChannel{name: "native"}
 	reg.Register(ch)
 
-	shadowed := false
 	paused := false
-	shadowHits := 0
-	reg.SetOutboundGuards(
-		func(string) bool { return shadowed },
-		func() bool { return paused },
-		func(_, _, _, _ string) { shadowHits++ },
-	)
-
-	// Shadow intercepts MCP outbound send without calling real channel.
-	shadowed = true
-	res, err := reg.SendText(ctx, "native", mcp.SendTextRequest{ChatID: "c1", Text: "hi"})
-	if err != nil || res.Status != "shadow_intercepted" || ch.sendCount != 0 || shadowHits != 1 {
-		t.Fatalf("expected shadow interception, res=%+v err=%v sends=%d hits=%d", res, err, ch.sendCount, shadowHits)
-	}
-
+	reg.SetPauseGuard(func() bool { return paused })
 	// Pause blocks MCP outbound send with error.
-	shadowed = false
 	paused = true
 	if _, err := reg.SendText(ctx, "native", mcp.SendTextRequest{ChatID: "c1", Text: "hi"}); err == nil || ch.sendCount != 0 {
 		t.Fatalf("expected pause rejection, err=%v sends=%d", err, ch.sendCount)

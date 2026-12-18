@@ -83,8 +83,7 @@ type PromptInput struct {
 	MemoryContext      string
 }
 
-// ToolCallSummary captures tool execution and policy decision details for audit
-// and Shadow inspection.
+// ToolCallSummary captures tool execution and policy decision details for audit.
 type ToolCallSummary struct {
 	ID       string `json:"id,omitempty"`
 	Name     string `json:"name"`

@@ -100,7 +100,6 @@ func (e *Engine) formatStatusReport(ctx context.Context) string {
 	fmt.Fprintf(&b, "wxagd 状态概览\n")
 	fmt.Fprintf(&b, "- 引擎：%s\n", cfg.Runtime.DefaultEngine)
 	fmt.Fprintf(&b, "- 紧急暂停：%v\n", e.IsPaused())
-	fmt.Fprintf(&b, "- 全局 试运行模式：%v\n", cfg.Shadow.Enabled)
 
 	if e.store != nil {
 		if sessions, err := e.store.ListChatSessions(ctx); err == nil {

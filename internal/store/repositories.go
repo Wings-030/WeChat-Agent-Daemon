@@ -68,22 +68,6 @@ type AuditLog struct {
 	CreatedAt   time.Time
 }
 
-// ShadowRecord stores an intercepted Shadow mode draft reply.
-type ShadowRecord struct {
-	ID            int64
-	Channel       string
-	ChatID        string
-	SenderID      string
-	TriggerReason string
-	InputSummary  string
-	DraftReply    string
-	BubblesJSON   string
-	ToolCallsJSON string
-	LatencyMS     int64
-	Skipped       bool
-	CreatedAt     time.Time
-}
-
 // GetCursor loads the persisted cursor and sync_buf for a channel account.
 func (s *Store) GetCursor(ctx context.Context, channel, accountID string) (ChannelCursor, error) {
 	var cur ChannelCursor
@@ -536,89 +520,6 @@ LIMIT ?`, limit)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: iterate audit logs: %w", err)
-	}
-	return out, nil
-}
-
-// RecordShadow saves an intercepted Shadow mode draft response.
-func (s *Store) RecordShadow(ctx context.Context, rec ShadowRecord) (int64, error) {
-	now := rec.CreatedAt
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	if strings.TrimSpace(rec.BubblesJSON) == "" {
-		rec.BubblesJSON = "[]"
-	}
-	if strings.TrimSpace(rec.ToolCallsJSON) == "" {
-		rec.ToolCallsJSON = "[]"
-	}
-
-	res, err := s.db.ExecContext(ctx, `
-INSERT INTO shadow_records (
-	channel, chat_id, sender_id, trigger_reason, input_summary, draft_reply,
-	bubbles_json, tool_calls_json, latency_ms, skipped, created_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		rec.Channel, rec.ChatID, rec.SenderID, rec.TriggerReason, rec.InputSummary,
-		rec.DraftReply, rec.BubblesJSON, rec.ToolCallsJSON, rec.LatencyMS,
-		boolToInt(rec.Skipped), now.UTC().UnixMilli(),
-	)
-	if err != nil {
-		return 0, fmt.Errorf("store: record shadow: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("store: shadow last insert id: %w", err)
-	}
-	return id, nil
-}
-
-// ListShadowRecords returns Shadow mode records newest first, optionally filtered by chatID.
-func (s *Store) ListShadowRecords(ctx context.Context, limit int, chatIDFilter string) ([]ShadowRecord, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if strings.TrimSpace(chatIDFilter) != "" {
-		rows, err = s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, sender_id, trigger_reason, input_summary, draft_reply,
-       bubbles_json, tool_calls_json, latency_ms, skipped, created_at_ms
-FROM shadow_records
-WHERE chat_id = ?
-ORDER BY created_at_ms DESC, id DESC
-LIMIT ?`, chatIDFilter, limit)
-	} else {
-		rows, err = s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, sender_id, trigger_reason, input_summary, draft_reply,
-       bubbles_json, tool_calls_json, latency_ms, skipped, created_at_ms
-FROM shadow_records
-ORDER BY created_at_ms DESC, id DESC
-LIMIT ?`, limit)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: list shadow records: %w", err)
-	}
-	defer rows.Close()
-
-	var out []ShadowRecord
-	for rows.Next() {
-		var r ShadowRecord
-		var skippedInt int
-		var createdMS int64
-		if err := rows.Scan(
-			&r.ID, &r.Channel, &r.ChatID, &r.SenderID, &r.TriggerReason, &r.InputSummary,
-			&r.DraftReply, &r.BubblesJSON, &r.ToolCallsJSON, &r.LatencyMS, &skippedInt, &createdMS,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan shadow record: %w", err)
-		}
-		r.Skipped = skippedInt != 0
-		r.CreatedAt = millisToTime(createdMS)
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate shadow records: %w", err)
 	}
 	return out, nil
 }

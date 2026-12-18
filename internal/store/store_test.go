@@ -101,7 +101,7 @@ func TestStoreInboundDedupeAndPrune(t *testing.T) {
 	}
 }
 
-func TestStoreSessionsChatLogsAuditAndShadow(t *testing.T) {
+func TestStoreSessionsChatLogsAndAudit(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(ctx, ":memory:")
 	if err != nil {
@@ -186,18 +186,6 @@ func TestStoreSessionsChatLogsAuditAndShadow(t *testing.T) {
 	audits, err := s.ListAuditLogs(ctx, 10, "denied")
 	if err != nil || len(audits) != 1 || audits[0].ToolName != "run_command" {
 		t.Fatalf("unexpected ListAuditLogs: %+v err=%v", audits, err)
-	}
-
-	if _, err := s.RecordShadow(ctx, ShadowRecord{
-		Channel: "native", ChatID: "group@chatroom", SenderID: "u1",
-		TriggerReason: "mention", InputSummary: "hello", DraftReply: "hi there",
-		LatencyMS: 120,
-	}); err != nil {
-		t.Fatalf("RecordShadow failed: %v", err)
-	}
-	shadows, err := s.ListShadowRecords(ctx, 10, "group@chatroom")
-	if err != nil || len(shadows) != 1 || shadows[0].DraftReply != "hi there" {
-		t.Fatalf("unexpected ListShadowRecords: %+v err=%v", shadows, err)
 	}
 
 	if err := s.DeleteChatSession(ctx, "native", "group@chatroom"); err != nil {

@@ -11,11 +11,6 @@ daemon:
   log_format: json         # json | text
   paused: false
 
-shadow:
-  # Keep dry-run mode enabled during initial verification to intercept outbound WeChat sends.
-  enabled: true
-  chat_ids: []
-
 admins:
   native_ids: []
   weixinoc_ids: []

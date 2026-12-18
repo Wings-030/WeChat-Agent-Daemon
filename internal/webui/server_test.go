@@ -15,6 +15,7 @@ import (
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/pipeline"
 	"wechat-agent-daemon/internal/runtime"
@@ -35,7 +36,22 @@ func (stubProactiveRuntime) ResetSession(context.Context, string, string) error 
 func (stubProactiveRuntime) CancelTurn(context.Context, string, string) error   { return nil }
 func (stubProactiveRuntime) Close() error                                       { return nil }
 
-func TestWebUIAuthConfigHotReloadPauseShadowAndProactive(t *testing.T) {
+type proactiveChannel struct {
+	channel.Channel
+	sent []mcp.SendTextRequest
+}
+
+func (*proactiveChannel) Name() string                   { return "native" }
+func (*proactiveChannel) Capabilities() mcp.Capabilities { return mcp.Capabilities{} }
+func (*proactiveChannel) Status() channel.HealthStatus {
+	return channel.HealthStatus{Channel: "native"}
+}
+func (c *proactiveChannel) SendText(_ context.Context, req mcp.SendTextRequest) (mcp.SendResult, error) {
+	c.sent = append(c.sent, req)
+	return mcp.SendResult{Status: "sent"}, nil
+}
+
+func TestWebUIAuthConfigHotReloadPauseAndProactive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -44,8 +60,6 @@ func TestWebUIAuthConfigHotReloadPauseShadowAndProactive(t *testing.T) {
 	initialYAML := `
 daemon:
   data_dir: ` + filepath.ToSlash(dir) + `
-shadow:
-  enabled: true
 peripherals:
   stt:
     enabled: false
@@ -184,7 +198,9 @@ webui:
 		t.Fatalf("expected engine resumed")
 	}
 
-	// 7. Manual proactive send under Shadow mode records Shadow entry and returns bubbles.
+	// 7. Manual proactive sends reach the selected channel.
+	out := &proactiveChannel{}
+	reg.Register(out)
 	resp, err = client.Post(srv.BaseURL()+"/api/proactive/send", "application/json",
 		strings.NewReader(`{"channel":"native","chatId":"wxid_friend","prompt":"早安问候"}`))
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -193,15 +209,8 @@ webui:
 	var proRes pipeline.ProactiveResult
 	_ = json.NewDecoder(resp.Body).Decode(&proRes)
 	resp.Body.Close()
-	if !proRes.ShadowIntercepted || len(proRes.Bubbles) != 2 {
+	if len(out.sent) != 2 || len(proRes.Bubbles) != 2 {
 		t.Fatalf("unexpected proactive result: %+v", proRes)
-	}
-
-	resp, _ = client.Get(srv.BaseURL() + "/api/shadow?chat_id=wxid_friend")
-	shadowRaw, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(shadowRaw), "早安呀") {
-		t.Fatalf("expected proactive draft recorded in /api/shadow, got %s", string(shadowRaw))
 	}
 
 	// 8. Logout invalidates session cookie.

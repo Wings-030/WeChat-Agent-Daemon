@@ -92,23 +92,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created
 	ON audit_logs (created_at_ms DESC, id DESC);
-
-CREATE TABLE IF NOT EXISTS shadow_records (
-	id              INTEGER PRIMARY KEY AUTOINCREMENT,
-	channel         TEXT NOT NULL,
-	chat_id         TEXT NOT NULL,
-	sender_id       TEXT NOT NULL,
-	trigger_reason  TEXT NOT NULL DEFAULT '',
-	input_summary   TEXT NOT NULL DEFAULT '',
-	draft_reply     TEXT NOT NULL DEFAULT '',
-	bubbles_json    TEXT NOT NULL DEFAULT '[]',
-	tool_calls_json TEXT NOT NULL DEFAULT '[]',
-	latency_ms      INTEGER NOT NULL DEFAULT 0,
-	skipped         INTEGER NOT NULL DEFAULT 0,
-	created_at_ms   INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_shadow_records_created
-	ON shadow_records (created_at_ms DESC, id DESC);
 `,
 	},
 }
