@@ -4,8 +4,9 @@
 
 ## 文档
 
-- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.4 修订版）
+- 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.5）
 - 阶段开发路线图：[docs/roadmap.md](docs/roadmap.md)
+- [统一身份与长期记忆设计](docs/memory-architecture.md)（阶段 4.5，待开发）
 - 外部协议契约：[docs/contracts.md](docs/contracts.md)
 
 ## 升级说明
@@ -46,7 +47,8 @@
 - **阶段 2（已完成）**：已完成 `AgentRuntime` 与两档权限治理（`internal/runtime`）、`agy` ACP 运行时适配器（`internal/runtime/agy`，`chat_public` 物理隔离、`admin_private` 默认共享全局 `antigravity-cli`）、本地 HTTP MCP Server 与生图安全桥接（`internal/mcp`），并已在 `sgroot` 上使用官方 `agy acp --stdio` + `gemini-4-hydrogen-low` 完成实机冒烟验收。
 - **阶段 3（已完成，待实流验证）**：已完成会话隔离媒体沙箱与入站 STT（`internal/media`）、统一渠道层与紧急暂停网关（`internal/channel`）、`agent-wechat-native` v4.10.1 适配器（`internal/channel/native`）、`weixin_oc` 长轮询与 CDN 加解密适配器（`internal/channel/weixinoc`）、以及防抖/唤醒/概率插话/本地指令/拟人化管线（`internal/pipeline`），并已集成至 `cmd/wxagd`。
 - **阶段 4（代码已完成，待 `sgroot` 实流验证与灰度发布）**：已完成零构建内嵌中文 WebUI（`web/` + `internal/webui`，含令牌登录、健康总览与双渠道扫码、`weixin_oc` 独立启停、核心配置热保存与手动主动发言）。可选的数据清洗不在本仓库范围内，由外部按需处理。
-- **阶段 5（下一步）**：实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
+- **阶段 4.5（下一步，待开发）**　按人物身份管理跨私聊、跨群记忆与关系。管理员 Native 和 OC 共享获准的长期记忆，各自保留独立 Agent 会话。写入时分级，按轮次或消息数整理，支持更正和遗忘。
+- **阶段 5（待开发）**　实现出站 TTS 工具 `wechat_send_voice`、SQLite 持久化定时调度器（`schedule_*`）、原生表情增强与群交互增强。
 
 ## 目录规划
 
@@ -57,8 +59,9 @@ WeChat-Agent-Daemon/
 ├── configs/
 │   └── config.example.yaml     # 主配置模板
 ├── docs/
-│   ├── requirements.md         # 需求规格方案（v1.4 修订版）
+│   ├── requirements.md         # 需求规格方案（v1.5）
 │   ├── roadmap.md              # 阶段开发路线图
+│   ├── memory-architecture.md  # 阶段 4.5 记忆系统设计
 │   └── contracts.md            # 外部协议契约（阶段 0 定案）
 ├── internal/
 │   ├── channel/
