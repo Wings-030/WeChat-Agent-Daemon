@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/channel/weixinoc"
@@ -43,6 +44,7 @@ type Options struct {
 	AdminToken     string
 	Version        string
 	StartedAt      time.Time
+	Backups        *backup.Manager
 	ConfigManager  *config.Manager
 	Store          *store.Store
 	Memory         *memory.Store
@@ -62,6 +64,7 @@ type Server struct {
 	listenAddr string
 	version    string
 	startedAt  time.Time
+	backups    *backup.Manager
 	cfgMgr     *config.Manager
 	store      *store.Store
 	memory     *memory.Store
@@ -112,6 +115,7 @@ func NewServer(opts Options) *Server {
 		version:        opts.Version,
 		startedAt:      started,
 		cfgMgr:         opts.ConfigManager,
+		backups:        opts.Backups,
 		store:          opts.Store,
 		memory:         opts.Memory,
 		pipeline:       opts.Pipeline,
@@ -215,6 +219,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/memory/change", s.requireAuth(s.handleMemoryChange))
 	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("/api/memory/export", s.requireAuth(s.exportMemory))
+	mux.HandleFunc("/api/backups", s.requireAuth(s.snapshots))
 	mux.HandleFunc("/api/tasks", s.requireAuth(s.tasks))
 	mux.HandleFunc("/api/activity", s.requireAuth(s.activity))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
@@ -481,6 +486,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Admins.WeixinOCIDs = current.Admins.WeixinOCIDs
 		next.Channels.WeixinOC = current.Channels.WeixinOC
 		next.Runtime.Agy.BinaryPath = current.Runtime.Agy.BinaryPath
+		next.Daemon.DataDir = current.Daemon.DataDir
+		next.Daemon.DBPath = current.Daemon.DBPath
+		next.Daemon.MemoryDBPath = current.Daemon.MemoryDBPath
 		restoreBlankSecrets(next, current)
 
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {

@@ -69,13 +69,14 @@ type Config struct {
 
 // DaemonConfig controls process paths, logging, and global pause state.
 type DaemonConfig struct {
-	DataDir         string `yaml:"data_dir"`
-	DBPath          string `yaml:"db_path"`
-	MemoryDBPath    string `yaml:"memory_db_path"`
-	MediaSandboxDir string `yaml:"media_sandbox_dir"`
-	LogLevel        string `yaml:"log_level"`
-	LogFormat       string `yaml:"log_format"`
-	Paused          bool   `yaml:"paused"`
+	BackupInterval  Duration `yaml:"backup_interval"`
+	DataDir         string   `yaml:"data_dir"`
+	DBPath          string   `yaml:"db_path"`
+	MemoryDBPath    string   `yaml:"memory_db_path"`
+	MediaSandboxDir string   `yaml:"media_sandbox_dir"`
+	LogLevel        string   `yaml:"log_level"`
+	LogFormat       string   `yaml:"log_format"`
+	Paused          bool     `yaml:"paused"`
 }
 
 // AdminsConfig lists administrator IDs per channel.
@@ -433,6 +434,9 @@ func (c *Config) Secrets() []string {
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
+	if d := time.Duration(c.Daemon.BackupInterval); d != 0 && d < time.Hour {
+		errs = append(errs, errors.New("daemon.backup_interval must be zero or at least 1h"))
+	}
 	if d := time.Duration(c.Pipeline.IdleReview); d != 0 && d < 5*time.Minute {
 		errs = append(errs, errors.New("pipeline.idle_review must be zero or at least 5m"))
 	}
