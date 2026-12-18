@@ -1,0 +1,53 @@
+package backup
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/store"
+)
+
+func fixture(t *testing.T) *Manager {
+	t.Helper()
+	d := t.TempDir()
+	m := &Manager{Root: filepath.Join(d, "backups"), Paths: [3]string{filepath.Join(d, "a.db"), filepath.Join(d, "b.db"), filepath.Join(d, "config.yaml")}}
+	if err := os.WriteFile(m.Paths[2], []byte("daemon: {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+func TestSnapshot(t *testing.T) {
+	m := fixture(t)
+	ctx := t.Context()
+	a, err := store.Open(ctx, m.Paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := memory.Open(ctx, m.Paths[1], memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	id, err := m.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Verify(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Verify(ctx, "../"); err == nil {
+		t.Fatal("traversal")
+	}
+	list, err := m.List()
+	if err != nil || len(list) != 1 || list[0].Bytes <= 0 {
+		t.Fatal(list, err)
+	}
+	if err = os.WriteFile(filepath.Join(m.Root, id, names[0]), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if m.Verify(ctx, id) == nil {
+		t.Fatal("corrupt copy")
+	}
+}
