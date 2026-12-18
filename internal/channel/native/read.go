@@ -66,25 +66,28 @@ func (a *Adapter) messageAction(ctx context.Context, base string, r mcp.NativeRe
 	if err != nil {
 		return nil, err
 	}
-	var op struct{ ID, Status string }
+	var op struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	}
 	if json.Unmarshal(raw, &op) != nil || op.ID == "" {
 		return nil, &mcp.GatewayError{Code: "send_unconfirmed"}
 	}
 	poll, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	for op.Status == "pending" || op.Status == "queued" || op.Status == "running" {
+	for op.State == "pending" || op.State == "queued" || op.State == "running" {
 		select {
 		case <-poll.Done():
 			return nil, &mcp.GatewayError{Code: "send_unconfirmed"}
 		case <-time.After(250 * time.Millisecond):
 		}
-		op.Status, err = a.PollAccountOperation(poll, op.ID)
+		op.State, err = a.PollAccountOperation(poll, op.ID)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if op.Status != "succeeded" {
+	if op.State != "succeeded" {
 		return nil, &mcp.GatewayError{Code: "send_unconfirmed"}
 	}
-	return op, nil
+	return map[string]string{"id": op.ID, "state": op.State}, nil
 }
