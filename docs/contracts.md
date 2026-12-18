@@ -123,6 +123,10 @@
 
 ---
 
+### 1.4 账户额度与模型清单（2026-12-18）
+
+在 sgroot 的 agy 1.6.0 实测 `usage --json`，读取 `command.data.groups[].buckets[]` 的 `window`、`remaining_fraction` 与可选 `reset_time`。额度为 CLI 默认登录账户的共享值。模型清单由 `agy models` 返回，首列为模型 ID。ACP 子命令未列出通用 `--effort` 参数，使用模型 ID 所带的推理档位。
+
 ## 2. `agent-wechat-native` v4.10.1 协议契约
 
 ### 2.1 基础传输与错误处理

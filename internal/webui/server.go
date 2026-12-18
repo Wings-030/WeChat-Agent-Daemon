@@ -377,6 +377,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		paused = s.pipeline.IsPaused()
 	}
 
+	var monitor runtime.Monitor
+	if s.pipeline != nil {
+		monitor = s.pipeline.Monitor()
+	}
 	activeSessions := 0
 	if s.store != nil {
 		if list, err := s.store.ListChatSessions(r.Context()); err == nil {
@@ -404,6 +408,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"nativeEnabled":   nativeEnabled,
 		"weixinocEnabled": ocEnabled,
 		"activeSessions":  activeSessions,
+		"monitor":         monitor,
 		"memoryCount":     memoryCount,
 		"uptimeSeconds":   int64(time.Since(s.startedAt).Seconds()),
 		"channels":        chStatuses,
@@ -472,6 +477,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		next.Admins.MemoryOwner = current.Admins.MemoryOwner
 		next.Admins.WeixinOCIDs = current.Admins.WeixinOCIDs
 		next.Channels.WeixinOC = current.Channels.WeixinOC
+		next.Runtime.Agy.BinaryPath = current.Runtime.Agy.BinaryPath
 		restoreBlankSecrets(next, current)
 
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {

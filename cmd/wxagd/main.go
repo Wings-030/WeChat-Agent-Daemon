@@ -176,6 +176,8 @@ func run() error {
 		return runSmokeTurn(ctx, cfg, memStore, mcpSrv, agyAdapter, *smokePrompt, *smokeProfile, *smokeChat, *smokeModel)
 	}
 
+	stopMonitor := agyAdapter.StartMonitor(ctx)
+	defer stopMonitor()
 	pipeEngine := pipeline.NewEngine(pipeline.Options{
 		Config:   cfgMgr.Get,
 		Store:    coreStore,

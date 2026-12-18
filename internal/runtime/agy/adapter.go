@@ -41,6 +41,7 @@ type managedProc struct {
 
 // Adapter implements runtime.AgentRuntime for Antigravity CLI (`agy acp --stdio`).
 type Adapter struct {
+	stats      monitor
 	cfgFn      func() *config.Config
 	store      *store.Store
 	policy     *runtime.PolicyEngine
@@ -92,8 +93,23 @@ func (a *Adapter) RunTurn(
 	spec runtime.SessionSpec,
 	input runtime.PromptInput,
 	onEvent func(runtime.TurnEvent),
-) (runtime.TurnResult, error) {
+) (result runtime.TurnResult, turnErr error) {
 	start := time.Now()
+	a.stats.Lock()
+	a.stats.data.Active++
+	a.stats.Unlock()
+	defer func() {
+		a.stats.Lock()
+		defer a.stats.Unlock()
+		d := &a.stats.data
+		d.Active--
+		d.Calls++
+		d.ElapsedMS += time.Since(start).Milliseconds()
+		if turnErr != nil {
+			d.Failures++
+		}
+		d.Tokens += result.Usage.TotalTokens
+	}()
 	cfg := a.cfgFn()
 
 	lock := a.lockForChat(spec.Channel, spec.ChatID)

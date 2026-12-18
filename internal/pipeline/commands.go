@@ -162,5 +162,23 @@ func (e *Engine) formatStatusReport(ctx context.Context) string {
 			}
 		}
 	}
+	m := e.Monitor()
+	if m.Sampled == 0 {
+		b.WriteString("\n- 额度暂不可用")
+	} else {
+		if m.Stale {
+			b.WriteString("\n- 上次额度（已过期）")
+		}
+		for _, q := range m.Buckets {
+			fmt.Fprintf(&b, "\n- %s %s 剩余 %.1f%%", q.Group, q.Window, 100*q.Remaining)
+		}
+	}
 	return strings.TrimSpace(b.String())
+}
+
+func (e *Engine) Monitor() runtime.Monitor {
+	if m, ok := e.rt.(runtime.Monitored); ok {
+		return m.Monitor()
+	}
+	return runtime.Monitor{Stale: true}
 }
