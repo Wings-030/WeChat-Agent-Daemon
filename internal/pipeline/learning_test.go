@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestLearningSkipsFailedWindowUntilCooldownExpires(t *testing.T) {
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Memory: m})
 	defer e.Close()
 	for _, chat := range []string{"alice", "bob"} {
-		if err = db.EnqueueSample(ctx, store.Sample{Channel: "native", Account: "bot", Window: memory.Window("native", "bot", chat), Chat: chat, Sender: chat, Message: "1", Body: chat}); err != nil {
+		if err = db.EnqueueSample(ctx, store.Sample{Channel: "native", Account: "bot", Window: memory.Window("native", "bot", chat), Chat: chat, Sender: chat, Message: "1", Body: chat, Reply: "reply-" + chat}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,11 +57,11 @@ func TestLearningSkipsFailedWindowUntilCooldownExpires(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := db.PendingLearning(ctx); err != nil || n != 1 || len(f.calls) != 2 || f.calls[1] != "bob" {
+	if n, err := db.PendingLearning(ctx); err != nil || n != 1 || len(f.calls) != 2 || !strings.Contains(f.calls[1], "bob") {
 		t.Fatal(n, err, f.calls)
 	}
 	cooldown[first] = time.Now().Add(-time.Second)
-	if err = e.learn(ctx, f, false, cooldown); err != nil || len(cooldown) != 0 || len(f.calls) != 3 || f.calls[2] != "alice" {
+	if err = e.learn(ctx, f, false, cooldown); err != nil || len(cooldown) != 0 || len(f.calls) != 3 || !strings.Contains(f.calls[2], "alice") {
 		t.Fatal(err, cooldown, f.calls)
 	}
 }

@@ -16,14 +16,17 @@ type classifier interface {
 	SelectFacts(context.Context, []string) (map[int]string, error)
 }
 
-func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent) {
+func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent, reply string) {
 	if ev.Kind == channel.KindSticker || e.memory == nil || e.store == nil || ev.MessageID == "" || ev.SenderID == "" || ev.Text == "" || !memory.SafeInput(ev.Text) || len(ev.Text) > 4096 {
 		return
+	}
+	if len(reply) > 4096 || !memory.SafeInput(reply) {
+		reply = ""
 	}
 	if _, ok := e.rt.(classifier); !ok {
 		return
 	}
-	r := store.Sample{Window: memory.Window(ev.Channel, ev.AccountID, ev.ChatID), Channel: ev.Channel, Account: ev.AccountID, Chat: ev.ChatID, Sender: ev.SenderID, Message: ev.MessageID, Body: ev.Text}
+	r := store.Sample{Window: memory.Window(ev.Channel, ev.AccountID, ev.ChatID), Channel: ev.Channel, Account: ev.AccountID, Chat: ev.ChatID, Sender: ev.SenderID, Message: ev.MessageID, Body: ev.Text, Reply: reply}
 	if err := e.store.EnqueueSample(ctx, r); err != nil {
 		e.logger.Warn("queue memory sample", "error", err)
 	}
@@ -112,7 +115,7 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 		}
 		if _, ok := valid(r); ok {
 			eligible = true
-			texts[i] = r.Body
+			texts[i] = learningText(r)
 		}
 	}
 	var choices map[int]string
@@ -141,4 +144,16 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 		}
 	}
 	return nil
+}
+
+// learningText presents each sample to the classifier with both sides of the
+// exchange, so derived facts can rely on the full context.
+func learningText(r store.Sample) string {
+	if strings.HasSuffix(r.Chat, "@chatroom") {
+		return "群友说: " + r.Body
+	}
+	if r.Reply != "" {
+		return "对方说: " + r.Body + "\n我回复: " + r.Reply
+	}
+	return "对方说: " + r.Body
 }
