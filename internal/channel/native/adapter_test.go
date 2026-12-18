@@ -460,6 +460,40 @@ func TestMessageOwnership(t *testing.T) {
 	}
 }
 
+func TestListChatsMapsUpstreamThreadFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/accounts/acc/threads" || r.URL.Query().Get("limit") != "7" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.RequestURI())
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[
+			{"id":"alice","accountId":"acc","peerId":"alice","kind":"direct","displayName":"Alice",
+			 "lastMessage":{"id":"m1","senderId":"alice","senderName":"Alice","direction":"incoming","type":1,"text":"hi","createdAt":"2026-12-18T10:00:00Z"}},
+			{"id":"room@chatroom","accountId":"acc","peerId":"room@chatroom","kind":"group","displayName":"Room","lastMessage":null}
+		],"nextCursor":""}`)
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{BaseURL: srv.URL, Token: "tok", AccountID: "acc"}})
+	chats, err := a.ListChats(t.Context(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chats) != 2 {
+		t.Fatalf("got %d chats", len(chats))
+	}
+	if chats[0].ChatID != "alice" || chats[0].Name != "Alice" || chats[0].IsGroup {
+		t.Fatalf("unexpected direct chat: %+v", chats[0])
+	}
+	want, _ := time.Parse(time.RFC3339, "2026-12-18T10:00:00Z")
+	if !chats[0].LastActive.Equal(want) {
+		t.Fatalf("last active = %v, want %v", chats[0].LastActive, want)
+	}
+	if chats[1].ChatID != "room@chatroom" || chats[1].Name != "Room" || !chats[1].IsGroup || !chats[1].LastActive.IsZero() {
+		t.Fatalf("unexpected group chat: %+v", chats[1])
+	}
+}
+
 func TestNativeUnconfirmedDelivery(t *testing.T) {
 	for _, raw := range []string{"{", "{}", `{"status":"failed","id":"t"}`, `{"status":"needs_review","id":"t"}`, `{"status":"queued","id":"t"}`} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
