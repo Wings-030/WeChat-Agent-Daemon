@@ -26,6 +26,7 @@
         <button class="tab active" data-tab="overview" aria-current="page"><b>01</b>系统总览</button>
         <button class="tab" data-tab="proactive"><b>02</b>主动发言</button>
         <button class="tab" data-tab="config"><b>03</b>系统配置</button>
+        <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
       </nav>
       <div class="tools">
         <select id="theme" aria-label="外观主题">
@@ -96,6 +97,13 @@
           </div>
           <div id="proactive-result" class="hidden" role="status"></div>
         </form>
+      </section>
+      <section id="tab-memory" class="tab-panel hidden">
+        <div class="section-title"><h2>记忆中心</h2><small id="memory-status" role="status"></small></div>
+        <p id="memory-owner"></p>
+        <form id="memory-form"><input type="search" id="memory-query" maxlength="256" placeholder="搜索授权范围内的记录" aria-label="记忆关键词"><button>查询</button></form>
+        <div id="memory-list"></div>
+        <div class="section-title"><button id="memory-prev" disabled>上一页</button><small id="memory-page"></small><button id="memory-next" disabled>下一页</button></div>
       </section>
       <section id="tab-config" class="tab-panel hidden">
         <header class="heading"><div><small>03 / Settings</small><h1>系统配置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>

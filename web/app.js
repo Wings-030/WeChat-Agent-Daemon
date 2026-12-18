@@ -59,6 +59,8 @@
 
   function showLogin() {
     session++;
+    clearMemory();
+    $("memory-form").reset();
     overviewRequest++;
     currentOverview = null;
     uptimeStart = null;
@@ -184,7 +186,54 @@
     } catch (err) { showToast(err.message, true); }
   }
 
+  let memoryRequest = 0, memoryOffset = 0;
+  function clearMemory() {
+    memoryRequest++;
+    for (const id of ["memory-list", "memory-owner", "memory-status", "memory-page"]) $(id).replaceChildren();
+    $("memory-prev").disabled = $("memory-next").disabled = true;
+  }
+  async function loadMemory(offset) {
+    clearMemory();
+    const request = memoryRequest;
+    $("memory-status").textContent = "查询中…";
+    try {
+      const {center, pending} = await api("/api/memory", {method: "POST", body: JSON.stringify({query: $("memory-query").value, offset})});
+      if (request !== memoryRequest) return;
+      memoryOffset = offset;
+      $("memory-status").textContent = "待整理 " + pending + " 条 · 待清理 " + center.PendingResets + " 个窗口";
+      $("memory-owner").textContent = center.Bound ? "已核验 Native 与 OC 管理员绑定 · " + (center.Aliases || []).join(" / ") : "未核验双端绑定，仅展示全局公开记录。";
+      const list = $("memory-list");
+      if (!center.Entries?.length) list.textContent = "没有匹配的记录";
+      for (const e of center.Entries || []) {
+        const item = document.createElement("article");
+        const add = (tag, text) => {
+          const el = document.createElement(tag);
+          el.textContent = text;
+          item.append(el);
+        };
+        const kind = ({person:"人物", relationship:"关系", event:"事件", summary:"摘要", self:"自身", admin_private:"管理员"})[e.Kind] || e.Kind;
+        const state = e.Expires && e.Expires <= Date.now() ? "历史版本" : e.Disputed ? "待确认" : "已记录";
+        add("small", [new Date(e.Created).toLocaleString(), kind, "L"+e.Level, state, e.Pinned && "长期保留"].filter(Boolean).join(" · "));
+        add("p", e.Content);
+        add("small", "编号 " + e.ID + (e.Previous ? " · 上一版 " + e.Previous : ""));
+        if (e.Other) add("small", "关系方 " + e.Other);
+        if (e.Window) add("small", "窗口 " + e.Window.slice(0,12) + " · 来源 " + e.Source);
+        list.append(item);
+      }
+      $("memory-page").textContent = "第 " + (offset/30+1) + " 页";
+      $("memory-prev").disabled = offset === 0;
+      $("memory-next").disabled = !center.More;
+    } catch (err) {
+      if (request === memoryRequest) $("memory-status").textContent = err.message;
+    }
+  }
+  $("memory-form").onsubmit = event => { event.preventDefault(); loadMemory(0); };
+  $("memory-prev").onclick = () => loadMemory(memoryOffset - 30);
+  $("memory-next").onclick = () => loadMemory(memoryOffset + 30);
+
   function openTab(name) {
+    if (name === "memory") loadMemory(0);
+    else clearMemory();
     for (const btn of all(".tab")) {
       const active = btn.dataset.tab === name;
       btn.classList.toggle("active", active);

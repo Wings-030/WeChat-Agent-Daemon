@@ -33,3 +33,9 @@ func (s *Store) CompleteSample(ctx context.Context, id int64) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE learning SET done=1,body='' WHERE id=?", id)
 	return err
 }
+
+func (s *Store) PendingLearning(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM learning WHERE done=0").Scan(&n)
+	return n, err
+}

@@ -18,3 +18,15 @@ func audience(cfg *config.Config, ch, account, chat, sender string, group bool, 
 	i := memory.Identity{Channel: ch, Account: account, User: sender}
 	return memory.Audience{Person: person(cfg, i), Window: memory.Window(ch, account, chat), Group: group, Admin: !group && profile == runtime.ProfileAdminPrivate}
 }
+
+// VerifiedOwner returns an identity only while both configured endpoints still
+// resolve to the same verified administrator.
+func VerifiedOwner(cfg *config.Config) string {
+	v := cfg.Admins.MemoryOwner
+	n := memory.Identity{Channel: "native", Account: v[0], User: v[1]}
+	o := memory.Identity{Channel: "weixinoc", Account: v[2], User: v[3]}
+	if n.ID() == "" || o.ID() == "" || person(cfg, n) != person(cfg, o) {
+		return ""
+	}
+	return person(cfg, n)
+}

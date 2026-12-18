@@ -212,6 +212,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/auth/me", s.requireAuth(s.handleMe))
 
 	// Overview & controls
+	mux.HandleFunc("/api/memory", s.requireAuth(s.handleMemory))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
 	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
 	mux.HandleFunc("/api/control/resume", s.requireAuth(s.handlePause(false)))
@@ -785,4 +786,38 @@ func randomHex(nBytes int) string {
 	b := make([]byte, nBytes)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		writeJSONError(w, 405, "仅支持 POST")
+		return
+	}
+	var req struct {
+		Query  string
+		Offset int
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil || req.Offset < 0 || req.Offset > 1000000 {
+		writeJSONError(w, 400, "无效的查询")
+		return
+	}
+	if s.memory == nil || s.store == nil {
+		writeJSONError(w, 503, "记忆库不可用")
+		return
+	}
+	cfg := s.cfgMgr.Get()
+	pending, err := s.store.PendingLearning(r.Context())
+	if err != nil {
+		writeJSONError(w, 500, "读取整理进度失败")
+		return
+	}
+	center, err := s.memory.Inspect(r.Context(), pipeline.VerifiedOwner(cfg), strings.TrimSpace(req.Query), req.Offset)
+	if err != nil || cfg != s.cfgMgr.Get() {
+		writeJSONError(w, 503, "记忆查询失败，请刷新")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"center": center, "pending": pending})
 }
