@@ -382,10 +382,12 @@ func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, 
 	}
 	var resp struct {
 		Items []struct {
-			ID         string `json:"id"`
-			Title      string `json:"title"`
-			Name       string `json:"name"`
-			LastActive string `json:"lastActivityAt"`
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			DisplayName string `json:"displayName"`
+			LastMessage *struct {
+				CreatedAt string `json:"createdAt"`
+			} `json:"lastMessage"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
@@ -393,18 +395,14 @@ func (a *Adapter) ListChats(ctx context.Context, limit int) ([]mcp.ChatSummary, 
 	}
 	out := make([]mcp.ChatSummary, 0, len(resp.Items))
 	for _, t := range resp.Items {
-		name := t.Title
-		if name == "" {
-			name = t.Name
-		}
 		var ts time.Time
-		if t.LastActive != "" {
-			ts, _ = time.Parse(time.RFC3339, t.LastActive)
+		if t.LastMessage != nil && t.LastMessage.CreatedAt != "" {
+			ts, _ = time.Parse(time.RFC3339, t.LastMessage.CreatedAt)
 		}
 		out = append(out, mcp.ChatSummary{
 			ChatID:     t.ID,
-			Name:       name,
-			IsGroup:    strings.HasSuffix(t.ID, "@chatroom"),
+			Name:       t.DisplayName,
+			IsGroup:    t.Kind == "group" || strings.HasSuffix(t.ID, "@chatroom"),
 			LastActive: ts,
 		})
 	}
