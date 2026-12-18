@@ -280,20 +280,18 @@
               <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
               <label>接收会话 ID<input id="task-chat" required placeholder="管理员私聊或已授权会话"></label>
             </div>
-            <label>执行方式<select id="task-mode"><option value="once">执行一次</option><option value="cron">按周期执行</option></select></label>
-            <label id="task-once">执行时间（本地时间）<input type="datetime-local" id="task-at" required></label>
-            <div id="task-repeat" class="stack" hidden>
-              <label>常用周期<select id="task-cron-preset">
-                <option value="30 8 * * *">每天 08:30</option>
-                <option value="0 9 * * 1-5">工作日 09:00</option>
-                <option value="0 22 * * *">每天 22:00</option>
-                <option value="0 9 * * 1">每周一 09:00</option>
-                <option value="0 * * * *">每小时整点</option>
-                <option value="__custom__">自定义 Cron 表达式…</option>
-              </select></label>
-              <label id="task-cron-wrap" hidden>Cron（服务器时区）<input id="task-cron" placeholder="30 8 * * 1-5" disabled required></label>
-            </div>
-            <label>任务提示词<textarea id="task-prompt" rows="5" required maxlength="1300"></textarea></label>
+            <label>执行周期<select id="task-mode">
+              <option value="once">仅一次</option><option value="daily">每天</option>
+              <option value="work">工作日（周一到周五）</option><option value="week">每周</option>
+              <option value="month">每月</option><option value="cron">自定义 Cron</option>
+            </select></label>
+            <label id="task-once">执行时间（服务器时间）<input type="datetime-local" id="task-at"></label>
+            <div id="task-week" class="actions" hidden></div>
+            <label id="task-month" hidden>每月几号（没有该日期的月份跳过）<input id="task-day" type="number" min="1" max="31" value="1"></label>
+            <label id="task-clock" hidden>执行时间（服务器时间）<input id="task-time" type="time" value="09:00"></label>
+            <label id="task-cron-wrap" hidden>五字段 Cron（服务器时间）<input id="task-cron" placeholder="30 8 * * 1-5"></label>
+            <p id="task-next-time" role="status"></p>
+            <label>让 Agent 做什么？<textarea id="task-prompt" rows="5" required maxlength="4096"></textarea></label>
             <p id="task-error" role="alert" class="error"></p>
             <button class="primary" id="task-save">创建任务</button>
           </form>
