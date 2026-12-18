@@ -156,3 +156,20 @@ func TestGroupAdminTurnContext(t *testing.T) {
 		t.Fatal("queued admin survived revocation")
 	}
 }
+
+func TestCommandHelpBySender(t *testing.T) {
+	c := config.Default()
+	c.Pipeline.Commands = map[string]string{"/hours": "hidden reply", "/about": "hidden reply"}
+	e := &Engine{cfgFn: func() *config.Config { return c }}
+	for _, profile := range []runtime.Profile{runtime.ProfileChatPublic, runtime.ProfileAdminGroup, runtime.ProfileAdminPrivate} {
+		help := e.executeLocalCommand(t.Context(), channel.InboundEvent{}, profile, parsedCommand{Name: "/help"})
+		for _, cmd := range config.BuiltinCommands() {
+			if strings.Contains(help, cmd.Name) != (!cmd.AdminOnly || profile.IsAdmin()) {
+				t.Fatal(profile, help)
+			}
+		}
+		if !strings.Contains(help, "/about") || strings.Index(help, "/hours") < strings.Index(help, "/about") || strings.Contains(help, "hidden reply") {
+			t.Fatal(help)
+		}
+	}
+}

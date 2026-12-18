@@ -365,6 +365,11 @@
                   <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
                 </div>
 
+                <div id="builtin-panel">
+                  <h3>默认指令</h3>
+                  <p class="hint">系统内置，只读。指令在本地执行，不消耗模型额度。</p>
+                  <ul id="builtin-commands"></ul>
+                </div>
                 <div class="row field row-stacked">
                   <label for="cfg-commands">自定义快捷指令</label>
                   <textarea id="cfg-commands" hidden rows="4" data-pairs data-kv-key="指令（如 /hours）" data-kv-val="固定回复内容" data-kv-add="添加指令" data-path="pipeline.commands" data-default=""></textarea>
