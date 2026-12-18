@@ -79,7 +79,9 @@ input:user-invalid, textarea:user-invalid { border-color: var(--danger); }
 .poster small { color: inherit; }
 .stripes { height: min(29vw, 48vh); background: repeating-linear-gradient(111deg, currentColor 0 4%, transparent 4% 8%); }
 #login-form { width: min(380px, 85%); margin: auto; }
-#login-form label { margin: 40px 0 20px; }
+#login-form label { margin: 22px 0 14px; }
+#account-form { padding: 24px 0; }
+#password-notice, #account-settings { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:14px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 #login-form button { display: flex; justify-content: space-between; width: 100%; margin-top: 16px; }
 .shell { display: grid; grid-template-columns: clamp(202px, 17vw, 274px) minmax(0, 1fr); }
 aside {

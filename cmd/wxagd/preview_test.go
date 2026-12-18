@@ -9,7 +9,7 @@ import (
 
 func TestBuildPreviewEnvSeedsAllSubsystems(t *testing.T) {
 	ctx := context.Background()
-	env, err := buildPreviewEnv(ctx, "127.0.0.1:0", "preview-admin-token")
+	env, err := buildPreviewEnv(ctx, "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("buildPreviewEnv failed: %v", err)
 	}

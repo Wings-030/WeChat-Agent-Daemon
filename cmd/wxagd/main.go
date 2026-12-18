@@ -54,7 +54,6 @@ func run() error {
 	smokeModel := flag.String("smoke-model", "", "override model ID for -smoke-prompt (defaults to runtime.agy.default_model)")
 	preview := flag.Bool("preview", false, "run isolated WebUI test preview mode with seeded demo data")
 	previewAddr := flag.String("preview-addr", "127.0.0.1:8765", "WebUI listen address for -preview mode")
-	previewToken := flag.String("preview-token", "preview-admin-token", "WebUI admin token for -preview mode")
 	flag.Parse()
 	endpoint := os.Getenv("WXAGD_ALERT_URL")
 	os.Unsetenv("WXAGD_ALERT_URL")
@@ -74,7 +73,7 @@ func run() error {
 	if *preview {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runPreview(ctx, *previewAddr, *previewToken)
+		return runPreview(ctx, *previewAddr)
 	}
 
 	startedAt := time.Now().UTC()
@@ -328,7 +327,6 @@ func run() error {
 	if cfg.WebUI.Enabled {
 		webSrv = webui.NewServer(webui.Options{
 			ListenAddr:    cfg.WebUI.ListenAddr,
-			AdminToken:    cfg.WebUI.AdminToken,
 			Version:       version,
 			StartedAt:     startedAt,
 			ConfigManager: cfgMgr,
@@ -360,8 +358,8 @@ func run() error {
 				logger.Error("close webui server failed", "error", closeErr)
 			}
 		}()
-		if webSrv.TokenWasGenerated() {
-			logger.Warn("webui.admin_token is empty; generated an ephemeral session secret — configure webui.admin_token in config.yaml to sign in")
+		if cfg.WebUI.AdminPasswordHash == "" {
+			logger.Warn("WebUI uses its initial password; change it under Agent settings")
 		}
 	}
 
@@ -399,9 +397,6 @@ func run() error {
 			next.Security.EffectiveCredentialDenylist(),
 			next.Security.ImageGenRateLimitPerHour,
 		)
-		if webSrv != nil {
-			webSrv.UpdateAdminToken(next.WebUI.AdminToken)
-		}
 	})
 
 	go cfgMgr.Watch(ctx, 5*time.Second, logger)

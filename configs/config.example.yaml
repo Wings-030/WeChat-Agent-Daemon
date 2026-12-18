@@ -137,7 +137,8 @@ peripherals:
 webui:
   enabled: true
   listen_addr: 127.0.0.1:8765
-  admin_token: ""
+  admin_username: admin
+  # 首次登录后，在 Agent 设置 → 管理员 中修改密码，程序自动写入 admin_password_hash。
 
 mcp:
   listen_addr: 127.0.0.1:8766
