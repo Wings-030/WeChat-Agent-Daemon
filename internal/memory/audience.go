@@ -26,7 +26,7 @@ func (a Audience) scope(level int) string {
 	return ChatScope(key("person", a.Person, string(rune('0'+level))))
 }
 func (a Audience) Access() AccessContext {
-	access := AccessContext{admin: a.Admin, local: true, readScopes: map[string]struct{}{ScopeGlobal: {}}, writeScopes: map[string]struct{}{}}
+	access := AccessContext{person: a.Person, admin: a.Admin, local: true, readScopes: map[string]struct{}{ScopeGlobal: {}}, writeScopes: map[string]struct{}{}}
 	if a.Person == "" || a.Window == "" {
 		return access
 	}
@@ -116,4 +116,15 @@ func (s *Store) Record(ctx context.Context, a Audience, content, kind, other str
 	}
 	ev := &Evidence{Audience: a, Level: level, Kind: kind, Other: other, Confidence: confidence, Pinned: strings.Contains(a.Text, "永久记住")}
 	return s.Save(ctx, access, SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Category: kind, Evidence: ev})
+}
+
+// Correct replaces only a current fact from the same speaker and audience.
+// The caller supplies a confirmed statement, never an inferred replacement.
+func (s *Store) Correct(ctx context.Context, a Audience, id, content string) (Memory, error) {
+	level, err := a.Level(content)
+	if err != nil || a.Source == "" || id == "" || strings.TrimSpace(content) == "" {
+		return Memory{}, ErrScopeForbidden
+	}
+	ev := &Evidence{Audience: a, Level: level, Previous: id, Confidence: 1, Pinned: strings.Contains(a.Text, "永久记住")}
+	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Evidence: ev})
 }
