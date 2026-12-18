@@ -50,6 +50,12 @@ func (c *stubChannel) GetMessage(context.Context, string, string) (mcp.MessageSu
 	return mcp.MessageSummary{}, nil
 }
 func (c *stubChannel) ListChats(context.Context, int) ([]mcp.ChatSummary, error) { return nil, nil }
+func (c *stubChannel) GroupTarget(_ context.Context, account, chat, sender, mode string, ids []string) (mcp.SendTextRequest, error) {
+	if len(ids) == 0 {
+		return mcp.SendTextRequest{}, errors.New("missing group message")
+	}
+	return mcp.SendTextRequest{ChatID: chat, QuoteMessageID: ids[len(ids)-1]}, nil
+}
 func (c *stubChannel) SendText(_ context.Context, req mcp.SendTextRequest) (mcp.SendResult, error) {
 	c.mu.Lock()
 	c.sent = append(c.sent, req)
@@ -315,7 +321,7 @@ func TestGroupIncrementalContextAndLocalCommands(t *testing.T) {
 	if len(turns) != 1 || !strings.Contains(turns[0].IncrementalContext, "小明: 今晚去吃拉面吗") {
 		t.Fatalf("expected incremental group context injected, got %+v", turns)
 	}
-	if got := ch.Sent(); len(got) != 2 || !strings.Contains(got[1].Text, "你们聊啥呢") {
+	if got := ch.Sent(); len(got) != 2 || got[0].QuoteMessageID != "g2" || got[1].QuoteMessageID != "" || !strings.Contains(got[1].Text, "你们聊啥呢") {
 		t.Fatalf("unexpected group reply: %+v", got)
 	}
 	// 3. Test local commands (/reset, /pause, /resume, non-admin /status denied) without calling CLI.
