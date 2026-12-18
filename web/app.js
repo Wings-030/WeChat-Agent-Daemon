@@ -100,12 +100,47 @@
   }
   setInterval(tick, 1000);
 
+  function renderQuota(m) {
+    const stamp = $("quota-time");
+    stamp.textContent = m.Sampled ? (m.Stale ? "上次数据 · " : "采样于 ") + new Date(m.Sampled).toLocaleString("zh-CN") : "等待采样或查询不可用";
+    stamp.classList.toggle("error", Boolean(m.Stale && m.Sampled));
+    $("agy-calls").textContent = (m.Calls || 0) + " / " + (m.Failures || 0);
+    $("agy-active").textContent = (m.Active || 0) + " / " + (m.Calls ? (m.ElapsedMS / m.Calls / 1000).toFixed(1) + " s" : "—");
+    $("agy-tokens").textContent = m.Tokens ? m.Tokens.toLocaleString() : "—";
+    const groups = new Map();
+    for (const b of m.Buckets || []) {
+      if (!groups.has(b.Group)) {
+        const row = document.createElement("article");
+        row.className = "channel quota-row";
+        const title = document.createElement("h3");
+        title.textContent = b.Group;
+        row.append(title);
+        groups.set(b.Group, row);
+      }
+      const cell = document.createElement("div");
+      const name = document.createElement("span");
+      name.textContent = ({weekly:"每周", "5h":"5 小时"}[b.Window] || b.Window) + "剩余";
+      const pct = document.createElement("b");
+      pct.textContent = (b.Remaining * 100).toFixed(1) + "%";
+      const bar = document.createElement("progress");
+      bar.value = b.Remaining;
+      bar.setAttribute("aria-label", b.Group + " " + name.textContent);
+      const reset = document.createElement("p");
+      reset.textContent = b.Reset ? new Date(b.Reset).toLocaleString("zh-CN") + " 重置" : "未提供重置时间";
+      cell.classList.toggle("low", b.Remaining <= 0.15);
+      cell.append(name, pct, bar, reset);
+      groups.get(b.Group).append(cell);
+    }
+    $("quota-groups").replaceChildren(...groups.values());
+  }
+
   async function loadOverview() {
     const request = ++overviewRequest;
     try {
       const data = await api("/api/overview");
       if (request !== overviewRequest) return;
       currentOverview = data;
+      renderQuota(data.monitor || {});
       lastRefresh = Date.now();
       uptimeStart = performance.now() - data.uptimeSeconds * 1000;
       tick();
