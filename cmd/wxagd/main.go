@@ -309,7 +309,11 @@ func run() error {
 	defer func() { stopBackups(); <-backupDone }()
 	go ops.Watch(ctx, logger, endpoint, func() []string {
 		c := cfgMgr.Get().Channels
-		return ops.Alerts(chRegistry.Statuses(), pipeEngine.Monitor(), c.Native.Enabled, c.WeixinOC.Enabled)
+		alerts := ops.Alerts(chRegistry.Statuses(), pipeEngine.Monitor(), c.Native.Enabled, c.WeixinOC.Enabled)
+		if sandbox.LastCleanup().Failed {
+			alerts = append(alerts, "媒体缓存巡检失败")
+		}
+		return alerts
 	})
 	var webSrv *webui.Server
 	if cfg.WebUI.Enabled {
@@ -319,6 +323,7 @@ func run() error {
 			Version:       version,
 			StartedAt:     startedAt,
 			ConfigManager: cfgMgr,
+			Sandbox:       sandbox,
 			Backups:       backups,
 			Store:         coreStore,
 			Memory:        memStore,

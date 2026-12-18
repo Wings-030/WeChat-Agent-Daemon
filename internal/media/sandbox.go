@@ -5,17 +5,35 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Sandbox manages per-chat isolated temporary media directories and periodic cleanup.
+type CleanupReport struct {
+	At      time.Time
+	Removed int
+	Failed  bool
+}
+
+func (s *Sandbox) LastCleanup() CleanupReport {
+	if s != nil {
+		if v := s.report.Load(); v != nil {
+			return *v
+		}
+	}
+	return CleanupReport{}
+}
+
 type Sandbox struct {
+	report  atomic.Pointer[CleanupReport]
 	baseDir string
 	logger  *slog.Logger
 }
@@ -110,11 +128,13 @@ func (s *Sandbox) SaveReader(channel, chatID, ext string, r io.Reader, maxBytes 
 }
 
 // PruneOlderThan removes temporary files older than cutoff and prunes empty subdirectories.
-func (s *Sandbox) PruneOlderThan(cutoff time.Time) (int, error) {
-	removed := 0
+func (s *Sandbox) PruneOlderThan(cutoff time.Time) (removed int, result error) {
+	defer func() { s.report.Store(&CleanupReport{At: time.Now(), Removed: removed, Failed: result != nil}) }()
+	failed := false
 	var dirs []string
 	err := filepath.WalkDir(s.baseDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			failed = failed || !os.IsNotExist(walkErr)
 			return nil
 		}
 		if d.IsDir() {
@@ -125,11 +145,14 @@ func (s *Sandbox) PruneOlderThan(cutoff time.Time) (int, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
+			failed = failed || !os.IsNotExist(err)
 			return nil
 		}
 		if info.ModTime().Before(cutoff) {
-			if os.Remove(path) == nil {
+			if err := os.Remove(path); err == nil {
 				removed++
+			} else if !os.IsNotExist(err) {
+				failed = true
 			}
 		}
 		return nil
@@ -140,6 +163,9 @@ func (s *Sandbox) PruneOlderThan(cutoff time.Time) (int, error) {
 	// Remove empty leaf directories in reverse depth order.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		_ = os.Remove(dirs[i])
+	}
+	if failed {
+		return removed, errors.New("some sandbox files could not be inspected or removed")
 	}
 	return removed, nil
 }

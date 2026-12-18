@@ -37,5 +37,5 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "无法读取备份目录")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"sizes": s.backups.Sizes(), "interval": time.Duration(s.cfgMgr.Get().Daemon.BackupInterval).String(), "items": items})
+	writeJSON(w, 200, map[string]any{"cleanup": s.sandbox.LastCleanup(), "sizes": s.backups.Sizes(), "interval": time.Duration(s.cfgMgr.Get().Daemon.BackupInterval).String(), "items": items})
 }

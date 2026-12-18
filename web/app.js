@@ -543,6 +543,7 @@
   function clearOps() {
     opsRequest++;
     $("backup-list").replaceChildren();
+    $("cleanup-report").textContent = "";
     $("backup-status").textContent = "";
     for (const id of ["core-size","mem-size","backup-interval"]) $(id).textContent = "—";
   }
@@ -554,6 +555,9 @@
     try {
       const data = await adminPost("backups", {action, id});
       if (request !== opsRequest) return;
+      const report = data.cleanup;
+      $("cleanup-report").textContent = (report.At.startsWith("0001") ? "等待首次巡检" :
+        new Date(report.At).toLocaleString("zh-CN") + " · 清理 " + report.Removed + " 个文件" + (report.Failed ? " · 部分文件处理失败" : "")) + " · 保留最近 24 小时";
       $("core-size").textContent = size(data.sizes[0]);
       $("mem-size").textContent = size(data.sizes[1]);
       $("backup-interval").textContent = data.interval === "0s" ? "已关闭" : data.interval;
@@ -580,7 +584,13 @@
     for (const btn of all(".tab")) {
       const active = btn.dataset.tab === name;
       btn.classList.toggle("active", active);
-      if (active) btn.setAttribute("aria-current", "page");
+      if (active) {
+        btn.setAttribute("aria-current", "page");
+        if (window.matchMedia("(max-width:800px)").matches) {
+          const nav = btn.parentElement;
+          nav.scrollLeft += btn.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - btn.offsetWidth) / 2;
+        }
+      }
       else btn.removeAttribute("aria-current");
       $("tab-" + btn.dataset.tab).classList.toggle("hidden", !active);
     }
