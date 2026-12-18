@@ -2,6 +2,8 @@
 
 基于 Go 自研的个人微信 Agent 守护进程：统一接入 `agent-wechat-native` 与 `weixin_oc` 双微信渠道，以 `agy` / `codex` / `claude` 等 Agent CLI 作为对话与工具执行引擎，内置自研 SQLite 长期记忆、STT/TTS 语音能力、持久化定时调度器与中文管理 WebUI。
 
+> **阶段 4.5 已验收通过**（2026-12-18）　统一身份与长期记忆已完成阶段验收。[查看阶段记录](docs/roadmap.md)。
+
 ## 文档
 
 - 需求规格方案：[docs/requirements.md](docs/requirements.md)（v1.5）
