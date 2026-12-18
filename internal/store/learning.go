@@ -11,10 +11,17 @@ func (s *Store) EnqueueSample(ctx context.Context, r Sample) error {
 	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO learning(window,channel,account,chat,sender,message,body) VALUES(?,?,?,?,?,?,?)`, r.Window, r.Channel, r.Account, r.Chat, r.Sender, r.Message, r.Body)
 	return err
 }
-func (s *Store) LearningBatch(ctx context.Context, dm, group int) ([]Sample, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH ready AS (
-SELECT window,CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold FROM learning WHERE done=0 GROUP BY window HAVING count(*)>=threshold ORDER BY min(id) LIMIT 1)
-SELECT id,window,channel,account,chat,sender,message,body FROM learning JOIN ready USING(window) WHERE done=0 ORDER BY id LIMIT (SELECT coalesce(max(threshold),0) FROM ready)`, group, dm)
+func (s *Store) LearningBatch(ctx context.Context, dm, group int, skip ...string) ([]Sample, error) {
+	args := []any{group, dm}
+	query := `WITH ready AS (
+SELECT window,CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold FROM learning WHERE done=0`
+	for _, window := range skip {
+		query += " AND window<>?"
+		args = append(args, window)
+	}
+	query += ` GROUP BY window HAVING count(*)>=threshold ORDER BY min(id) LIMIT 1)
+SELECT id,window,channel,account,chat,sender,message,body FROM learning JOIN ready USING(window) WHERE done=0 ORDER BY id LIMIT (SELECT coalesce(max(threshold),0) FROM ready)`
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
