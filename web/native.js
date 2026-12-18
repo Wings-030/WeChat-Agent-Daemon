@@ -362,14 +362,33 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
                 button("聊天流水",()=>history(id)),button("记忆中心",()=>memory(preview?item.displayName:id))),photo);
               if (item.privacyVersion) {
                 const update=data=>mutate("update_contact",{id,version:item.privacyVersion,data});
-                const remark=input("备注",item.remark), tags=input("标签 ID，逗号分隔",item.labels?.map(l=>l.id).join(","));
+                const remark=input("备注",item.remark);
                 detail.append(row(remark,button("保存备注",()=>update({remark:remark.value||null})),
                   button(item.starred?"取消星标":"星标",()=>update({starred:!item.starred})),
-                  button(item.blocked?"取消拉黑":"拉黑",()=>confirm("变更 "+id+" 的微信黑名单状态，守护进程准入和记忆授权保持原值。继续？")&&update({blocked:!item.blocked}))),
-                  row("标签 ID",tags,button("保存标签",()=>{
+                  button(item.blocked?"取消拉黑":"拉黑",()=>confirm("变更 "+id+" 的微信黑名单状态，守护进程准入和记忆授权保持原值。继续？")&&update({blocked:!item.blocked}))));
+                let tagRow;
+                try {
+                  const all=((await call("labels")).items||[]).slice(), known=new Set(all.map(l=>Number(l.id)));
+                  for (const l of item.labels||[]) if (!known.has(Number(l.id))) { all.push(l); known.add(Number(l.id)); }
+                  const selected=new Set((item.labels||[]).map(l=>Number(l.id))), picker=node("div","","tag-picker");
+                  picker.title="点击标签选择或取消，保存后生效";
+                  for (const l of all) {
+                    const lid=Number(l.id), chip=node("button",l.name,"chip");
+                    chip.type="button";
+                    const sync=()=>{ chip.classList.toggle("active",selected.has(lid)); chip.setAttribute("aria-pressed",String(selected.has(lid))); };
+                    chip.onclick=()=>{ if (selected.has(lid)) selected.delete(lid); else selected.add(lid); sync(); };
+                    sync(); picker.append(chip);
+                  }
+                  if (!all.length) picker.append(node("small","还没有标签，请先在「联系人标签」中添加"));
+                  tagRow=row(node("strong","标签"),picker,button("保存标签",()=>update({labelIds:[...selected]})));
+                } catch {
+                  const tags=input("标签 ID，逗号分隔",item.labels?.map(l=>l.id).join(","));
+                  tagRow=row("标签 ID",tags,button("保存标签",()=>{
                     if (tags.value && !/^\d+(,\d+)*$/.test(tags.value)) throw Error("请输入逗号分隔的标签 ID");
                     return update({labelIds:tags.value?tags.value.split(",").map(Number):[]});
-                  })));
+                  }));
+                }
+                detail.append(tagRow);
                 if (item.privacy) for (const [k,title] of Object.entries({chatsOnly:"仅聊天",hideMyPosts:"不让对方看我的朋友圈",hideTheirPosts:"不看对方的朋友圈"})) {
                   detail.append(button((item.privacy[k]?"关闭":"开启")+title,()=>update({privacy:{...item.privacy,[k]:!item.privacy[k]}})));
                 }
