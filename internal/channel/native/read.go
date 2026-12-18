@@ -3,12 +3,35 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"time"
 	"wechat-agent-daemon/internal/mcp"
 )
 
 type directoryEntry struct{ ID, DisplayName, Nickname, RoomDisplayName, Username string }
+
+// ContactName resolves the display name of a contact from the directory.
+// Native message events carry no sender name, so identity observation uses
+// this fallback to keep human-readable aliases in the memory graph.
+func (a *Adapter) ContactName(ctx context.Context, chatID string) string {
+	if !safeID(chatID) {
+		return ""
+	}
+	base := "/v1/accounts/" + url.PathEscape(a.cfg.AccountID) + "/"
+	raw, err := a.doJSON(ctx, http.MethodGet, base+"contacts/"+url.PathEscape(chatID), nil, "")
+	if err != nil {
+		return ""
+	}
+	var rec directoryEntry
+	if json.Unmarshal(raw, &rec) != nil || rec.ID != chatID {
+		return ""
+	}
+	if rec.DisplayName != "" {
+		return rec.DisplayName
+	}
+	return rec.Nickname
+}
 
 func (a *Adapter) directory(ctx context.Context, base string, r mcp.NativeRequest) (any, error) {
 	id := r.Chat

@@ -1,6 +1,9 @@
 package pipeline
 
 import (
+	"context"
+	"time"
+
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
@@ -29,4 +32,25 @@ func VerifiedOwner(cfg *config.Config) string {
 		return ""
 	}
 	return person(cfg, n)
+}
+
+// contactName resolves a sender display name from the channel directory when
+// the inbound event carries none (native messages have no senderName).
+func (e *Engine) contactName(ctx context.Context, channelName, userID string) string {
+	if e.channels == nil {
+		return ""
+	}
+	ch, ok := e.channels.Get(channelName)
+	if !ok {
+		return ""
+	}
+	resolver, ok := ch.(interface {
+		ContactName(context.Context, string) string
+	})
+	if !ok {
+		return ""
+	}
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return resolver.ContactName(c, userID)
 }
