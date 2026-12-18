@@ -11,6 +11,7 @@ import (
 
 // DebouncedItem captures one message within a coalesced sender window.
 type DebouncedItem struct {
+	Kind        channel.MessageKind
 	Separate    bool
 	ReceiptID   int64
 	MessageID   string
