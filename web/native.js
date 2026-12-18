@@ -127,43 +127,130 @@ window.nativePanel = ({post, node, toast, history, memory}) => {
       }
       if (view==="stickers") {
         const {items,revision:version}=await call("stickers");
-        const query=input("搜索分类、标签、描述"), results=node("div"), category=input("批量分类"), chosen=new Set();
+        const query=input("搜索分类、标签、描述"), count=node("small"), results=node("div","","sticker-wall"), pager=node("div","","sticker-pager");
+        const category=input("批量分类"), chosen=new Set(), summary=node("small");
+        let selecting=false, observer=null, start=0;
+        const apply=button("应用到所选项",()=>{
+          if (!chosen.size) { toast("请先勾选表情",true); return; }
+          return mutate("annotate",{data:[...chosen].map(x=>({...x,Category:category.value}))});
+        });
+        const batch=button("批量选择",()=>setSelecting(!selecting));
+        const batchRow=row(batch,category,apply,summary);
+        category.hidden=apply.hidden=summary.hidden=true;
         const chat=input("来源会话 ID"), msg=input("消息 ID"), asset=input("原表情附件 ID"), prep=input("已完成的制作 ID");
-        panel.append(row(button("从微信同步",()=>mutate("sticker_sync",{})),query,node("small","共 "+items.filter(x=>!x.Removed).length+" 个收藏")),
+        const add=node("details","","sticker-add");
+        add.append(node("summary","收藏入口"),
           row(chat,msg,asset,button("收藏收到的表情",()=>mutate("sticker_add",{id:chat.value,data:{messageId:msg.value,assetId:asset.value}}))),
-          row(prep,button("收藏制作结果",()=>mutate("sticker_add",{data:{preparationId:prep.value}}))),
-          row(category,button("应用到所选项",()=>mutate("annotate",{data:[...chosen].map(x=>({...x,Category:category.value}))}))),results);
-        function draw(start=0) {
-          const filtered=items.filter(x=>JSON.stringify(x).toLowerCase().includes(query.value.toLowerCase()));
-          results.replaceChildren();
-          for (const x of filtered.slice(start,start+20)) {
-            const id=x.ID, check=node("input"), detail=node("details"), img=node("div");
-            check.type="checkbox";check.checked=chosen.has(x);check.onchange=()=>check.checked?chosen.add(x):chosen.delete(x);
-            detail.append(node("summary","标注和管理"));
-            const fields={};
-            for (const [k,title] of Object.entries({Category:"分类",Tags:"标签",Description:"描述",Emotion:"情绪",Text:"图中文字",Scene:"场景",Weight:"权重 1–100",Disabled:"停用",Excluded:"禁止自动收藏"})){
-              const el=input(title,x[k]);fields[k]=el;
-              if (typeof x[k]==="boolean"){el.type="checkbox";el.checked=x[k];}
-              detail.append(row(node("strong",title),el));
-            }
-            detail.append(button("保存标注",()=>{
-              const data={ID:id};
-              for (const [k,el] of Object.entries(fields)) data[k]=el.type==="checkbox"?el.checked:k==="Weight"?Number(el.value):el.value;
-              return mutate("annotate",{data:[data]});
-            }));
-            if (!x.Removed) {
-              detail.append(row(button("识图",()=>mutate("analysis",{id,message:"describe"})),button("向量化描述",()=>mutate("analysis",{id,message:"embed"}))));
-              const after=input("放到此 ID 后，留空置顶");
-              detail.append(row(button("预览",async()=>img.replaceChildren(await call("sticker_preview",{id}))),
-                button("获取原图",()=>mutate("sticker_download",{id})),after,
-                button("移动",()=>mutate("sticker_move",{id,version,data:{afterId:after.value||null}})),
-                button("删除收藏",()=>confirm("从微信收藏删除 "+id+"？")&&mutate("sticker_delete",{id,version}))),img);
-            }
-            results.append(row(check,node("strong",x.Caption||x.Category||"未分类"),node("small",x.Category||"待标注"),node("code",id),x.Removed?"已移除":x.Disabled?"停用":"已收藏"),detail);
-          }
-          if(start) results.append(button("上一页",()=>draw(start-20)));
-          if(start+20<filtered.length) results.append(button("下一页",()=>draw(start+20)));
+          row(prep,button("收藏制作结果",()=>mutate("sticker_add",{data:{preparationId:prep.value}}))));
+        const previews=new Map(), pending=new Map();
+        function loadPreview(id) {
+          if (previews.has(id)) return Promise.resolve(previews.get(id));
+          if (!pending.has(id)) pending.set(id, call("sticker_preview",{id}).then(img=>{
+            previews.set(id,img); pending.delete(id); return img;
+          },e=>{ pending.delete(id); throw e; }));
+          return pending.get(id);
         }
+        function fillPreview(slot,id) {
+          loadPreview(id).then(img=>{
+            if (slot.isConnected) slot.replaceChildren(img.cloneNode(true));
+          },()=>{ if (slot.isConnected) slot.textContent="无法预览"; });
+        }
+        function watchPreview(slot,id) {
+          if (previews.has(id)) { slot.append(previews.get(id).cloneNode(true)); return; }
+          if (!("IntersectionObserver" in window)) { fillPreview(slot,id); return; }
+          if (!observer) observer=new IntersectionObserver(entries=>{
+            for (const entry of entries) if (entry.isIntersecting) {
+              observer.unobserve(entry.target);
+              fillPreview(entry.target,entry.target.dataset.previewId);
+            }
+          },{rootMargin:"240px"});
+          slot.dataset.previewId=id;
+          observer.observe(slot);
+        }
+        function setSelecting(on) {
+          selecting=on; chosen.clear();
+          batch.textContent=on?"退出批量选择":"批量选择";
+          category.hidden=apply.hidden=summary.hidden=!on;
+          refreshSelection(); draw();
+        }
+        function refreshSelection() { summary.textContent="已选 "+chosen.size+" 个"; }
+        function toggleChosen(x,checked,cell) {
+          if (checked) chosen.add(x); else chosen.delete(x);
+          cell.classList.toggle("selected",checked);
+          refreshSelection();
+        }
+        function draw(at=0) {
+          start=at;
+          if (observer) { observer.disconnect(); observer=null; }
+          const filtered=items.filter(x=>JSON.stringify(x).toLowerCase().includes(query.value.toLowerCase()));
+          results.replaceChildren(); pager.replaceChildren();
+          count.textContent="共 "+items.filter(x=>!x.Removed).length+" 个收藏";
+          const page=filtered.slice(start,start+20);
+          for (const x of page) {
+            const id=x.ID, status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"禁止自动收藏":"";
+            const label=[x.Caption||x.Category||"未分类",x.Category,status].filter((v,i,a)=>v&&a.indexOf(v)===i).join(" · ");
+            const cell=node("div","","sticker-tile"+(x.Removed?" removed":"")+(x.Disabled?" disabled":"")+(x.Excluded?" excluded":""));
+            const open=node("button","","sticker-open"), slot=node("span","","sticker-thumb");
+            open.type="button"; open.title=label; open.setAttribute("aria-label",label);
+            open.append(slot); watchPreview(slot,id);
+            if (selecting) {
+              const check=node("input","","sticker-check");
+              check.type="checkbox"; check.checked=chosen.has(x);
+              check.setAttribute("aria-label","选择 "+(x.Caption||x.Category||id));
+              check.onchange=()=>toggleChosen(x,check.checked,cell);
+              open.onclick=()=>{ check.checked=!check.checked; toggleChosen(x,check.checked,cell); };
+              cell.classList.toggle("selected",chosen.has(x));
+              cell.append(check);
+            } else open.onclick=()=>openDetail(x);
+            cell.prepend(open);
+            results.append(cell);
+          }
+          if (!page.length) results.append(node("p","暂无匹配的表情"));
+          if (start) pager.append(button("上一页",()=>draw(start-20)));
+          if (start+20<filtered.length) pager.append(button("下一页",()=>draw(start+20)));
+        }
+        function commit(dialog,action,args) {
+          return mutate(action,args,()=>{ dialog.close(); return load(); });
+        }
+        function openDetail(x) {
+          const id=x.ID, dialog=node("dialog","","sticker-detail");
+          dialog.addEventListener("close",()=>dialog.remove());
+          const image=node("div","","sticker-detail-image");
+          if (previews.has(id)) image.append(previews.get(id).cloneNode(true)); else fillPreview(image,id);
+          const fields={}, fieldRows=[];
+          for (const [k,title] of Object.entries({Category:"分类",Tags:"标签",Description:"描述",Emotion:"情绪",Text:"图中文字",Scene:"场景",Weight:"权重 1–100"})) {
+            const el=input(title,x[k]??""); fields[k]=el;
+            fieldRows.push(row(node("strong",title),el));
+          }
+          for (const [k,title] of Object.entries({Disabled:"停用",Excluded:"禁止自动收藏"})) {
+            const el=node("input"); el.type="checkbox"; el.checked=!!x[k]; fields[k]=el;
+            fieldRows.push(row(node("strong",title),el));
+          }
+          const status=x.Removed?"已移除":x.Disabled?"停用":x.Excluded?"禁止自动收藏":"已收藏";
+          const actions=[row(button("保存标注",()=>{
+            const data={ID:id};
+            for (const [k,el] of Object.entries(fields)) data[k]=el.type==="checkbox"?el.checked:k==="Weight"?Number(el.value):el.value;
+            return commit(dialog,"annotate",{data:[data]});
+          }))];
+          if (!x.Removed) {
+            const after=input("放到此 ID 后，留空置顶");
+            actions.push(
+              row(button("识图",()=>commit(dialog,"analysis",{id,message:"describe"})),
+                button("向量化描述",()=>commit(dialog,"analysis",{id,message:"embed"})),
+                button("预览",async()=>{
+                  const img=await call("sticker_preview",{id});
+                  previews.set(id,img); image.replaceChildren(img.cloneNode(true));
+                })),
+              row(button("获取原图",()=>commit(dialog,"sticker_download",{id})),after,
+                button("移动",()=>commit(dialog,"sticker_move",{id,version,data:{afterId:after.value||null}}))),
+              row(button("删除收藏",()=>confirm("从微信收藏删除 "+id+"？")&&commit(dialog,"sticker_delete",{id,version}))));
+          }
+          dialog.append(row(node("strong",x.Caption||x.Category||"未分类"),node("code",id),node("small",status),button("关闭",()=>dialog.close())),
+            image,...fieldRows,...actions);
+          panel.append(dialog);
+          dialog.showModal();
+        }
+        panel.append(row(button("从微信同步",()=>mutate("sticker_sync",{})),query,count),batchRow,add,results,pager);
         query.oninput=()=>draw(); draw();
         return;
       }

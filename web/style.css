@@ -564,3 +564,25 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 .native-row code { color:var(--dim); margin-right:auto; }
 #native-body img, #native-body canvas { display:block; max-width:min(100%,360px); margin:16px 0; }
 #native-body > div { overflow-wrap:anywhere; }
+.sticker-wall { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:10px; margin:18px 0; }
+.sticker-wall > p { grid-column:1/-1; }
+.sticker-tile { position:relative; min-width:0; }
+.sticker-open { display:flex; width:100%; aspect-ratio:1/1; padding:8px; min-height:0; align-items:stretch; justify-content:center; border:1px solid var(--line); border-radius:6px; background:var(--paper); white-space:normal; }
+.sticker-thumb { display:flex; flex:1; min-width:0; min-height:0; align-items:center; justify-content:center; color:var(--dim); font:12px/1.4 var(--mono); overflow:hidden; }
+#native-body .sticker-thumb img { width:100%; height:100%; max-width:none; margin:0; object-fit:contain; }
+.sticker-tile.removed .sticker-open { opacity:.35; }
+.sticker-tile.disabled .sticker-open { filter:grayscale(1); opacity:.5; }
+.sticker-tile.excluded .sticker-open { border-style:dashed; }
+.sticker-tile.selected .sticker-open { border-color:var(--ink); background:var(--wash); }
+.sticker-tile .sticker-check { position:absolute; top:8px; left:8px; z-index:1; width:18px; height:18px; min-height:18px; padding:0; margin:0; border:1px solid var(--dim); border-radius:4px; background:var(--paper); appearance:none; cursor:pointer; }
+.sticker-tile .sticker-check::before { display:none; }
+.sticker-tile .sticker-check:checked { background:var(--ink); border-color:var(--ink); }
+.sticker-tile .sticker-check:checked::after { content:""; position:absolute; left:5px; top:1px; width:5px; height:10px; border:solid var(--paper); border-width:0 2px 2px 0; transform:rotate(45deg); }
+.sticker-pager { display:flex; gap:8px; padding:14px 0; }
+.sticker-add summary { padding:12px 0; cursor:pointer; color:var(--dim); }
+.sticker-add summary:hover, .sticker-add[open] summary { color:var(--ink); }
+.sticker-detail { padding:22px 24px 32px; overflow-y:auto; }
+.sticker-detail > * { margin-bottom:14px; }
+.sticker-detail .native-row { padding:10px 0; }
+.sticker-detail-image { min-height:120px; }
+#native-body .sticker-detail-image img { width:100%; max-width:none; margin:0; padding:12px; background:var(--paper); border:1px solid var(--line); border-radius:6px; aspect-ratio:1/1; object-fit:contain; }
