@@ -336,6 +336,37 @@ webui:
 	if got := cfgMgr.Get().Runtime.IdleProcessTTL.Std(); got != 45*time.Minute {
 		t.Fatalf("expected idle_process_ttl 45m, got %s", got)
 	}
+	// 5b. send_confirm_timeout is editable from the form; the rest of the
+	// native channel block is still preserved from the running config.
+	nativeCfg, ok := cfgResp.Config["channels"].(map[string]any)["native"].(map[string]any)
+	if !ok {
+		t.Fatal("GET /api/config missing channels.native")
+	}
+	nativeCfg["send_confirm_timeout"] = "45.000000000s"
+	putBytes, _ = json.Marshal(map[string]any{"config": cfgResp.Config})
+	putReq, _ = http.NewRequest(http.MethodPut, srv.BaseURL()+"/api/config", bytes.NewReader(putBytes))
+	putReq.Header.Set("Content-Type", "application/json")
+	putResp, err = client.Do(putReq)
+	if err != nil || putResp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(putResp.Body)
+		t.Fatalf("PUT send_confirm_timeout failed: status=%d body=%s err=%v", putResp.StatusCode, string(b), err)
+	}
+	putResp.Body.Close()
+	if got := cfgMgr.Get().Channels.Native.SendConfirmTimeout.Std(); got != 45*time.Second {
+		t.Fatalf("expected send_confirm_timeout 45s, got %s", got)
+	}
+	delete(nativeCfg, "send_confirm_timeout")
+	putBytes, _ = json.Marshal(map[string]any{"config": cfgResp.Config})
+	putReq, _ = http.NewRequest(http.MethodPut, srv.BaseURL()+"/api/config", bytes.NewReader(putBytes))
+	putReq.Header.Set("Content-Type", "application/json")
+	putResp, err = client.Do(putReq)
+	if err != nil || putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT without send_confirm_timeout failed: %v", err)
+	}
+	putResp.Body.Close()
+	if got := cfgMgr.Get().Channels.Native.SendConfirmTimeout.Std(); got != 45*time.Second {
+		t.Fatalf("send_confirm_timeout must be preserved when the form omits it, got %s", got)
+	}
 	// 6. Emergency pause / resume toggles pipeline state.
 	resp, _ = client.Post(srv.BaseURL()+"/api/control/pause", "application/json", nil)
 	resp.Body.Close()
