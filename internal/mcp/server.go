@@ -45,7 +45,7 @@ type SessionBinding struct {
 // ServerOptions configures the local HTTP JSON-RPC MCP server.
 type ServerOptions struct {
 	Config     func() *config.Config
-	Quota      *store.Store
+	State      *store.Store
 	ListenAddr string
 	Gateway    WeChatGateway
 	Memory     *memory.Store
@@ -57,7 +57,7 @@ type ServerOptions struct {
 // Server exposes controlled P0 WeChat and Memory tools over local HTTP JSON-RPC 2.0.
 type Server struct {
 	config     func() *config.Config
-	quota      *store.Store
+	state      *store.Store
 	listenAddr string
 	gateway    WeChatGateway
 	memory     *memory.Store
@@ -88,7 +88,7 @@ func NewServer(opts ServerOptions) *Server {
 	}
 	return &Server{
 		listenAddr: addr,
-		config:     opts.Config, quota: opts.Quota,
+		config:     opts.Config, state: opts.State,
 		gateway:  gw,
 		memory:   opts.Memory,
 		images:   opts.Images,
@@ -402,6 +402,9 @@ func (s *Server) authenticate(r *http.Request) (SessionBinding, bool) {
 func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	var tools []toolDefinition
 	caps := b.Capabilities
+	if _, ok := s.scheduleTarget(b); ok {
+		tools = append(tools, scheduleTools()...)
+	}
 
 	if caps.SendText {
 		tools = append(tools, toolDefinition{
@@ -415,7 +418,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			}, []string{"text"}),
 		})
 	}
-	if caps.SendText && caps.SendVoice && s.config != nil && s.quota != nil && s.config().Peripherals.TTS.Enabled {
+	if caps.SendText && caps.SendVoice && s.config != nil && s.state != nil && s.config().Peripherals.TTS.Enabled {
 		tools = append(tools, toolDefinition{Name: "wechat_send_voice", Description: "Speak a short reply in the current chat. May deliver text instead. Do not repeat a delivered or unconfirmed message.", InputSchema: objectSchema(map[string]any{"text": stringProp("Short plain spoken reply.")}, []string{"text"})})
 	}
 	if caps.SendImage {
@@ -545,6 +548,8 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	)
 
 	switch toolName {
+	case "schedule_create", "schedule_list", "schedule_delete":
+		payload, errCode, err = s.callSchedule(ctx, b, toolName, args)
 	case "wechat_send_voice":
 		payload, errCode, err = s.callSendVoice(ctx, b, args)
 	case "wechat_send_text":

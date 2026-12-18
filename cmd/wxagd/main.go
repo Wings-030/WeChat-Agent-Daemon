@@ -141,7 +141,7 @@ func run() error {
 	}
 
 	mcpSrv := mcp.NewServer(mcp.ServerOptions{
-		Config: cfgMgr.Get, Quota: coreStore,
+		Config: cfgMgr.Get, State: coreStore,
 		ListenAddr: mcpListenAddr,
 		Gateway:    chRegistry,
 		Memory:     memStore,
@@ -361,7 +361,7 @@ func run() error {
 		"memory_db_path", cfg.Daemon.MemoryDBPath,
 	)
 
-	<-ctx.Done()
+	pipeEngine.RunSchedules(ctx)
 	logger.Info("wxagd shutting down")
 	return nil
 }

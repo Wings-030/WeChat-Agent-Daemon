@@ -142,6 +142,7 @@ type PersonaConfig struct {
 
 // SecurityConfig defines rate limits and host-enforced credential denylist patterns.
 type SecurityConfig struct {
+	ScheduleChats             []string `yaml:"schedule_chats"`
 	PublicRateLimitPerMin     int      `yaml:"public_rate_limit_per_min"`
 	ImageGenRateLimitPerHour  int      `yaml:"image_gen_rate_limit_per_hour"`
 	CredentialDenylistPattern []string `yaml:"credential_denylist_patterns"`

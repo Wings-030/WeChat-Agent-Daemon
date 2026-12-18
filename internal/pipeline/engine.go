@@ -19,6 +19,7 @@ import (
 	"wechat-agent-daemon/internal/media"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/scheduler"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -155,9 +156,10 @@ func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid
 
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
 type ProactiveRequest struct {
-	Channel string `json:"channel"`
-	ChatID  string `json:"chatId"`
-	Prompt  string `json:"prompt"`
+	scheduled *scheduler.Target
+	Channel   string `json:"channel"`
+	ChatID    string `json:"chatId"`
+	Prompt    string `json:"prompt"`
 }
 
 // ProactiveResult summarizes the outcome of a manual proactive turn.
@@ -191,6 +193,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
+		if req.scheduled != nil && !e.taskAllowed(current, *req.scheduled) {
+			return false
+		}
 		if current.Admins.MemoryOwner != cfg.Admins.MemoryOwner {
 			return false
 		}
@@ -257,8 +262,12 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
+	prefix := "[管理员手动主动发言指令]\n"
+	if req.scheduled != nil {
+		prefix = "[定时任务到期，请在当前会话执行，不要重新创建任务]\n"
+	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
-		Text:          "[管理员手动主动发言指令]\n" + prompt,
+		Text:          prefix + prompt,
 		MemoryContext: memCtx,
 	}, nil)
 	if err != nil {
