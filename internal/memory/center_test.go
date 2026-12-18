@@ -206,3 +206,27 @@ func TestOwnerAudience(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifiedPairChange(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	v := [4]string{"a", "b", "c", "d"}
+	if s.PreparePairChange(ctx, v, true) == nil {
+		t.Fatal("unobserved")
+	}
+	for _, i := range []Identity{{"native", "a", "b"}, {"weixinoc", "c", "d"}} {
+		if err = s.Observe(ctx, i, i.ID(), i.User, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.PreparePairChange(ctx, v, true); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := s.PendingReset(ctx, Window("native", "a", "b")); err != nil || token == "" {
+		t.Fatal("missing invalidation", err)
+	}
+}

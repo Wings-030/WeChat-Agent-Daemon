@@ -21,7 +21,7 @@
   let polling;
   let qrRequest = 0;
   let uptimeStart;
-  let lastRefresh;
+  let lastRefresh = 0;
   function showToast(msg, isError = false) {
     const el = $("toast");
     el.textContent = msg;
@@ -311,7 +311,7 @@
     $("memory-editor").onsubmit = null;
     $("memory-content").value = "";
     $("memory-add").hidden = $("memory-pager").hidden = true;
-    for (const id of ["memory-list", "memory-owner", "memory-status", "memory-preview", "memory-error"]) $(id).replaceChildren();
+    for (const id of ["memory-list", "owner-pairs", "memory-owner", "memory-status", "memory-preview", "memory-error"]) $(id).replaceChildren();
     for (const id of ["memory-scope", "memory-pending", "memory-resets"]) $(id).textContent = "—";
     $("memory-scope").className = "badge";
     $("memory-status").className = "";
@@ -376,8 +376,22 @@
     const request = memoryRequest;
     $("memory-status").textContent = "正在读取记忆…";
     try {
-      const {center, pending} = await api("/api/memory", {method: "POST", body: JSON.stringify({query, offset})});
+      const {center, pending, pairs, paired} = await api("/api/memory", {method: "POST", body: JSON.stringify({query, offset})});
       if (request !== memoryRequest) return;
+      for (const pair of pairs || []) {
+        const label = paired ? "拆分身份" : "合并本人身份";
+        const btn = node("button", label + " · " + pair[1] + " / " + pair[3]);
+        btn.onclick = async () => {
+          if (!currentOverview?.paused) return showToast("请先在顶部暂停自动回复",true);
+          if (!confirm(label + "？请核实这两个私聊账号均属于本人。\nNative " + pair[0] + " / " + pair[1] + "\nOC " + pair[2] + " / " + pair[3] + "\n清理相关会话上下文和待整理样本，历史事实保留原归属。拆分后共享事实暂停使用，重新合并同一对身份可恢复访问。")) return;
+          btn.disabled = true;
+          try {
+            await adminPost("memory/pair",{action:paired ? "split" : "link",pair});
+            if (request === memoryRequest) loadMemory(0);
+          } catch (err) { btn.disabled = false; showToast(err.message,true); }
+        };
+        $("owner-pairs").append(btn);
+      }
       memoryOffset = offset;
       memoryQuery = query;
       $("memory-scope").textContent = center.Bound ? "公开与本人记录" : "仅公开记录";

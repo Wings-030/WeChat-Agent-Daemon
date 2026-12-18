@@ -39,3 +39,9 @@ func (s *Store) PendingLearning(ctx context.Context) (int, error) {
 	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM learning WHERE done=0").Scan(&n)
 	return n, err
 }
+
+func (s *Store) DiscardPairSamples(ctx context.Context, v [4]string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE learning SET done=1,body='' WHERE done=0 AND
+ ((channel='native' AND account=? AND sender=?) OR (channel='weixinoc' AND account=? AND sender=?))`, v[0], v[1], v[2], v[3])
+	return err
+}
