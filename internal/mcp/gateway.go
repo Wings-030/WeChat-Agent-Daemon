@@ -73,7 +73,7 @@ type SendResult struct {
 // Check accepts only explicit success states, never HTTP success alone.
 func (r SendResult) Check() error {
 	switch r.Status {
-	case "accepted", "sent", "succeeded":
+	case "accepted", "sent", "succeeded", "skipped":
 		return nil
 	case "failed", "cancelled":
 		return &GatewayError{Code: "send_failed", Message: "渠道发送失败"}

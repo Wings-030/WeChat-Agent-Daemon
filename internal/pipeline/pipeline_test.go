@@ -161,6 +161,43 @@ func TestHumanizePipelineRules(t *testing.T) {
 	}
 }
 
+func TestHumanizeDropsSkipSentinelsWithoutDroppingRealText(t *testing.T) {
+	cfg := config.Default().Pipeline
+	cfg.StripTrailingPeriod = true
+	for _, tc := range []struct {
+		name      string
+		raw       string
+		admin     bool
+		wantSkip  bool
+		wantParts []string
+	}{
+		{name: "only sentinel", raw: " [skip] ", wantSkip: true},
+		{name: "multiple sentinels", raw: "[SKIP]\n\nSKIP", wantSkip: true},
+		{name: "sentinel before summary", raw: "[SKIP]\n补发完啦。", wantParts: []string{"补发完啦"}},
+		{name: "sentinel between bubbles", raw: "已经发完啦。\n[skip]\n补发完啦。", wantParts: []string{"已经发完啦", "补发完啦"}},
+		{name: "sentinel with long admin technical text", raw: strings.Repeat("日志", 160) + "\n[SKIP]", admin: true, wantParts: []string{strings.Repeat("日志", 160)}},
+		{name: "literal inside sentence", raw: "普通说明里提到 [SKIP] 时不能删。", wantParts: []string{"普通说明里提到 [SKIP] 时不能删"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := Humanize(tc.raw, cfg, tc.admin, func() float64 { return 0.5 })
+			if out.Skipped != tc.wantSkip {
+				t.Fatalf("Skipped=%v want %v, out=%+v", out.Skipped, tc.wantSkip, out)
+			}
+			if len(out.Bubbles) != len(tc.wantParts) {
+				t.Fatalf("Bubbles=%q want %q", out.Bubbles, tc.wantParts)
+			}
+			for i, want := range tc.wantParts {
+				if out.Bubbles[i] != want {
+					t.Fatalf("bubble[%d]=%q want %q", i, out.Bubbles[i], want)
+				}
+			}
+			if tc.wantSkip && len(out.Bubbles) != 0 {
+				t.Fatalf("skipped output still has bubbles: %q", out.Bubbles)
+			}
+		})
+	}
+}
+
 func TestDebounceCoalescingRecallDedupeAndVoiceAudio(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")

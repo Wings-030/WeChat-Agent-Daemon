@@ -38,7 +38,8 @@ func Humanize(raw string, cfg config.PipelineConfig, admin bool, randFloat func(
 	if trimmed == "" {
 		return HumanizedOutput{Skipped: true, Empty: true}
 	}
-	if isSkipSignal(trimmed) {
+	trimmed = dropSkipLines(trimmed)
+	if trimmed == "" || isSkipSignal(trimmed) {
 		return HumanizedOutput{Skipped: true}
 	}
 
@@ -67,6 +68,7 @@ func Humanize(raw string, cfg config.PipelineConfig, admin bool, randFloat func(
 	}
 
 	bubbles := splitBubbles(cleaned)
+	bubbles = dropSkipBubbles(bubbles)
 	if len(bubbles) == 0 {
 		return HumanizedOutput{Skipped: true}
 	}
@@ -102,6 +104,31 @@ func Humanize(raw string, cfg config.PipelineConfig, admin bool, randFloat func(
 func isSkipSignal(s string) bool {
 	u := strings.ToUpper(strings.TrimSpace(s))
 	return u == "[SKIP]" || u == "SKIP"
+}
+
+// dropSkipLines removes stand-alone silence sentinels without touching a
+// normal sentence that merely mentions the marker.
+func dropSkipLines(s string) string {
+	lines := strings.Split(s, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !isSkipSignal(line) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+// dropSkipBubbles catches silent markers that became their own bubble after
+// sentence splitting or Markdown cleanup.
+func dropSkipBubbles(bubbles []string) []string {
+	kept := bubbles[:0]
+	for _, bubble := range bubbles {
+		if !isSkipSignal(bubble) {
+			kept = append(kept, bubble)
+		}
+	}
+	return kept
 }
 
 func isTechnicalOutput(s string) bool {

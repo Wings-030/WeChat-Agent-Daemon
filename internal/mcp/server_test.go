@@ -524,3 +524,26 @@ func TestMemoryDisputeConfirmationAndForget(t *testing.T) {
 		t.Fatal(blocked, err)
 	}
 }
+
+func TestSendTextSkipsSilenceSentinel(t *testing.T) {
+	ctx := t.Context()
+	gw := &fakeGateway{}
+	srv := NewServer(ServerOptions{Gateway: gw})
+	b := SessionBinding{Channel: "native", ChatID: "chat", SenderID: "user", Capabilities: DefaultP0Capabilities()}
+	for _, text := range []string{"[SKIP]", " skip ", "[Skip]"} {
+		res, code, err := srv.callSendText(ctx, b, map[string]any{"text": text})
+		if err != nil || code != "" {
+			t.Fatalf("text=%q code=%q err=%v", text, code, err)
+		}
+		if got, ok := res.(SendResult); !ok || got.Status != "skipped" {
+			t.Fatalf("text=%q result=%#v", text, res)
+		}
+	}
+	if calls := gw.sendTextCalls.Load(); calls != 0 {
+		t.Fatalf("silence sentinel reached gateway %d times", calls)
+	}
+	res, code, err := srv.callSendText(ctx, b, map[string]any{"text": "说明里提到 [SKIP]，但不是单独暗号。"})
+	if err != nil || code != "" || res.(SendResult).Status != "accepted" || gw.sendTextCalls.Load() != 1 {
+		t.Fatalf("normal text was blocked: result=%#v code=%q err=%v calls=%d", res, code, err, gw.sendTextCalls.Load())
+	}
+}
