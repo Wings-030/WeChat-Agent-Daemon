@@ -17,7 +17,7 @@ func TestScheduleRestart(t *testing.T) {
 		return s
 	}
 	s := open()
-	a := scheduler.Target{Channel: "native", Account: "bot", Chat: "a", Owner: "a", Profile: "admin_private"}
+	a := scheduler.Target{Channel: "native", Account: "bot", Chat: "a", Owner: "a"}
 	now := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
 	one, err := s.CreateTask(ctx, a, "once", now.Add(time.Minute).Format(time.RFC3339), "", now)
 	if err != nil {

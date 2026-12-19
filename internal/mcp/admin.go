@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 // AdminTurn is granted only by the inbound pipeline. Writes are bound to the
@@ -17,7 +16,7 @@ type AdminTurn struct {
 
 func adminTools(b SessionBinding) []toolDefinition {
 	a := b.Hooks.Admin
-	if a == nil || b.Profile != runtime.ProfileAdmin || !a.Valid() {
+	if a == nil || !b.Admin || !a.Valid() {
 		return nil
 	}
 	var list []toolDefinition

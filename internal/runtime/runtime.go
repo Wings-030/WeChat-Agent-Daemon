@@ -9,21 +9,6 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-// Profile represents the capability tier assigned to a chat turn. There are
-// only two tiers: the configured administrator ID (any chat) and everyone else.
-type Profile string
-
-const (
-	// ProfilePublic restricts external contacts and groups to safe chat capabilities.
-	ProfilePublic Profile = "chat_public"
-	// ProfileAdmin grants full Antigravity capabilities to the configured
-	// administrator ID in any chat. The legacy value keeps stored sessions
-	// and schedules compatible.
-	ProfileAdmin Profile = "admin_private"
-)
-
-func (p Profile) IsAdmin() bool { return p == ProfileAdmin }
-
 // EventType classifies streaming runtime events emitted during a turn.
 type EventType string
 
@@ -78,7 +63,8 @@ type AudioInput struct {
 // only the opaque key and calls release even if session setup fails.
 type BindMCP func(previous string) (key string, server MCPServerSpec, release func(), err error)
 
-// SessionSpec identifies the WeChat chat, security tier, and session setup.
+// SessionSpec identifies the WeChat chat, the verified sender's live
+// administrator status, and session setup.
 type SessionSpec struct {
 	Audience         *memory.Audience
 	Valid            func() bool
@@ -86,7 +72,7 @@ type SessionSpec struct {
 	Channel          string
 	ChatID           string
 	SenderID         string
-	Profile          Profile
+	Admin            bool
 	ModelID          string
 	SystemPrompt     string
 	MediaSandboxDir  string

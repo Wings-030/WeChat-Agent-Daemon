@@ -54,8 +54,8 @@ func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (pa
 	return parsedCommand{}, false
 }
 
-func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEvent, profile runtime.Profile, cmd parsedCommand) string {
-	isAdmin := profile.IsAdmin()
+func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEvent, admin bool, cmd parsedCommand) string {
+	isAdmin := admin
 
 	switch cmd.Name {
 	case "/help":
@@ -90,10 +90,10 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 		lock.Lock()
 		defer lock.Unlock()
 		cfg := e.cfgFn()
-		if ctx.Err() != nil || e.IsPaused() || !e.access(cfg, ev, profile) {
+		if ctx.Err() != nil || e.IsPaused() || !e.access(cfg, ev, admin) {
 			return ""
 		}
-		a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, ev.IsGroup, profile)
+		a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, ev.IsGroup, admin)
 		if err := e.memory.Delete(ctx, a.Access(), cmd.Args, a.Person); err != nil {
 			return "未能遗忘，请核对记忆 ID 和当前会话权限。"
 		}
@@ -105,7 +105,7 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 		if e.rt == nil {
 			return "运行时未初始化，无法重置会话。"
 		}
-		if ctx.Err() != nil || e.IsPaused() || !e.access(e.cfgFn(), ev, profile) {
+		if ctx.Err() != nil || e.IsPaused() || !e.access(e.cfgFn(), ev, admin) {
 			return ""
 		}
 		if e.store != nil {
@@ -119,7 +119,7 @@ func (e *Engine) executeLocalCommand(ctx context.Context, ev channel.InboundEven
 		lock := e.lockForChat(ev.Channel, ev.ChatID)
 		lock.Lock()
 		defer lock.Unlock()
-		if ctx.Err() != nil || !e.access(e.cfgFn(), ev, profile) {
+		if ctx.Err() != nil || !e.access(e.cfgFn(), ev, admin) {
 			return ""
 		}
 		if err := e.rt.ResetSession(ctx, ev.Channel, ev.ChatID); err != nil {

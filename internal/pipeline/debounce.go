@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"wechat-agent-daemon/internal/channel"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 // DebouncedItem captures one message within a coalesced sender window.
@@ -35,7 +34,7 @@ type DebouncedBatch struct {
 	SenderID   string
 	SenderName string
 	IsGroup    bool
-	Profile    runtime.Profile
+	Admin      bool
 	Items      []DebouncedItem
 }
 
@@ -85,7 +84,7 @@ func (d *Debouncer) Add(meta DebouncedBatch, item DebouncedItem, window time.Dur
 		d.Dispatch(meta, onDue)
 		return true
 	}
-	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID) + "\x00" + meta.AccountID + "\x00" + string(meta.Profile)
+	key := debounceKey(meta.Channel, meta.ChatID, meta.SenderID) + "\x00" + meta.AccountID
 	if meta.passive {
 		key += "\x00passive"
 	}

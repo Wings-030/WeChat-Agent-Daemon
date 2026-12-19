@@ -42,7 +42,7 @@ func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTex
 }
 
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
-// and capability profile.
+// and the verified sender's live administrator status.
 type SessionBinding struct {
 	Hooks           TurnHooks
 	Audience        *memory.Audience
@@ -54,7 +54,7 @@ type SessionBinding struct {
 	Channel         string
 	ChatID          string
 	SenderID        string
-	Profile         runtime.Profile
+	Admin           bool
 	MediaSandboxDir string
 	Capabilities    Capabilities
 }
@@ -184,7 +184,7 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
 		Hooks: hooks, Audience: spec.Audience,
-		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Profile: spec.Profile,
+		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Admin: spec.Admin,
 		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
 		Lifetime: ctx, StartedAt: time.Now(),
 		OutputDir: func() string {
@@ -441,7 +441,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			Description: "Send a WeChat text message (optionally quoting a message or mentioning group members).",
 			InputSchema: objectSchema(map[string]any{
 				"text":             stringProp("Message text to send."),
-				"chat_id":          stringProp("Target chat ID (defaults to current chat; admin_private only for other chats)."),
+				"chat_id":          stringProp("Target chat ID (defaults to current chat; only administrator sessions may target another chat)."),
 				"quote_message_id": stringProp("Optional message ID to quote."),
 				"mention_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			}, []string{"text"}),
@@ -496,7 +496,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		tools = append(tools,
 			toolDefinition{
 				Name:        "wechat_list_messages",
-				Description: "List recent messages from the current WeChat chat (or specified chat in admin_private).",
+				Description: "List recent messages from the current WeChat chat (or another chat in administrator sessions).",
 				InputSchema: objectSchema(map[string]any{
 					"chat_id": stringProp("Target chat ID (defaults to current chat)."),
 					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
@@ -512,10 +512,10 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			},
 		)
 	}
-	if caps.ListChats && b.Profile == runtime.ProfileAdmin {
+	if caps.ListChats && b.Admin {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_list_chats",
-			Description: "List WeChat threads (admin_private only).",
+			Description: "List WeChat threads (administrator sessions only).",
 			InputSchema: objectSchema(map[string]any{
 				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 			}, nil),
@@ -542,7 +542,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 					"derived_from":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 8, "uniqueItems": true, "description": "For summaries, list every contributing memory ID. Use only same-speaker facts from the same audience."},
 					"conflicts_with": stringProp("Current ID contradicted by an unconfirmed statement. Quote the exact claim as content. Ask for confirmation with 更正为： followed by the new statement."),
 					"replaces":       stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
-					"scope":          stringProp("Memory scope (defaults to current chat scope for chat_public)."),
+					"scope":          stringProp("Memory scope (defaults to current chat scope for public sessions)."),
 					"category":       stringProp("Optional category such as fact, preference, or schedule."),
 					"importance":     map[string]any{"type": "number", "minimum": 0, "maximum": 1},
 				}, []string{"content"}),
@@ -663,8 +663,8 @@ func (s *Server) resolveTargetChatID(b SessionBinding, args map[string]any) (str
 	if reqChat == "" {
 		return b.ChatID, "", nil
 	}
-	if b.Profile != runtime.ProfileAdmin && reqChat != b.ChatID {
-		return "", "permission_denied", errors.New("chat_public cannot target a different chat_id")
+	if !b.Admin && reqChat != b.ChatID {
+		return "", "permission_denied", errors.New("public chats cannot target a different chat_id")
 	}
 	return reqChat, "", nil
 }
@@ -679,7 +679,7 @@ func (s *Server) callSendText(ctx context.Context, b SessionBinding, args map[st
 		return nil, "invalid_arguments", errors.New("text must not be empty")
 	}
 	quote := strings.TrimSpace(strArg(args, "quote_message_id"))
-	if b.Hooks.Text == nil && quote != "" && b.Profile != runtime.ProfileAdmin {
+	if b.Hooks.Text == nil && quote != "" && !b.Admin {
 		msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, quote)
 		if err != nil || msg.ChatID != chatID || msg.MessageID != quote {
 			return nil, "permission_denied", errors.New("message unavailable")
@@ -709,7 +709,7 @@ func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[s
 	if b.OutputDir != nil {
 		dir = b.OutputDir()
 	}
-	resolved, fromAllowlist, err := s.images.validateImage(b.Profile, b.ChatID, b.MediaSandboxDir, dir, strArg(args, "path"))
+	resolved, fromAllowlist, err := s.images.validateImage(b.Admin, b.ChatID, b.MediaSandboxDir, dir, strArg(args, "path"))
 	if err != nil {
 		return nil, mapBridgeErrCode(err), err
 	}
@@ -751,7 +751,7 @@ func (s *Server) callSendFile(ctx context.Context, b SessionBinding, args map[st
 	if err != nil {
 		return nil, code, err
 	}
-	resolved, err := s.images.ValidateFileForSend(b.Profile, b.MediaSandboxDir, strArg(args, "path"))
+	resolved, err := s.images.ValidateFileForSend(b.Admin, b.MediaSandboxDir, strArg(args, "path"))
 	if err != nil {
 		return nil, mapBridgeErrCode(err), err
 	}
@@ -910,8 +910,8 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 	}
 	scope := strings.TrimSpace(strArg(args, "scope"))
 	if scope == "" {
-		if b.Profile == runtime.ProfileAdmin {
-			scope = memory.ScopeAdminPrivate
+		if b.Admin {
+			scope = memory.ScopeOwner
 		} else {
 			scope = memory.ChatScope(b.ChatID)
 		}
@@ -962,10 +962,10 @@ func memoryAccessForBinding(b SessionBinding, allowAdminAll bool) memory.AccessC
 	if b.Audience != nil {
 		return b.Audience.Access()
 	}
-	if b.Profile == runtime.ProfileAdmin {
-		return memory.AdminPrivateAccess(b.ChatID)
+	if b.Admin {
+		return memory.OwnerAccess(b.ChatID)
 	}
-	return memory.PublicChatAccess(b.ChatID)
+	return memory.ChatAccess(b.ChatID)
 }
 
 func (s *Server) recordToolAudit(ctx context.Context, b SessionBinding, toolName, decision, reason string, dur time.Duration) {
@@ -976,7 +976,6 @@ func (s *Server) recordToolAudit(ctx context.Context, b SessionBinding, toolName
 		Channel:    b.Channel,
 		ChatID:     b.ChatID,
 		SenderID:   b.SenderID,
-		Profile:    string(b.Profile),
 		Engine:     "mcp",
 		ToolName:   toolName,
 		Decision:   decision,

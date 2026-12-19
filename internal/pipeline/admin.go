@@ -70,10 +70,10 @@ func adminInstruction(text string) (string, native.ManagementRequest) {
 }
 
 func adminText(cfg *config.Config, b DebouncedBatch) (string, bool) {
-	if !b.Profile.IsAdmin() || b.passive || b.SenderID == "" || len(b.Items) == 0 || !cfg.Channels.Native.Enabled || cfg.Channels.Native.AccountID == "" {
+	if !b.Admin || b.passive || b.SenderID == "" || len(b.Items) == 0 || !cfg.Channels.Native.Enabled || cfg.Channels.Native.AccountID == "" {
 		return "", false
 	}
-	if b.IsGroup != strings.HasSuffix(b.ChatID, "@chatroom") || (!b.IsGroup && b.SenderID != b.ChatID) || runtime.DetermineProfile(cfg.Admins, b.Channel, b.SenderID, b.IsGroup) != b.Profile {
+	if b.IsGroup != strings.HasSuffix(b.ChatID, "@chatroom") || (!b.IsGroup && b.SenderID != b.ChatID) || runtime.IsAdmin(cfg.Admins, b.Channel, b.SenderID, b.IsGroup) != b.Admin {
 		return "", false
 	}
 	item := b.Items[len(b.Items)-1]

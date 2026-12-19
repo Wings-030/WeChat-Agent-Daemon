@@ -11,8 +11,8 @@ import (
 const (
 	// ScopeGlobal holds public stable facts visible across all chats.
 	ScopeGlobal = "global"
-	// ScopeAdminPrivate holds sensitive facts visible only in admin private DMs.
-	ScopeAdminPrivate = "admin_private"
+	// ScopeOwner holds sensitive facts visible only to the administrator.
+	ScopeOwner = "owner"
 	// ScopeChatPrefix prefixes chat-isolated scopes ("chat:<chatID>").
 	ScopeChatPrefix = "chat:"
 )
@@ -31,10 +31,10 @@ func ChatScope(chatID string) string {
 	return ScopeChatPrefix + strings.TrimSpace(chatID)
 }
 
-// ValidateScope verifies that scope is "global", "admin_private", or "chat:<id>".
+// ValidateScope verifies that scope is "global", "owner", or "chat:<id>".
 func ValidateScope(scope string) error {
 	switch scope {
-	case ScopeGlobal, ScopeAdminPrivate:
+	case ScopeGlobal, ScopeOwner:
 		return nil
 	default:
 		if !strings.HasPrefix(scope, ScopeChatPrefix) {
@@ -64,9 +64,9 @@ type AccessContext struct {
 	writeScopes map[string]struct{}
 }
 
-// PublicChatAccess builds an AccessContext for a chat_public session.
+// ChatAccess builds an AccessContext for an ordinary chat session.
 // It may read global + chat:<chatID>, and may only write/delete chat:<chatID>.
-func PublicChatAccess(chatID string) AccessContext {
+func ChatAccess(chatID string) AccessContext {
 	read := map[string]struct{}{
 		ScopeGlobal: {},
 	}
@@ -81,15 +81,15 @@ func PublicChatAccess(chatID string) AccessContext {
 	}
 }
 
-// AdminPrivateAccess builds an AccessContext for an admin_private DM session.
-func AdminPrivateAccess(chatID string) AccessContext {
+// OwnerAccess builds an AccessContext for the administrator.
+func OwnerAccess(chatID string) AccessContext {
 	read := map[string]struct{}{
-		ScopeGlobal:       {},
-		ScopeAdminPrivate: {},
+		ScopeGlobal: {},
+		ScopeOwner:  {},
 	}
 	write := map[string]struct{}{
-		ScopeGlobal:       {},
-		ScopeAdminPrivate: {},
+		ScopeGlobal: {},
+		ScopeOwner:  {},
 	}
 	if cs := ChatScope(chatID); ValidateScope(cs) == nil {
 		read[cs] = struct{}{}

@@ -52,9 +52,6 @@ func (e *Engine) Handler(name string) channel.EventHandler {
 		if ctx.Err() != nil || lifetime.Err() != nil {
 			return
 		}
-		if ev.Type == channel.EventMessage && ev.InitialProfile == "" {
-			ev.InitialProfile = string(runtime.DetermineProfile(e.cfgFn().Admins, ev.Channel, ev.SenderID, ev.IsGroup))
-		}
 		e.ingress.submit(lifetime, name+"\x00"+ev.ChatID, func() {
 			if lifetime.Err() == nil {
 				e.HandleEvent(lifetime, ev)
@@ -73,15 +70,15 @@ func channelAccount(cfg *config.Config, ch string) (string, bool) {
 	return "", false
 }
 
-func (e *Engine) access(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) bool {
+func (e *Engine) access(cfg *config.Config, ev channel.InboundEvent, admin bool) bool {
 	id, ok := channelAccount(cfg, ev.Channel)
-	if !ok || id != ev.AccountID || profile != runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup) {
+	if !ok || id != ev.AccountID || admin != runtime.IsAdmin(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup) {
 		return false
 	}
-	if ev.Channel == "weixinoc" && (profile != runtime.ProfileAdmin || ev.ChatID != ev.SenderID) {
+	if ev.Channel == "weixinoc" && (!admin || ev.ChatID != ev.SenderID) {
 		return false
 	}
-	return e.acl.CheckAccess(cfg, ev, profile).Allowed
+	return e.acl.CheckAccess(cfg, ev, admin).Allowed
 }
 
 func sendText(ctx context.Context, ch channel.Channel, req mcp.SendTextRequest) error {

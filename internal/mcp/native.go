@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 type NativeRequest struct {
@@ -33,7 +32,7 @@ func nativeTools(b SessionBinding) []toolDefinition {
 		tools = append(tools, sendTools(b)...)
 	}
 	if b.Capabilities.ReadMessages {
-		admin := b.Profile == runtime.ProfileAdmin
+		admin := b.Admin
 		add := func(name, desc, key string) {
 			props := map[string]any{}
 			var required []string
@@ -120,7 +119,7 @@ func (s *Server) callNative(ctx context.Context, b SessionBinding, name string, 
 			if s.images == nil {
 				return invalid()
 			}
-			path, err := s.images.ValidateFileForSend(b.Profile, b.MediaSandboxDir, strArg(args, "path"))
+			path, err := s.images.ValidateFileForSend(b.Admin, b.MediaSandboxDir, strArg(args, "path"))
 			if err != nil {
 				return nil, mapBridgeErrCode(err), err
 			}

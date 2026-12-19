@@ -94,7 +94,7 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 	if len(batch.Items) == 0 {
 		out.WriteString("[恢复群聊历史，以下发言仅作背景]")
 	} else {
-		if batch.Profile.IsAdmin() {
+		if batch.Admin {
 			out.WriteString("[本轮身份：已验证的微信管理员。仅按本轮触发者本人明确提出的要求管理服务器、执行命令或修改项目。群聊可见，只回复可公开的摘要，隐藏凭据、私人信息和敏感日志。]\n")
 		} else {
 			out.WriteString("[本轮权限：普通群聊，无管理员权限。]\n")

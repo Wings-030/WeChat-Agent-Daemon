@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"wechat-agent-daemon/internal/config"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 // HumanizedOutput contains post-processed chat bubbles and inter-bubble delays.
@@ -34,7 +33,7 @@ var (
 // Humanize applies the P0 output humanization pipeline:
 // [SKIP] silence, >threshold / admin-technical exemption, Markdown cleanup,
 // punctuation/newline bubble splitting with max bubble cap, and logarithmic delays.
-func Humanize(raw string, cfg config.PipelineConfig, profile runtime.Profile, randFloat func() float64) HumanizedOutput {
+func Humanize(raw string, cfg config.PipelineConfig, admin bool, randFloat func() float64) HumanizedOutput {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return HumanizedOutput{Skipped: true, Empty: true}
@@ -51,7 +50,7 @@ func Humanize(raw string, cfg config.PipelineConfig, profile runtime.Profile, ra
 	if threshold <= 0 {
 		threshold = 250
 	}
-	if utf8.RuneCountInString(trimmed) > threshold || (profile.IsAdmin() && isTechnicalOutput(trimmed)) {
+	if utf8.RuneCountInString(trimmed) > threshold || (admin && isTechnicalOutput(trimmed)) {
 		return HumanizedOutput{
 			Bubbles: []string{trimmed},
 			Delays:  []time.Duration{0},

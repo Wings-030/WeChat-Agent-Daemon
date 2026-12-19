@@ -63,7 +63,7 @@ func TestQRBindsWeixinOCPrivateOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.DetermineProfile(saved.Admins, "weixinoc", "second", false) != runtime.ProfileAdmin {
+	if !runtime.IsAdmin(saved.Admins, "weixinoc", "second", false) {
 		t.Fatal("owner was not persisted")
 	}
 }

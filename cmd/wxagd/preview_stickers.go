@@ -162,7 +162,7 @@ func seedPreviewStickers(ctx context.Context, env *previewEnv, now time.Time) er
 		if op[1] == "failed" || op[1] == "unknown" {
 			decision = "error"
 		}
-		if _, err = db.RecordAudit(ctx, store.AuditLog{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, ToolName: "native." + op[0], Profile: "admin_private", Engine: "webui", Decision: decision, Reason: op[1], DurationMS: int64(45 + 37*i), CreatedAt: now.Add(-time.Duration(18-i) * time.Minute)}); err != nil {
+		if _, err = db.RecordAudit(ctx, store.AuditLog{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, ToolName: "native." + op[0], Engine: "webui", Decision: decision, Reason: op[1], DurationMS: int64(45 + 37*i), CreatedAt: now.Add(-time.Duration(18-i) * time.Minute)}); err != nil {
 			return err
 		}
 	}

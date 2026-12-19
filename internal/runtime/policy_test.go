@@ -12,23 +12,23 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-func TestDetermineProfile(t *testing.T) {
+func TestIsAdmin(t *testing.T) {
 	admins := config.AdminsConfig{
 		NativeIDs:   []string{"wxid_admin_1"},
 		WeixinOCIDs: []string{"oc_admin_1"},
 	}
 
-	if got := DetermineProfile(admins, "native", "wxid_admin_1", false); got != ProfileAdmin {
-		t.Fatalf("expected admin_private for native admin DM, got %s", got)
+	if !IsAdmin(admins, "native", "wxid_admin_1", false) {
+		t.Fatal("native administrator DM must be admin")
 	}
-	if got := DetermineProfile(admins, "weixinoc", "oc_admin_1", false); got != ProfileAdmin {
-		t.Fatalf("expected admin_private for weixinoc admin DM, got %s", got)
+	if !IsAdmin(admins, "weixinoc", "oc_admin_1", false) {
+		t.Fatal("weixinoc administrator DM must be admin")
 	}
-	if got := DetermineProfile(admins, "native", "wxid_admin_1", true); got != ProfileAdmin {
-		t.Fatalf("expected admin_group for admin inside group chat, got %s", got)
+	if !IsAdmin(admins, "native", "wxid_admin_1", true) {
+		t.Fatal("native administrator inside a group must be admin")
 	}
-	if got := DetermineProfile(admins, "native", "wxid_friend", false); got != ProfilePublic {
-		t.Fatalf("expected chat_public for non-admin DM, got %s", got)
+	if IsAdmin(admins, "native", "wxid_friend", false) {
+		t.Fatal("non-admin DM must not be admin")
 	}
 }
 
@@ -44,13 +44,13 @@ func TestWeixinOCPrivateOwner(t *testing.T) {
 		{[]string{"owner", "other"}, "owner", false},
 		{[]string{"group@chatroom"}, "group@chatroom", false},
 	} {
-		if DetermineProfile(config.AdminsConfig{WeixinOCIDs: tc.owners}, "weixinoc", tc.sender, tc.group) != ProfilePublic {
-			t.Fatalf("unexpected admin profile for %+v", tc)
+		if IsAdmin(config.AdminsConfig{WeixinOCIDs: tc.owners}, "weixinoc", tc.sender, tc.group) {
+			t.Fatalf("unexpected admin identity for %+v", tc)
 		}
 	}
 }
 
-func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
+func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -74,7 +74,7 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	engine.SetClock(func() time.Time { return now })
 
-	// 1. chat_public denies shell/write/browser/subagent/wechat_list_chats/unknown.
+	// 1. Public sessions deny shell/write/browser/subagent/wechat_list_chats/unknown.
 	for _, tc := range []struct {
 		name string
 		kind string
@@ -89,30 +89,30 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 	} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
 			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Profile: ProfilePublic, Engine: "agy",
+			Admin: false, Engine: "agy",
 			ToolName: tc.name, ToolKind: tc.kind, MediaSandboxDir: sandboxDir,
 		})
 		if dec.Allowed {
-			t.Fatalf("chat_public must deny %s, got allowed (%s)", tc.name, dec.Reason)
+			t.Fatalf("public sessions must deny %s, got allowed (%s)", tc.name, dec.Reason)
 		}
 	}
 
-	// 2. chat_public allows search_web and approved MCP tools.
+	// 2. Public sessions allow search_web and approved MCP tools.
 	for _, name := range []string{"search_web", "mcp__wxagd__wechat_send_text", "memory_search"} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
 			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Profile: ProfilePublic, Engine: "agy",
+			Admin: false, Engine: "agy",
 			ToolName: name, MediaSandboxDir: sandboxDir,
 		})
 		if !dec.Allowed {
-			t.Fatalf("chat_public should allow %s, denied: %s", name, dec.Reason)
+			t.Fatalf("public sessions should allow %s, denied: %s", name, dec.Reason)
 		}
 	}
 
-	// 3. chat_public read_file restricted strictly to MediaSandboxDir.
+	// 3. Public read_file is restricted strictly to MediaSandboxDir.
 	dec := engine.Evaluate(ctx, PermissionRequest{
 		Channel: "native", ChatID: "friend1", SenderID: "friend1",
-		Profile: ProfilePublic, Engine: "agy",
+		Admin: false, Engine: "agy",
 		ToolName: "read_file", MediaSandboxDir: sandboxDir,
 		Args: map[string]any{"Path": allowedFile},
 	})
@@ -128,7 +128,7 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 	} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
 			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Profile: ProfilePublic, Engine: "agy",
+			Admin: false, Engine: "agy",
 			ToolName: "read_file", MediaSandboxDir: sandboxDir,
 			Args: map[string]any{"Path": badPath},
 		})
@@ -137,11 +137,11 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 		}
 	}
 
-	// 4. chat_public image-generator hourly rate limit.
+	// 4. Public image-generator hourly rate limit.
 	for i := 0; i < 2; i++ {
 		dec := engine.Evaluate(ctx, PermissionRequest{
 			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Profile: ProfilePublic, Engine: "agy", ToolName: "image-generator",
+			Admin: false, Engine: "agy", ToolName: "image-generator",
 		})
 		if !dec.Allowed {
 			t.Fatalf("expected image-generator #%d allowed, got %s", i+1, dec.Reason)
@@ -149,13 +149,13 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 	}
 	decLimited := engine.Evaluate(ctx, PermissionRequest{
 		Channel: "native", ChatID: "friend1", SenderID: "friend1",
-		Profile: ProfilePublic, Engine: "agy", ToolName: "image-generator",
+		Admin: false, Engine: "agy", ToolName: "image-generator",
 	})
 	if decLimited.Allowed || decLimited.Reason != "image_gen_rate_limited" {
 		t.Fatalf("expected image_gen_rate_limited on 3rd call, got %+v", decLimited)
 	}
 
-	// 5. Hard denylist blocks financial & destructive ops even in admin_private.
+	// 5. Hard denylist blocks financial and destructive ops even for administrators.
 	for _, forbidden := range []string{
 		"wechat_open_red_packet",
 		"transfer_accept",
@@ -163,25 +163,25 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 		"forget_credentials",
 		"daemon_shutdown",
 	} {
-		for _, prof := range []Profile{ProfilePublic, ProfileAdmin} {
+		for _, admin := range []bool{false, true} {
 			dec := engine.Evaluate(ctx, PermissionRequest{
 				Channel: "native", ChatID: "adm", SenderID: "adm",
-				Profile: prof, Engine: "agy", ToolName: forbidden,
+				Admin: admin, Engine: "agy", ToolName: forbidden,
 			})
 			if dec.Allowed {
-				t.Fatalf("profile %s must deny hard-denylisted tool %s", prof, forbidden)
+				t.Fatalf("admin=%v must deny hard-denylisted tool %s", admin, forbidden)
 			}
 		}
 	}
 
-	// 6. admin_private allows full Antigravity tools directly.
+	// 6. Administrators may use full Antigravity tools directly.
 	for _, name := range []string{"run_command", "write_file", "browser", "wechat_list_chats"} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
 			Channel: "native", ChatID: "adm", SenderID: "adm",
-			Profile: ProfileAdmin, Engine: "agy", ToolName: name, ToolKind: "execute",
+			Admin: true, Engine: "agy", ToolName: name, ToolKind: "execute",
 		})
 		if !dec.Allowed {
-			t.Fatalf("admin_private should allow %s, denied: %s", name, dec.Reason)
+			t.Fatalf("administrator should allow %s, denied: %s", name, dec.Reason)
 		}
 	}
 
@@ -197,7 +197,7 @@ func TestPolicyEngineTwoProfilesDenylistSandboxAndRateLimit(t *testing.T) {
 }
 
 func TestPromptHelpersOmitEmptySections(t *testing.T) {
-	sys := BuildSystemPrompt("你是测试助手", ProfilePublic)
+	sys := BuildSystemPrompt("你是测试助手", false)
 	if !strings.Contains(sys, "memory_search") || !strings.Contains(sys, "[SKIP]") {
 		t.Fatalf("unexpected system prompt: %s", sys)
 	}

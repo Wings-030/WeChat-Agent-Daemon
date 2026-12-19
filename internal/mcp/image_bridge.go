@@ -15,9 +15,9 @@ import (
 const defaultMaxMediaBytes int64 = 20 << 20 // 20 MiB
 
 var (
-	// ErrPathOutsideAllowlist indicates a chat_public media path escaped allowed directories.
+	// ErrPathOutsideAllowlist indicates a public-session media path escaped allowed directories.
 	ErrPathOutsideAllowlist = errors.New("mcp: path outside allowed directories")
-	// ErrRateLimited indicates chat_public nanobanana bridge rate limit was exceeded.
+	// ErrRateLimited indicates a public-session image bridge rate limit was exceeded.
 	ErrRateLimited = errors.New("mcp: image generation bridge rate limited")
 	// ErrCredentialDenied indicates a path matched the global credential denylist.
 	ErrCredentialDenied = errors.New("mcp: credential path denied")
@@ -43,7 +43,7 @@ type ImageBridgeConfig struct {
 }
 
 // ImageBridge validates media paths for outbound WeChat sends, enforces
-// allowlist confinement, rate-limits chat_public generated images, and cleans up
+// allowlist confinement, rate-limits public generated images, and cleans up
 // temporary generated outputs.
 type ImageBridge struct {
 	mu                 sync.RWMutex
@@ -95,11 +95,11 @@ func (b *ImageBridge) SetClock(nowFn func() time.Time) {
 // ValidateForSend validates an image path before sending to WeChat.
 // It returns the resolved path and whether it originated from a configured
 // nanobanana output allowlist directory.
-func (b *ImageBridge) ValidateForSend(profile runtime.Profile, chatID, mediaSandboxDir, rawPath string) (string, bool, error) {
-	return b.validateImage(profile, chatID, mediaSandboxDir, "", rawPath)
+func (b *ImageBridge) ValidateForSend(admin bool, chatID, mediaSandboxDir, rawPath string) (string, bool, error) {
+	return b.validateImage(admin, chatID, mediaSandboxDir, "", rawPath)
 }
 
-func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandboxDir, outputDir, rawPath string) (string, bool, error) {
+func (b *ImageBridge) validateImage(admin bool, chatID, mediaSandboxDir, outputDir, rawPath string) (string, bool, error) {
 	b.mu.RLock()
 	allowlistDirs := b.allowlistDirs
 	denylist := b.credentialDenylist
@@ -132,7 +132,7 @@ func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandbo
 	// A configured root alone never establishes ownership. Only the runtime
 	// can bind a public session's output directory. Reject redirected roots.
 	owned := false
-	if outputDir != "" && profile == runtime.ProfilePublic {
+	if outputDir != "" && !admin {
 		abs, err := filepath.Abs(outputDir)
 		real, resolveErr := filepath.EvalSymlinks(abs)
 		if err == nil && resolveErr == nil && real == abs {
@@ -145,7 +145,7 @@ func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandbo
 		_, inSandbox = runtime.IsPathWithinDir(resolved, mediaSandboxDir)
 	}
 
-	if profile != runtime.ProfileAdmin {
+	if !admin {
 		if !fromAllowlist && !inSandbox {
 			return "", false, fmt.Errorf("%w: %s", ErrPathOutsideAllowlist, rawPath)
 		}
@@ -160,7 +160,7 @@ func (b *ImageBridge) validateImage(profile runtime.Profile, chatID, mediaSandbo
 }
 
 // ValidateFileForSend validates a generic file attachment path before sending.
-func (b *ImageBridge) ValidateFileForSend(profile runtime.Profile, mediaSandboxDir, rawPath string) (string, error) {
+func (b *ImageBridge) ValidateFileForSend(admin bool, mediaSandboxDir, rawPath string) (string, error) {
 	b.mu.RLock()
 	denylist := b.credentialDenylist
 	maxBytes := b.maxBytes
@@ -182,7 +182,7 @@ func (b *ImageBridge) ValidateFileForSend(profile runtime.Profile, mediaSandboxD
 		return "", ErrCredentialDenied
 	}
 
-	if profile != runtime.ProfileAdmin {
+	if !admin {
 
 		inSandbox := false
 		if strings.TrimSpace(mediaSandboxDir) != "" {

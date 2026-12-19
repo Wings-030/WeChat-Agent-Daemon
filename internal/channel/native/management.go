@@ -103,7 +103,7 @@ func (a *Adapter) Manage(ctx context.Context, auth Authority, q ManagementReques
 	if a.store == nil {
 		return out, denied
 	}
-	audit := store.AuditLog{Channel: "native", SenderID: auth.Actor, Profile: auth.Entry, ToolName: "native.invalid", Decision: "denied", Reason: "denied"}
+	audit := store.AuditLog{Channel: "native", SenderID: auth.Actor, ToolName: "native.invalid", Decision: "denied", Reason: "denied"}
 	if ok {
 		audit.ToolName = "native." + q.Action
 	}

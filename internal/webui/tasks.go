@@ -33,7 +33,7 @@ func (s *Server) logAdmin(r *http.Request, action string, ok bool) {
 	if ok {
 		decision = "allowed"
 	}
-	_, err := s.store.RecordAudit(r.Context(), store.AuditLog{Channel: "webui", Profile: "admin_private", ToolName: action, Decision: decision})
+	_, err := s.store.RecordAudit(r.Context(), store.AuditLog{Channel: "webui", ToolName: action, Decision: decision})
 	if err != nil {
 		s.logger.Warn("admin audit unavailable")
 	}
@@ -81,7 +81,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 		for i, t := range tasks {
 			dates[t.ID] = time.UnixMilli(t.Next).Format("2006-01-02 15:04 MST -07:00")
 			tasks[i].Prompt = filter.Redact(t.Prompt)
-			if !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdmin) || !memory.SafeInput(t.Prompt) {
+			if !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
 				tasks[i].Prompt = "正文受限"
 			}
 		}
@@ -92,7 +92,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 	case "edit":
 		t, e := s.store.TaskByID(ctx, q.ID)
 		q.Prompt = strings.TrimSpace(q.Prompt)
-		if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdmin) || !memory.SafeInput(t.Prompt) || logging.NewSecretRegistry(cfg.Secrets()...).Redact(t.Prompt) != t.Prompt || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
+		if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) || logging.NewSecretRegistry(cfg.Secrets()...).Redact(t.Prompt) != t.Prompt || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
 			s.logAdmin(r, "schedule_edit", false)
 			writeJSONError(w, 403, "无法编辑该任务，请检查权限与内容")
 			return
@@ -104,14 +104,13 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 			t.Account = cfg.Channels.WeixinOC.BotID
 		}
 		group := strings.HasSuffix(t.Chat, "@chatroom")
-		if t.Channel == "native" && runtime.DetermineProfile(cfg.Admins, t.Channel, t.Chat, group) != runtime.ProfileAdmin {
+		if t.Channel == "native" && !runtime.IsAdmin(cfg.Admins, t.Channel, t.Chat, group) {
 			if len(cfg.Admins.NativeIDs) == 0 {
 				writeJSONError(w, 403, "请先绑定微信管理员")
 				return
 			}
 			t.Owner = cfg.Admins.NativeIDs[0]
 		}
-		t.Profile = string(runtime.DetermineProfile(cfg.Admins, t.Channel, t.Chat, group))
 		q.Prompt = strings.TrimSpace(q.Prompt)
 		if !mcp.ScheduleAllowed(cfg, t) || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
 			s.logAdmin(r, "schedule_create", false)
@@ -122,7 +121,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 	case "pause", "resume", "run", "delete":
 		if q.Action == "run" {
 			t, e := s.store.TaskByID(ctx, q.ID)
-			if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || t.Profile != string(runtime.ProfileAdmin) || !memory.SafeInput(t.Prompt) {
+			if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
 				s.logAdmin(r, "schedule_run", false)
 				writeJSONError(w, 403, "无法核对任务内容或权限")
 				return

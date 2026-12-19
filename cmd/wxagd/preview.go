@@ -464,8 +464,8 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 
 	// 1. Seed active chat sessions.
 	sessions := []store.ChatSession{
-		{Channel: "native", ChatID: previewNativeOwner, Engine: "agy", Profile: string(runtime.ProfileAdmin), AgentSessionID: "agy-sess-admin-native", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-6 * time.Minute), LastReplyAt: now.Add(-6 * time.Minute)},
-		{Channel: "weixinoc", ChatID: previewOCOwner, Engine: "agy", Profile: string(runtime.ProfileAdmin), AgentSessionID: "agy-sess-admin-oc", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-19 * time.Minute), LastReplyAt: now.Add(-19 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, Engine: "agy", AgentSessionID: "agy-sess-admin-native", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-6 * time.Minute), LastReplyAt: now.Add(-6 * time.Minute)},
+		{Channel: "weixinoc", ChatID: previewOCOwner, Engine: "agy", AgentSessionID: "agy-sess-admin-oc", ModelID: "gemini-4-neon-high", LastActiveAt: now.Add(-19 * time.Minute), LastReplyAt: now.Add(-19 * time.Minute)},
 	}
 	for _, cs := range sessions {
 		if err := env.Store.UpsertChatSession(ctx, cs); err != nil {
@@ -503,15 +503,15 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 
 	// 3. Seed tool execution and policy denial audit logs.
 	audits := []store.AuditLog{
-		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Profile: "admin_private", Engine: "agy", ToolName: "memory_recall", Decision: "allowed", Reason: "admin_private authorized", DurationMS: 18, CreatedAt: now.Add(-55 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Profile: "admin_private", Engine: "agy", ToolName: "schedule_create", Decision: "allowed", Reason: "task created", DurationMS: 24, CreatedAt: now.Add(-50 * time.Minute)},
-		{Channel: "native", ChatID: "10001@chatroom", SenderID: "wxid_friend_bob", Profile: "chat_public", Engine: "agy", ToolName: "search_web", Decision: "allowed", Reason: "public search allowlist", DurationMS: 640, CreatedAt: now.Add(-26 * time.Minute)},
-		{Channel: "native", ChatID: "10001@chatroom", SenderID: "wxid_friend_bob", Profile: "chat_public", Engine: "agy", ToolName: "run_command", Decision: "denied", Reason: "shell execution forbidden in chat_public", DurationMS: 1, CreatedAt: now.Add(-25 * time.Minute)},
-		{Channel: "native", ChatID: "wxid_friend_alice", SenderID: "wxid_friend_alice", Profile: "chat_public", Engine: "agy", ToolName: "read_file", Decision: "denied", Reason: "path blocked by credential denylist", DurationMS: 1, CreatedAt: now.Add(-21 * time.Minute)},
-		{Channel: "native", ChatID: "wxid_friend_alice", SenderID: "wxid_friend_alice", Profile: "chat_public", Engine: "agy", ToolName: "wechat_send_voice", Decision: "allowed", Reason: "tts synthesized (22 chars)", DurationMS: 1120, CreatedAt: now.Add(-18 * time.Minute)},
-		{Channel: "weixinoc", ChatID: previewOCOwner, SenderID: previewOCOwner, Profile: "admin_private", Engine: "agy", ToolName: "schedule_list", Decision: "allowed", Reason: "admin_private authorized", DurationMS: 9, CreatedAt: now.Add(-15 * time.Minute)},
-		{Channel: "native", ChatID: "10002@chatroom", SenderID: "wxid_colleague_lin", Profile: "chat_public", Engine: "agy", ToolName: "wechat_open_red_packet", Decision: "denied", Reason: "financial tool hard-denied", DurationMS: 0, CreatedAt: now.Add(-10 * time.Minute)},
-		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Profile: "admin_private", Engine: "agy", ToolName: "memory_save", Decision: "allowed", Reason: "owner preference updated", DurationMS: 14, CreatedAt: now.Add(-6 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Engine: "agy", ToolName: "memory_recall", Decision: "allowed", Reason: "administrator authorized", DurationMS: 18, CreatedAt: now.Add(-55 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Engine: "agy", ToolName: "schedule_create", Decision: "allowed", Reason: "task created", DurationMS: 24, CreatedAt: now.Add(-50 * time.Minute)},
+		{Channel: "native", ChatID: "10001@chatroom", SenderID: "wxid_friend_bob", Engine: "agy", ToolName: "search_web", Decision: "allowed", Reason: "public search allowlist", DurationMS: 640, CreatedAt: now.Add(-26 * time.Minute)},
+		{Channel: "native", ChatID: "10001@chatroom", SenderID: "wxid_friend_bob", Engine: "agy", ToolName: "run_command", Decision: "denied", Reason: "shell execution forbidden in public chats", DurationMS: 1, CreatedAt: now.Add(-25 * time.Minute)},
+		{Channel: "native", ChatID: "wxid_friend_alice", SenderID: "wxid_friend_alice", Engine: "agy", ToolName: "read_file", Decision: "denied", Reason: "path blocked by credential denylist", DurationMS: 1, CreatedAt: now.Add(-21 * time.Minute)},
+		{Channel: "native", ChatID: "wxid_friend_alice", SenderID: "wxid_friend_alice", Engine: "agy", ToolName: "wechat_send_voice", Decision: "allowed", Reason: "tts synthesized (22 chars)", DurationMS: 1120, CreatedAt: now.Add(-18 * time.Minute)},
+		{Channel: "weixinoc", ChatID: previewOCOwner, SenderID: previewOCOwner, Engine: "agy", ToolName: "schedule_list", Decision: "allowed", Reason: "administrator authorized", DurationMS: 9, CreatedAt: now.Add(-15 * time.Minute)},
+		{Channel: "native", ChatID: "10002@chatroom", SenderID: "wxid_colleague_lin", Engine: "agy", ToolName: "wechat_open_red_packet", Decision: "denied", Reason: "financial tool hard-denied", DurationMS: 0, CreatedAt: now.Add(-10 * time.Minute)},
+		{Channel: "native", ChatID: previewNativeOwner, SenderID: previewNativeOwner, Engine: "agy", ToolName: "memory_save", Decision: "allowed", Reason: "owner preference updated", DurationMS: 14, CreatedAt: now.Add(-6 * time.Minute)},
 	}
 	for _, a := range audits {
 		if _, err := env.Store.RecordAudit(ctx, a); err != nil {
@@ -520,9 +520,9 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	}
 
 	// 4. Seed scheduled tasks and execution history.
-	nativeAdminTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner, Profile: string(runtime.ProfileAdmin)}
-	ocAdminTarget := scheduler.Target{Channel: "weixinoc", Account: previewOCBot, Chat: previewOCOwner, Owner: previewOCOwner, Profile: string(runtime.ProfileAdmin)}
-	groupTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: "10001@chatroom", Owner: previewNativeOwner, Profile: string(runtime.ProfilePublic)}
+	nativeAdminTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner}
+	ocAdminTarget := scheduler.Target{Channel: "weixinoc", Account: previewOCBot, Chat: previewOCOwner, Owner: previewOCOwner}
+	groupTarget := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: "10001@chatroom", Owner: previewNativeOwner}
 
 	t1, err := env.Store.CreateTask(ctx, nativeAdminTarget, "提醒我今天 09:30 有产品站会，顺便简洁报一下上海天气和穿衣建议。", "", "0 9 * * 1-5", now.Add(-26*time.Hour))
 	if err != nil {
@@ -583,7 +583,7 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	}
 
 	// Global public memories.
-	globalAccess := memory.AdminPrivateAccess("preview-seed")
+	globalAccess := memory.OwnerAccess("preview-seed")
 	for _, content := range []string{
 		"助手对外统一使用简洁自然的中文日常口语，不堆砌客套词。",
 		"产品研发日常群每周三下午 15:00 同步本周迭代进度与阻塞项。",

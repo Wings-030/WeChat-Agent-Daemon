@@ -168,10 +168,10 @@ type ProactiveResult struct {
 // TriggerProactive executes a single manual proactive generation turn from WebUI
 // for the target channel and chat, applying humanization rules.
 // adminProfileContext returns the administrator's long-term profile only for
-// admin_private turns. It travels with the user message so profile updates do
+// administrator turns. It travels with the user message so profile updates do
 // not change the stable system prompt hash.
-func (e *Engine) adminProfileContext(ctx context.Context, profile runtime.Profile) string {
-	if e.memory == nil || profile != runtime.ProfileAdmin {
+func (e *Engine) adminProfileContext(ctx context.Context, admin bool) string {
+	if e.memory == nil || !admin {
 		return ""
 	}
 	prof, err := e.memory.GetProfile(ctx)
@@ -199,7 +199,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	defer func() { stop(); cancel() }()
 	cfg := e.cfgFn()
 	isGroup := strings.HasSuffix(chatID, "@chatroom")
-	profile := runtime.DetermineProfile(cfg.Admins, chName, chatID, isGroup)
+	admin := runtime.IsAdmin(cfg.Admins, chName, chatID, isGroup)
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
@@ -211,7 +211,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		}
 		id, ok := channelAccount(current, chName)
 		return enabled && ok && id == account && binding.Err() == nil && ctx.Err() == nil &&
-			runtime.DetermineProfile(current.Admins, chName, chatID, isGroup) == profile && (chName != "weixinoc" || profile == runtime.ProfileAdmin)
+			runtime.IsAdmin(current.Admins, chName, chatID, isGroup) == admin && (chName != "weixinoc" || admin)
 	}
 	if e.channels == nil || !valid() {
 		return ProactiveResult{}, errors.New("渠道不可用或没有发言权限")
@@ -245,10 +245,10 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		type recipient struct {
 			binding       context.Context
 			account, chat string
-			profile       runtime.Profile
+			admin         bool
 			generation    uint64
 		}
-		dest := recipient{binding, account, chatID, profile, generation}
+		dest := recipient{binding, account, chatID, admin, generation}
 		switch req.Mode {
 		case "draft":
 			writer, ok := e.rt.(interface {
@@ -285,7 +285,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			return ProactiveResult{}, errors.New("无效的发消息操作")
 		}
 	}
-	aud := audience(cfg, chName, account, chatID, chatID, isGroup, profile)
+	aud := audience(cfg, chName, account, chatID, chatID, isGroup, admin)
 	var memCtx string
 	if e.memory != nil {
 		access := aud.Access()
@@ -293,7 +293,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			memCtx = memory.FormatContextBlock(resp.Hits)
 		}
 	}
-	adminProfile := e.adminProfileContext(ctx, profile)
+	adminProfile := e.adminProfileContext(ctx, admin)
 
 	sandboxDir := ""
 	if e.sandbox != nil {
@@ -307,9 +307,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		Channel:         chName,
 		ChatID:          chatID,
 		SenderID:        "webui_admin",
-		Profile:         profile,
+		Admin:           admin,
 		ModelID:         cfg.Runtime.Agy.ModelFor(chName, chatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, profile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, admin),
 		MediaSandboxDir: sandboxDir,
 	}
 	hooks := mcp.TurnHooks{}
@@ -336,7 +336,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	}
 
 	latencyMS := time.Since(start).Milliseconds()
-	humanized, err := delivery.finish(ctx, res, cfg.Pipeline, profile)
+	humanized, err := delivery.finish(ctx, res, cfg.Pipeline, admin)
 	if delivery.wrote && e.store != nil {
 		if recordErr := e.store.RecordReply(ctx, chName, chatID, 0); recordErr != nil {
 			e.logger.Warn("record proactive reply", "error", recordErr)
@@ -420,23 +420,18 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	cfg := e.cfgFn()
 	ids := []int64{ev.ReceiptID}
-	profile := runtime.DetermineProfile(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
-	if ev.InitialProfile != "" && ev.InitialProfile != string(profile) {
-		e.finish(ctx, ids)
-		return
-	}
-	ev.InitialProfile = string(profile)
+	admin := runtime.IsAdmin(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
 	binding := e.binding(ev.Channel)
 	allowed := func() bool {
 		current := e.cfgFn()
-		if ctx.Err() != nil || binding.Err() != nil || !e.access(current, ev, profile) {
+		if ctx.Err() != nil || binding.Err() != nil || !e.access(current, ev, admin) {
 			return false
 		}
 		if !e.IsPaused() {
 			return true
 		}
 		cmd, ok := parseLocalCommand(ev)
-		return ok && profile.IsAdmin() && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
+		return ok && admin && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
 	}
 	reportSkip := func(reason string) {
 		if e.store != nil && !ev.IsFromSelf && reason != "" {
@@ -446,7 +441,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	if !allowed() {
 		if e.IsPaused() {
 			reportSkip("paused")
-		} else if result := e.acl.CheckAccess(cfg, ev, profile); !result.Allowed {
+		} else if result := e.acl.CheckAccess(cfg, ev, admin); !result.Allowed {
 			reportSkip(result.Reason)
 		}
 		e.finish(ctx, ids)
@@ -515,7 +510,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	// Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
 	if cmd, ok := parseLocalCommand(ev, cfg.Pipeline.Commands); ok {
-		if _, custom := cfg.Pipeline.Commands[cmd.Name]; custom && !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, profile) {
+		if _, custom := cfg.Pipeline.Commands[cmd.Name]; custom && !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, admin) {
 			e.finish(ctx, ids)
 			return
 		}
@@ -527,7 +522,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			e.finish(ctx, ids)
 			return
 		}
-		reply := e.executeLocalCommand(ctx, ev, profile, cmd)
+		reply := e.executeLocalCommand(ctx, ev, admin, cmd)
 		if reply != "" && allowed() {
 			e.deliverControlReply(ctx, ev, reply)
 		}
@@ -550,7 +545,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 				go func() {
 					work, cancel := context.WithTimeout(binding, 45*time.Second)
 					defer cancel()
-					observer.ObserveSticker(work, hit, func() bool { return work.Err() == nil && !e.IsPaused() && e.access(e.cfgFn(), snapshot, profile) })
+					observer.ObserveSticker(work, hit, func() bool { return work.Err() == nil && !e.IsPaused() && e.access(e.cfgFn(), snapshot, admin) })
 				}()
 			}
 		}
@@ -576,7 +571,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		SenderID:   ev.SenderID,
 		SenderName: ev.SenderName,
 		IsGroup:    ev.IsGroup,
-		Profile:    profile,
+		Admin:      admin,
 	}
 	enqueue := func() bool {
 		return e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {
@@ -591,7 +586,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 		item.FollowUp = false
 	}
-	trig := e.acl.CheckAdmission(cfg, ev, profile)
+	trig := e.acl.CheckAdmission(cfg, ev, admin)
 	if !trig.Allowed {
 		reportSkip(trig.Reason)
 		e.finish(ctx, ids)
@@ -599,7 +594,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// Rate limiting.
-	if !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, profile) {
+	if !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, admin) {
 		e.finish(ctx, ids)
 		reportSkip("rate_limit")
 		e.logger.Warn("chat rate limit exceeded", "channel", ev.Channel, "chat_id", ev.ChatID)
@@ -614,7 +609,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 
 	// A probabilistic interjection or always-follow rule is not a management request.
-	if profile.IsAdmin() && ev.IsGroup {
+	if admin && ev.IsGroup {
 		meta.passive = !ev.MentionsSelf && trig.Reason != "group_prefix"
 	}
 	item.Text = trig.CleanText
@@ -709,7 +704,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 	defer e.applyForget(ctx, batch.Channel, batch.ChatID, window)
 	valid := func() bool {
-		return e.recallReady(ctx, batch.Channel, batch.ChatID) && e.windowReady(ctx, window) && e.cfgFn().Admins.MemoryOwner == cfg.Admins.MemoryOwner && ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Profile)
+		return e.recallReady(ctx, batch.Channel, batch.ChatID) && e.windowReady(ctx, window) && e.cfgFn().Admins.MemoryOwner == cfg.Admins.MemoryOwner && ctx.Err() == nil && !e.IsPaused() && batch.generation == e.generation(batch.Channel, batch.ChatID, false) && e.access(e.cfgFn(), ev, batch.Admin)
 	}
 	if !valid() {
 		e.finish(ctx, ids)
@@ -725,7 +720,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			}
 		}
 	}
-	turnProfile := batch.Profile
+	turnAdmin := batch.Admin
 	lines, images, audio := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
 	if strings.TrimSpace(userText) == "" && len(images) == 0 && len(audio) == 0 {
@@ -749,7 +744,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 
 	// Retrieve scoped long-term memories (empty string on zero hits).
-	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Profile)
+	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Admin)
 	aud.Text = batch.Items[len(batch.Items)-1].Text
 	aud.Source = batch.Items[len(batch.Items)-1].MessageID
 	var memCtx string
@@ -762,7 +757,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			memCtx = memory.FormatContextBlock(resp.Hits)
 		}
 	}
-	adminProfile := e.adminProfileContext(ctx, turnProfile)
+	adminProfile := e.adminProfileContext(ctx, turnAdmin)
 
 	// Prepare per-chat media sandbox and ephemeral MCP session binding.
 	sandboxDir := ""
@@ -777,9 +772,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		Channel:         batch.Channel,
 		ChatID:          batch.ChatID,
 		SenderID:        batch.SenderID,
-		Profile:         turnProfile,
+		Admin:           turnAdmin,
 		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, turnProfile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, turnAdmin),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode := cfg.Access.GroupReply
@@ -788,7 +783,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply}
-	if turnProfile.IsAdmin() {
+	if turnAdmin {
 		hooks.Admin = e.adminTurn(cfg, *batch, valid)
 	}
 	delivery := e.newDelivery(ctx, &spec, batch.AccountID, valid, &hooks)
@@ -851,7 +846,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	output, err := delivery.finish(ctx, res, cfg.Pipeline, turnProfile)
+	output, err := delivery.finish(ctx, res, cfg.Pipeline, turnAdmin)
 	if err != nil {
 		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)
 	}

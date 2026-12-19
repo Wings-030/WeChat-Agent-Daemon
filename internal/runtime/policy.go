@@ -23,7 +23,7 @@ type PermissionRequest struct {
 	Channel         string
 	ChatID          string
 	SenderID        string
-	Profile         Profile
+	Admin           bool
 	Engine          string
 	ToolName        string
 	ToolKind        string
@@ -37,12 +37,12 @@ type PermissionDecision struct {
 	Reason  string
 }
 
-// DetermineProfile uses the channel's sender identity, never the room ID or
-// nickname. The configured administrator ID is an administrator in every chat.
-func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGroup bool) Profile {
+// IsAdmin reports whether the verified sender is the configured administrator.
+// It uses the channel's sender identity, never the room ID or nickname.
+func IsAdmin(admins config.AdminsConfig, channel, senderID string, isGroup bool) bool {
 	sender := strings.TrimSpace(senderID)
 	if sender == "" || strings.HasSuffix(sender, "@chatroom") {
-		return ProfilePublic
+		return false
 	}
 
 	var list []string
@@ -52,19 +52,19 @@ func DetermineProfile(admins config.AdminsConfig, channel, senderID string, isGr
 	case "weixinoc", "weixin_oc":
 		// QR login binds one private owner. Group members never elevate.
 		if isGroup || len(admins.WeixinOCIDs) != 1 {
-			return ProfilePublic
+			return false
 		}
 		list = admins.WeixinOCIDs
 	default:
-		return ProfilePublic
+		return false
 	}
 
 	for _, id := range list {
 		if strings.TrimSpace(id) == sender {
-			return ProfileAdmin
+			return true
 		}
 	}
-	return ProfilePublic
+	return false
 }
 
 // SlidingWindowLimiter enforces per-key count limits over a rolling time window.
@@ -131,7 +131,7 @@ var (
 		"wipe_data":          {},
 	}
 
-	publicChatMCPAllowlist = map[string]struct{}{
+	publicMCPAllowlist = map[string]struct{}{
 		"schedule_create": {}, "schedule_list": {}, "schedule_delete": {}, "schedule_edit": {}, "schedule_pause": {}, "schedule_resume": {}, "schedule_history": {},
 		"wechat_list_stickers": {}, "wechat_list_sticker_packs": {}, "wechat_prepare_sticker": {},
 		"wechat_send_video":        {},
@@ -218,19 +218,19 @@ func (p *PolicyEngine) Evaluate(ctx context.Context, req PermissionRequest) Perm
 func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.SecurityConfig, patterns []string, now time.Time) PermissionDecision {
 	rawName, baseName := normalizeToolNames(req.ToolName)
 
-	// 1. Global hard denylist applies to ALL profiles.
+	// 1. Global hard denylist applies to every turn.
 	if isForbiddenHardDenylistTool(rawName, baseName) {
 		return PermissionDecision{Allowed: false, Reason: "hard_denylist_forbidden_tool"}
 	}
 
-	// The credential path denylist applies to every profile.
+	// The credential path denylist applies to every turn.
 	for _, val := range extractArgStrings(req.Args) {
 		if IsCredentialPath(val, patterns) {
 			return PermissionDecision{Allowed: false, Reason: "hard_denylist_credential_path"}
 		}
 	}
 	// 2. The administrator ID allows all non-denylisted capabilities in any chat.
-	if req.Profile == ProfileAdmin {
+	if req.Admin {
 		return PermissionDecision{Allowed: true, Reason: "admin_allow"}
 	}
 
@@ -238,19 +238,19 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 	kind := strings.ToLower(strings.TrimSpace(req.ToolKind))
 	switch kind {
 	case "execute", "edit", "delete":
-		return PermissionDecision{Allowed: false, Reason: "chat_public_forbidden_kind"}
+		return PermissionDecision{Allowed: false, Reason: "public_forbidden_kind"}
 	}
 
 	switch baseName {
 	case "search_web":
-		return PermissionDecision{Allowed: true, Reason: "chat_public_allow_search_web"}
+		return PermissionDecision{Allowed: true, Reason: "public_allow_search_web"}
 
 	case "image-generator", "image_generator", "generate_image":
 		key := req.Channel + ":" + req.ChatID
 		if !p.imageLimiter.Allow(key, sec.ImageGenRateLimitPerHour, time.Hour, now) {
 			return PermissionDecision{Allowed: false, Reason: "image_gen_rate_limited"}
 		}
-		return PermissionDecision{Allowed: true, Reason: "chat_public_allow_image_generator"}
+		return PermissionDecision{Allowed: true, Reason: "public_allow_image_generator"}
 
 	case "read_file":
 		candidate, ok := extractPathArg(req.Args)
@@ -263,14 +263,14 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		if _, within := IsPathWithinDir(candidate, req.MediaSandboxDir); !within {
 			return PermissionDecision{Allowed: false, Reason: "path_outside_media_sandbox"}
 		}
-		return PermissionDecision{Allowed: true, Reason: "chat_public_allow_media_sandbox_read"}
+		return PermissionDecision{Allowed: true, Reason: "public_allow_media_sandbox_read"}
 	}
 
-	if _, ok := publicChatMCPAllowlist[baseName]; ok {
-		return PermissionDecision{Allowed: true, Reason: "chat_public_allow_mcp_tool"}
+	if _, ok := publicMCPAllowlist[baseName]; ok {
+		return PermissionDecision{Allowed: true, Reason: "public_allow_mcp_tool"}
 	}
 
-	return PermissionDecision{Allowed: false, Reason: "chat_public_default_deny"}
+	return PermissionDecision{Allowed: false, Reason: "public_default_deny"}
 }
 
 func (p *PolicyEngine) recordDecision(ctx context.Context, req PermissionRequest, d PermissionDecision) {
@@ -285,7 +285,6 @@ func (p *PolicyEngine) recordDecision(ctx context.Context, req PermissionRequest
 		Channel:     req.Channel,
 		ChatID:      req.ChatID,
 		SenderID:    req.SenderID,
-		Profile:     string(req.Profile),
 		Engine:      req.Engine,
 		ToolName:    req.ToolName,
 		Decision:    decisionStr,

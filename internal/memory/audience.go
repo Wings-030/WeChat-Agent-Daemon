@@ -94,7 +94,7 @@ func (s *Store) Record(ctx context.Context, a Audience, content, kind, other str
 		if other == "" || other == a.Person {
 			return Memory{}, ErrScopeForbidden
 		}
-	case "event", "group", "person", "self", "admin_private":
+	case "event", "group", "person", "self", "admin":
 	default:
 		return Memory{}, ErrScopeForbidden
 	}
@@ -105,7 +105,7 @@ func (s *Store) Record(ctx context.Context, a Audience, content, kind, other str
 	if err != nil {
 		return Memory{}, err
 	}
-	if kind == "admin_private" && !a.Admin || kind == "group" && !a.Group {
+	if kind == "admin" && !a.Admin || kind == "group" && !a.Group {
 		return Memory{}, ErrScopeForbidden
 	}
 	if kind != "person" && level == 1 {
@@ -159,7 +159,7 @@ type FactSource struct {
 func (s *Store) RecordFact(ctx context.Context, a Audience, fact Fact, sources []FactSource) (Memory, error) {
 	switch fact.Kind {
 	case "person", "event", "relationship", "group", "self":
-	case "admin_private":
+	case "admin":
 		if !a.Admin {
 			return Memory{}, ErrScopeForbidden
 		}
