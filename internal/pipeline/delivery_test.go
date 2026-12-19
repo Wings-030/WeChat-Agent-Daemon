@@ -48,6 +48,8 @@ func TestDeliveryOrder(t *testing.T) {
 		{"one\ntwo", false, []string{"one", "two", "sticker"}},
 		{"", false, []string{"sticker"}},
 		{"[SKIP]", false, nil},
+		{"[SKIP]\n完成。", false, []string{"完成。", "sticker"}},
+		{"完成。\n[skip]", false, []string{"完成。", "sticker"}},
 		{"one\ntwo", true, []string{"one"}},
 	} {
 		ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}, unknown: tc.unknown}

@@ -35,10 +35,18 @@ type TurnHooks struct {
 }
 
 func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTextRequest) (SendResult, error) {
+	if isSkipSentinel(req.Text) {
+		return SendResult{Status: "skipped"}, nil
+	}
 	if b.Hooks.SendText != nil {
 		return b.Hooks.SendText(ctx, req)
 	}
 	return s.gateway.SendText(ctx, b.Channel, req)
+}
+
+func isSkipSentinel(s string) bool {
+	u := strings.ToUpper(strings.TrimSpace(s))
+	return u == "[SKIP]" || u == "SKIP"
 }
 
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
@@ -636,7 +644,9 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	}
 
 	reason := "ok"
-	if toolName == "wechat_send_sticker" || toolName == "wechat_react_sticker" {
+	if res, ok := payload.(SendResult); ok && res.Status == "skipped" {
+		reason = "skipped"
+	} else if toolName == "wechat_send_sticker" || toolName == "wechat_react_sticker" {
 		reason = "queued"
 	}
 	s.recordToolAudit(ctx, b, toolName, "allowed", reason, time.Since(start))

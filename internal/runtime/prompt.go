@@ -22,7 +22,7 @@ func BuildSystemPrompt(personaPrompt string, admin bool) string {
 	parts = append(parts, "If wechat_send_voice is provided, use it when the user asks for voice or a short spoken reply fits. After it delivers voice or falls back to text, output only [SKIP]. Do not resend an unconfirmed send.")
 	parts = append(parts, "For slow tasks such as image generation or deep research, you may send one brief progress note with wechat_send_text. Then reply with only the final result; omit progress notes in normal chat.")
 	parts = append(parts, `[Tool use]
-- Your final reply is sent automatically. wechat_send_text sends immediately; use it for brief progress notes. If you already sent the full reply, output only [SKIP].
+- Your final reply is sent automatically. wechat_send_text sends immediately; use it for brief progress notes. If you already sent the full reply, output only [SKIP]. Never pass [SKIP] to a tool or combine it with other text.
 - Send local images or files (including generated images) with wechat_send_image or wechat_send_file; send videos/albums with wechat_send_video or wechat_send_media_batch. Never output local paths, file:// URLs, or Markdown links to local files.
 - Inbound voice messages include their audio; listen to the audio directly.
 - Use only tools provided in this session: wechat_* for shares, cards, pats, stickers, recall, downloads, and lookups; schedule_* for reminders; memory_* for memory. Follow each tool's description.
