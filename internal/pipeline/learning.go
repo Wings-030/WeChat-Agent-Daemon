@@ -93,12 +93,12 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 	valid := func(r store.Sample) (memory.Audience, bool) {
 		group := strings.HasSuffix(r.Chat, "@chatroom")
 		ev := channel.InboundEvent{Channel: r.Channel, AccountID: r.Account, ChatID: r.Chat, SenderID: r.Sender, IsGroup: group}
-		p := runtime.DetermineProfile(cfg.Admins, r.Channel, r.Sender, group)
-		a := audience(cfg, r.Channel, r.Account, r.Chat, r.Sender, group, p)
+		admin := runtime.IsAdmin(cfg.Admins, r.Channel, r.Sender, group)
+		a := audience(cfg, r.Channel, r.Account, r.Chat, r.Sender, group, admin)
 		a.Source = r.Message
 		a.Text = r.Body
 		recalled, err := e.store.IsRecalled(ctx, r.Channel, r.Chat, r.Message)
-		return a, err == nil && !recalled && a.Person != "" && e.access(cfg, ev, p) && !e.IsPaused() && e.cfgFn() == cfg
+		return a, err == nil && !recalled && a.Person != "" && e.access(cfg, ev, admin) && !e.IsPaused() && e.cfgFn() == cfg
 	}
 	texts := make([]string, len(batch))
 	eligible := false

@@ -61,9 +61,9 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 	}
 	defer s.Close()
 
-	chatA := PublicChatAccess("chatA")
-	chatB := PublicChatAccess("chatB")
-	admin := AdminPrivateAccess("adminDM")
+	chatA := ChatAccess("chatA")
+	chatB := ChatAccess("chatB")
+	admin := OwnerAccess("adminDM")
 
 	memA, err := s.Save(ctx, chatA, SaveRequest{
 		Scope:   ChatScope("chatA"),
@@ -73,11 +73,11 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("Save chatA failed: %v", err)
 	}
 	memAdmin, err := s.Save(ctx, admin, SaveRequest{
-		Scope:   ScopeAdminPrivate,
+		Scope:   ScopeOwner,
 		Content: "Admin SSH root secret",
 	})
 	if err != nil {
-		t.Fatalf("Save admin_private failed: %v", err)
+		t.Fatalf("Save owner failed: %v", err)
 	}
 	if _, err := s.Save(ctx, admin, SaveRequest{
 		Scope:   ScopeGlobal,
@@ -86,7 +86,7 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("Save global failed: %v", err)
 	}
 
-	// Chat B cannot see Chat A or admin_private (even with identical embedding vector & keywords).
+	// Chat B cannot see Chat A or owner (even with identical embedding vector & keywords).
 	resB, err := s.Search(ctx, chatB, SearchRequest{Query: "matcha secret stars", Limit: 10})
 	if err != nil {
 		t.Fatalf("Search chatB failed: %v", err)
@@ -98,7 +98,7 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("chatB should only see global memory, got %+v", resB.Hits)
 	}
 
-	// Chat A sees global + chat:chatA, never admin_private.
+	// Chat A sees global + chat:chatA, never owner.
 	resA, err := s.Search(ctx, chatA, SearchRequest{Query: "matcha secret stars", Limit: 10})
 	if err != nil {
 		t.Fatalf("Search chatA failed: %v", err)
@@ -107,15 +107,15 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("chatA should see 2 memories (global + chatA), got %d", len(resA.Hits))
 	}
 	for _, h := range resA.Hits {
-		if h.Memory.Scope == ScopeAdminPrivate {
-			t.Fatalf("chatA leaked admin_private memory!")
+		if h.Memory.Scope == ScopeOwner {
+			t.Fatalf("chatA leaked owner memory!")
 		}
 	}
 
-	// Chat B attempting to request chat:chatA or admin_private explicitly still gets 0 hits.
+	// Chat B attempting to request chat:chatA or owner explicitly still gets 0 hits.
 	resBForced, err := s.Search(ctx, chatB, SearchRequest{
 		Query:  "matcha secret",
-		Scopes: []string{ChatScope("chatA"), ScopeAdminPrivate},
+		Scopes: []string{ChatScope("chatA"), ScopeOwner},
 	})
 	if err != nil {
 		t.Fatalf("Search chatB forced scopes failed: %v", err)
@@ -124,8 +124,8 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("expected 0 hits when requesting unauthorized scopes, got %+v", resBForced.Hits)
 	}
 
-	// Public chat cannot write to global, admin_private, or another chat.
-	for _, forbiddenScope := range []string{ScopeGlobal, ScopeAdminPrivate, ChatScope("chatB")} {
+	// Public chat cannot write to global, owner, or another chat.
+	for _, forbiddenScope := range []string{ScopeGlobal, ScopeOwner, ChatScope("chatB")} {
 		if _, err := s.Save(ctx, chatA, SaveRequest{Scope: forbiddenScope, Content: "hack"}); !errors.Is(err, ErrScopeForbidden) {
 			t.Fatalf("expected ErrScopeForbidden writing %s from chatA, got %v", forbiddenScope, err)
 		}
@@ -136,7 +136,7 @@ func TestMemoryScopeIsolationStrict(t *testing.T) {
 		t.Fatalf("expected ErrScopeForbidden deleting chatA memory from chatB, got %v", err)
 	}
 	if err := s.Delete(ctx, chatA, memAdmin.ID, "chatA"); !errors.Is(err, ErrScopeForbidden) {
-		t.Fatalf("expected ErrScopeForbidden deleting admin_private memory from chatA, got %v", err)
+		t.Fatalf("expected ErrScopeForbidden deleting owner memory from chatA, got %v", err)
 	}
 
 	// Chat A can delete its own memory.
@@ -168,7 +168,7 @@ func TestMemoryChineseAndHostileFTSQueries(t *testing.T) {
 	}
 
 	// Multi-char Chinese + English query.
-	res, err := s.Search(ctx, PublicChatAccess("u1"), SearchRequest{Query: "乌龙茶 Go"})
+	res, err := s.Search(ctx, ChatAccess("u1"), SearchRequest{Query: "乌龙茶 Go"})
 	if err != nil {
 		t.Fatalf("Search Chinese+English failed: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestMemoryChineseAndHostileFTSQueries(t *testing.T) {
 	}
 
 	// Single-char CJK query.
-	resSingle, err := s.Search(ctx, PublicChatAccess("u1"), SearchRequest{Query: "猫"})
+	resSingle, err := s.Search(ctx, ChatAccess("u1"), SearchRequest{Query: "猫"})
 	if err != nil {
 		t.Fatalf("Search single-char CJK failed: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestMemoryChineseAndHostileFTSQueries(t *testing.T) {
 	}
 
 	// Hostile FTS5 syntax characters must not trigger SQL/FTS errors.
-	resHostile, err := s.Search(ctx, PublicChatAccess("u1"), SearchRequest{
+	resHostile, err := s.Search(ctx, ChatAccess("u1"), SearchRequest{
 		Query: `"hello" OR NOT * (foo:bar) NEAR/3 ^$ []`,
 	})
 	if err != nil {
@@ -216,9 +216,9 @@ func TestMemoryHybridAndEmbeddingFallback(t *testing.T) {
 	}
 	defer s.Close()
 
-	admin := AdminPrivateAccess("dm1")
+	admin := OwnerAccess("dm1")
 	if _, err := s.Save(ctx, admin, SaveRequest{
-		Scope:   ScopeAdminPrivate,
+		Scope:   ScopeOwner,
 		Content: "prefers dark espresso",
 	}); err != nil {
 		t.Fatalf("Save failed: %v", err)
@@ -239,7 +239,7 @@ func TestMemoryHybridAndEmbeddingFallback(t *testing.T) {
 		err:   errors.New("upstream 503"),
 	})
 	if _, err := s.Save(ctx, admin, SaveRequest{
-		Scope:   ScopeAdminPrivate,
+		Scope:   ScopeOwner,
 		Content: "backup server runs on debian",
 	}); err != nil {
 		t.Fatalf("Save should succeed even when embedder fails: %v", err)
@@ -253,7 +253,7 @@ func TestMemoryHybridAndEmbeddingFallback(t *testing.T) {
 		t.Fatalf("expected 1 fts_fallback hit, got mode=%s hits=%d", fallbackRes.Mode, len(fallbackRes.Hits))
 	}
 	block := FormatContextBlock(fallbackRes.Hits)
-	if !strings.Contains(block, "[admin_private/fact] backup server runs on debian") {
+	if !strings.Contains(block, "[owner/fact] backup server runs on debian") {
 		t.Fatalf("unexpected FormatContextBlock: %q", block)
 	}
 }
@@ -266,11 +266,11 @@ func TestMemoryProfileAndAudit(t *testing.T) {
 	}
 	defer s.Close()
 
-	if err := s.UpdateProfile(ctx, PublicChatAccess("u1"), "hijack", "u1"); !errors.Is(err, ErrScopeForbidden) {
-		t.Fatalf("expected ErrScopeForbidden for public profile update, got %v", err)
+	if err := s.UpdateProfile(ctx, ChatAccess("u1"), "hijack", "u1"); !errors.Is(err, ErrScopeForbidden) {
+		t.Fatalf("expected ErrScopeForbidden for public chat preference update, got %v", err)
 	}
 
-	admin := AdminPrivateAccess("dm1")
+	admin := OwnerAccess("dm1")
 	if err := s.UpdateProfile(ctx, admin, "Likes concise replies.", "admin"); err != nil {
 		t.Fatalf("UpdateProfile failed: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestMemoryProfileAndAudit(t *testing.T) {
 		t.Fatalf("GetProfile unexpected: %+v err=%v", prof, err)
 	}
 
-	if _, err := s.ListAudit(ctx, PublicChatAccess("u1"), 10); !errors.Is(err, ErrScopeForbidden) {
+	if _, err := s.ListAudit(ctx, ChatAccess("u1"), 10); !errors.Is(err, ErrScopeForbidden) {
 		t.Fatalf("expected ErrScopeForbidden for public ListAudit, got %v", err)
 	}
 	entries, err := s.ListAudit(ctx, admin, 10)
@@ -345,7 +345,7 @@ func TestStrongerFTSMatchRanksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	access := PublicChatAccess("a")
+	access := ChatAccess("a")
 	for _, text := range []string{"matcha matcha matcha", "matcha green drink", "one two three", "four five six", "foo bar baz", "apple pear plum", "cat dog bird"} {
 		if _, err := s.Save(ctx, access, SaveRequest{Scope: ChatScope("a"), Content: text}); err != nil {
 			t.Fatal(err)

@@ -2,12 +2,11 @@ package mcp
 
 import (
 	"testing"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 func TestNativeSendBoundary(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	b := SessionBinding{ChatID: "g@chatroom", SenderID: "alice", Profile: runtime.ProfilePublic}
+	b := SessionBinding{ChatID: "g@chatroom", SenderID: "alice", Admin: false}
 	for _, tc := range []struct {
 		tool string
 		args map[string]any

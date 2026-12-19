@@ -51,7 +51,7 @@ func (a *ACL) SetTestHooks(nowFn func() time.Time, randFn func() float64) {
 }
 
 // CheckAccess is deterministic and safe to repeat before processing or sending.
-func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) TriggerResult {
+func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, admin bool) TriggerResult {
 	if ev.IsFromSelf {
 		return TriggerResult{Allowed: false, Reason: "self_message"}
 	}
@@ -71,7 +71,7 @@ func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile r
 	text := strings.TrimSpace(ev.Text)
 
 	if !ev.IsGroup {
-		if profile == runtime.ProfileAdmin {
+		if admin {
 			return TriggerResult{Allowed: true, Reason: "admin_dm", CleanText: text}
 		}
 		switch cfg.Access.DMMode {
@@ -100,8 +100,8 @@ func (a *ACL) CheckAccess(cfg *config.Config, ev channel.InboundEvent, profile r
 	return TriggerResult{Allowed: true, CleanText: text}
 }
 
-func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) TriggerResult {
-	access := a.CheckAccess(cfg, ev, profile)
+func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, admin bool) TriggerResult {
+	access := a.CheckAccess(cfg, ev, admin)
 	if !access.Allowed || !ev.IsGroup {
 		return access
 	}
@@ -147,9 +147,9 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, profil
 	return TriggerResult{Allowed: false, Reason: "group_not_triggered"}
 }
 
-// CheckRateLimit enforces per-chat invocation limits for chat_public sessions.
-func (a *ACL) CheckRateLimit(cfg *config.Config, ev channel.InboundEvent, profile runtime.Profile) bool {
-	if profile.IsAdmin() {
+// CheckRateLimit enforces per-chat invocation limits for public sessions.
+func (a *ACL) CheckRateLimit(cfg *config.Config, ev channel.InboundEvent, admin bool) bool {
+	if admin {
 		return true
 	}
 	limit := cfg.Security.PublicRateLimitPerMin

@@ -114,7 +114,6 @@ func TestStoreSessionsChatLogsAndAudit(t *testing.T) {
 		Channel:        "native",
 		ChatID:         "group@chatroom",
 		Engine:         "agy",
-		Profile:        "chat_public",
 		AgentSessionID: "sess-1",
 		ModelID:        "gemini-4-neon-high",
 		PromptHash:     "hash-1",
@@ -179,8 +178,8 @@ func TestStoreSessionsChatLogsAndAudit(t *testing.T) {
 
 	if _, err := s.RecordAudit(ctx, AuditLog{
 		Channel: "native", ChatID: "group@chatroom", SenderID: "u1",
-		Profile: "chat_public", Engine: "agy", ToolName: "run_command",
-		Decision: "denied", Reason: "chat_public forbids shell",
+		Engine: "agy", ToolName: "run_command",
+		Decision: "denied", Reason: "public chats forbid shell",
 	}); err != nil {
 		t.Fatalf("RecordAudit failed: %v", err)
 	}

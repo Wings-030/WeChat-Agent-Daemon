@@ -18,14 +18,14 @@ func (s *Store) CreateTaskFrom(ctx context.Context, target scheduler.Target, pro
 		return scheduler.Task{}, err
 	}
 	t := scheduler.Task{Target: target, ID: rand.Text(), Prompt: prompt, Cron: expr, Next: next, Status: "pending", Source: source}
-	_, err = s.db.ExecContext(ctx, "INSERT INTO schedules(id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)", t.ID, t.Channel, t.Account, t.Chat, t.Owner, t.Profile, t.Prompt, t.Cron, t.Next, t.Status, source)
+	_, err = s.db.ExecContext(ctx, "INSERT INTO schedules(id,channel,account,chat,owner,prompt,cron,next_ms,status,source) VALUES(?,?,?,?,?,?,?,?,?,?)", t.ID, t.Channel, t.Account, t.Chat, t.Owner, t.Prompt, t.Cron, t.Next, t.Status, source)
 	return t, err
 }
 
-const taskScope = "channel=? AND account=? AND chat=? AND owner=? AND profile=?"
+const taskScope = "channel=? AND account=? AND chat=? AND owner=?"
 
 func (s *Store) Tasks(ctx context.Context, a scheduler.Target) ([]scheduler.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,prompt,cron,next_ms,status,paused,source FROM schedules WHERE "+taskScope+" ORDER BY next_ms=0,next_ms,id LIMIT 100", a.Channel, a.Account, a.Chat, a.Owner, a.Profile)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,prompt,cron,next_ms,status,paused,source FROM schedules WHERE "+taskScope+" ORDER BY next_ms=0,next_ms,id LIMIT 100", a.Channel, a.Account, a.Chat, a.Owner)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (s *Store) Tasks(ctx context.Context, a scheduler.Target) ([]scheduler.Task
 	return out, rows.Err()
 }
 func (s *Store) DeleteTask(ctx context.Context, a scheduler.Target, id string) error {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM schedules WHERE id=? AND "+taskScope, id, a.Channel, a.Account, a.Chat, a.Owner, a.Profile)
+	res, err := s.db.ExecContext(ctx, "DELETE FROM schedules WHERE id=? AND "+taskScope, id, a.Channel, a.Account, a.Chat, a.Owner)
 	if err != nil {
 		return err
 	}
@@ -60,13 +60,13 @@ func (s *Store) ClaimTask(ctx context.Context, now time.Time, busy ...scheduler.
 	}
 	defer tx.Rollback()
 	var t scheduler.Task
-	query := "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms FROM schedules WHERE paused=0 AND next_ms>0 AND next_ms<=?"
+	query := "SELECT id,channel,account,chat,owner,prompt,cron,next_ms FROM schedules WHERE paused=0 AND next_ms>0 AND next_ms<=?"
 	args := []any{now.UnixMilli()}
 	for _, target := range busy {
 		query += " AND NOT (channel=? AND chat=?)"
 		args = append(args, target.Channel, target.Chat)
 	}
-	err = tx.QueryRowContext(ctx, query+" ORDER BY next_ms,id LIMIT 1", args...).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next)
+	err = tx.QueryRowContext(ctx, query+" ORDER BY next_ms,id LIMIT 1", args...).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Prompt, &t.Cron, &t.Next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -121,7 +121,7 @@ type TaskRun struct {
 }
 
 func (s *Store) TaskPage(ctx context.Context, offset int) ([]scheduler.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,paused,source FROM schedules ORDER BY next_ms=0,next_ms,id LIMIT 31 OFFSET ?", offset)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,channel,account,chat,owner,prompt,cron,next_ms,status,paused,source FROM schedules ORDER BY next_ms=0,next_ms,id LIMIT 31 OFFSET ?", offset)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *Store) TaskPage(ctx context.Context, offset int) ([]scheduler.Task, err
 	tasks := []scheduler.Task{}
 	for rows.Next() {
 		var t scheduler.Task
-		if err := rows.Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source); err != nil {
+		if err := rows.Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, t)
@@ -169,7 +169,7 @@ func (s *Store) ManageTask(ctx context.Context, id, action string) error {
 
 func (s *Store) TaskByID(ctx context.Context, id string) (scheduler.Task, error) {
 	var t scheduler.Task
-	err := s.db.QueryRowContext(ctx, "SELECT id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,paused,source FROM schedules WHERE id=?", id).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Profile, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source)
+	err := s.db.QueryRowContext(ctx, "SELECT id,channel,account,chat,owner,prompt,cron,next_ms,status,paused,source FROM schedules WHERE id=?", id).Scan(&t.ID, &t.Channel, &t.Account, &t.Chat, &t.Owner, &t.Prompt, &t.Cron, &t.Next, &t.Status, &t.Paused, &t.Source)
 	return t, err
 }
 
@@ -191,7 +191,7 @@ func (s *Store) EditTask(ctx context.Context, t scheduler.Task, prompt, at, cron
 	if prompt == "" {
 		prompt = t.Prompt
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE schedules SET prompt=?,cron=?,next_ms=? WHERE id=? AND next_ms=? AND prompt=? AND cron=? AND next_ms>1 AND status<>'unconfirmed' AND "+taskScope, prompt, cron, next, t.ID, t.Next, t.Prompt, t.Cron, t.Channel, t.Account, t.Chat, t.Owner, t.Profile)
+	res, err := s.db.ExecContext(ctx, "UPDATE schedules SET prompt=?,cron=?,next_ms=? WHERE id=? AND next_ms=? AND prompt=? AND cron=? AND next_ms>1 AND status<>'unconfirmed' AND "+taskScope, prompt, cron, next, t.ID, t.Next, t.Prompt, t.Cron, t.Channel, t.Account, t.Chat, t.Owner)
 	if err != nil {
 		return scheduler.Task{}, err
 	}

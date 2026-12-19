@@ -70,7 +70,7 @@ func previewChats() []mcp.ChatSummary {
 func seedPreviewScenes(ctx context.Context, env *previewEnv, now time.Time) error {
 	for i, chat := range previewChats()[1:] {
 		last := now.Add(-time.Duration(12+i*7) * time.Minute)
-		cs := store.ChatSession{Channel: "native", ChatID: chat.ChatID, Engine: "agy", Profile: "chat_public", AgentSessionID: "demo-" + chat.ChatID, ModelID: "gemini-4-neon-high", LastActiveAt: last, LastReplyAt: last}
+		cs := store.ChatSession{Channel: "native", ChatID: chat.ChatID, Engine: "agy", AgentSessionID: "demo-" + chat.ChatID, ModelID: "gemini-4-neon-high", LastActiveAt: last, LastReplyAt: last}
 		if err := env.Store.UpsertChatSession(ctx, cs); err != nil {
 			return err
 		}
@@ -142,7 +142,7 @@ func seedPreviewScenes(ctx context.Context, env *previewEnv, now time.Time) erro
 		{"明早出门记得带伞。", ""},
 		{"牙科复诊还有半小时，准备出发。", ""},
 	} {
-		target := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner, Profile: "admin_private"}
+		target := scheduler.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, Owner: previewNativeOwner}
 		if i == 4 {
 			target.Channel, target.Account, target.Chat, target.Owner = "weixinoc", previewOCBot, previewOCOwner, previewOCOwner
 		}

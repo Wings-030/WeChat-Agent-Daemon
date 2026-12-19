@@ -7,8 +7,8 @@ import (
 )
 
 func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
-	for _, profile := range []Profile{ProfilePublic, ProfileAdmin} {
-		prompt := BuildSystemPrompt("persona", profile)
+	for _, admin := range []bool{false, true} {
+		prompt := BuildSystemPrompt("persona", admin)
 		for _, want := range []string{
 			"[Tool use]",
 			"wechat_send_image",
@@ -23,22 +23,22 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 			"admin write tool",
 		} {
 			if !strings.Contains(prompt, want) {
-				t.Fatalf("profile %s prompt missing %q:\n%s", profile, want, prompt)
+				t.Fatalf("admin=%v prompt missing %q:\n%s", admin, want, prompt)
 			}
 		}
 		for _, r := range prompt {
 			if unicode.Is(unicode.Han, r) {
-				t.Fatalf("profile %s prompt still contains Chinese: %s", profile, prompt)
+				t.Fatalf("admin=%v prompt still contains Chinese: %s", admin, prompt)
 			}
 		}
 	}
-	if got := BuildSystemPrompt("persona", ProfileAdmin); !strings.Contains(got, "[Session mode: admin]") {
-		t.Fatalf("missing admin profile block: %s", got)
+	if got := BuildSystemPrompt("persona", true); !strings.Contains(got, "[Session mode: admin]") {
+		t.Fatalf("missing admin mode block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", ProfilePublic); !strings.Contains(got, "[Session mode: public]") {
-		t.Fatalf("missing public profile block: %s", got)
+	if got := BuildSystemPrompt("persona", false); !strings.Contains(got, "[Session mode: public]") {
+		t.Fatalf("missing public mode block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", ProfileAdmin); strings.Contains(got, "[Admin profile]") || strings.Contains(got, "[Turn notes]") {
+	if got := BuildSystemPrompt("persona", true); strings.Contains(got, "[Admin profile]") || strings.Contains(got, "[Turn notes]") {
 		t.Fatalf("dynamic per-turn context leaked into stable system prompt: %s", got)
 	}
 }

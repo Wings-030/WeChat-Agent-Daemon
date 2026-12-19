@@ -49,7 +49,7 @@ func run() error {
 	checkConfig := flag.Bool("check-config", false, "validate configuration and exit")
 	showVersion := flag.Bool("version", false, "print build version and exit")
 	smokePrompt := flag.String("smoke-prompt", "", "run a single isolated agy smoke turn and exit")
-	smokeProfile := flag.String("smoke-profile", string(runtime.ProfilePublic), "capability profile for -smoke-prompt (chat_public|admin_private)")
+	smokeAdmin := flag.Bool("smoke-admin", false, "grant administrator capabilities to -smoke-prompt")
 	smokeChat := flag.String("smoke-chat", "smoke-test-chat", "chat ID for -smoke-prompt")
 	smokeModel := flag.String("smoke-model", "", "override model ID for -smoke-prompt (defaults to runtime.agy.default_model)")
 	preview := flag.Bool("preview", false, "run isolated WebUI test preview mode with seeded demo data")
@@ -197,7 +197,7 @@ func run() error {
 	}()
 
 	if isSmoke {
-		return runSmokeTurn(ctx, cfg, memStore, mcpSrv, agyAdapter, *smokePrompt, *smokeProfile, *smokeChat, *smokeModel)
+		return runSmokeTurn(ctx, cfg, memStore, mcpSrv, agyAdapter, *smokePrompt, *smokeAdmin, *smokeChat, *smokeModel)
 	}
 
 	stopMonitor := agyAdapter.StartMonitor(ctx)
@@ -426,15 +426,10 @@ func runSmokeTurn(
 	mcpSrv *mcp.Server,
 	agyAdapter *agy.Adapter,
 	prompt string,
-	rawProfile string,
+	admin bool,
 	chatID string,
 	modelOverride string,
 ) error {
-	profile := runtime.ProfilePublic
-	if strings.TrimSpace(rawProfile) == string(runtime.ProfileAdmin) {
-		profile = runtime.ProfileAdmin
-	}
-
 	modelID := strings.TrimSpace(modelOverride)
 	if modelID == "" {
 		modelID = cfg.Runtime.Agy.DefaultModel
@@ -450,7 +445,7 @@ func runSmokeTurn(
 		return fmt.Errorf("load memory profile: %w", err)
 	}
 	adminProfile := ""
-	if profile == runtime.ProfileAdmin {
+	if admin {
 		adminProfile = strings.TrimSpace(memProfile.Content)
 	}
 
@@ -458,9 +453,9 @@ func runSmokeTurn(
 		Channel:         "native",
 		ChatID:          chatID,
 		SenderID:        "smoke-user",
-		Profile:         profile,
+		Admin:           admin,
 		ModelID:         modelID,
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, profile),
+		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, admin),
 		MediaSandboxDir: chatSandbox,
 	}
 	mcpSrv.AttachTurn(ctx, &spec, mcp.DefaultP0Capabilities(), mcp.TurnHooks{})

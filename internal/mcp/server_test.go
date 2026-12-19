@@ -20,7 +20,6 @@ import (
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
-	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -141,7 +140,7 @@ func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
 		Channel:      "native",
 		ChatID:       "chatA",
 		SenderID:     "userA",
-		Profile:      runtime.ProfilePublic,
+		Admin:        false,
 		Capabilities: caps,
 	})
 	if err != nil {
@@ -162,7 +161,7 @@ func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
 		t.Fatalf("expected 202 for notification, got %d", code)
 	}
 
-	// tools/list excludes wechat_list_chats (admin_private only) and wechat_send_sticker (cap false).
+	// tools/list excludes wechat_list_chats (administrators only) and wechat_send_sticker (cap false).
 	_, listResp := postRPC(t, pubURL, pubTok, map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/list",
 	})
@@ -173,14 +172,14 @@ func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
 		t.Fatalf("unexpected filtered tools in tools/list: %s", string(rawResult))
 	}
 
-	// chat_public calling wechat_list_chats or targeting another chat_id is denied.
+	// public sessions calling wechat_list_chats or targeting another chat_id is denied.
 	_, denyChats := postRPC(t, pubURL, pubTok, map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
 		"params": map[string]any{"name": "wechat_list_chats", "arguments": map[string]any{}},
 	})
 	rawDeny, _ := json.Marshal(denyChats.Result)
 	if !strings.Contains(string(rawDeny), `"isError":true`) {
-		t.Fatalf("expected wechat_list_chats denied in chat_public: %s", string(rawDeny))
+		t.Fatalf("expected wechat_list_chats denied in public sessions: %s", string(rawDeny))
 	}
 
 	_, denyOtherChat := postRPC(t, pubURL, pubTok, map[string]any{
@@ -267,12 +266,12 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 
 	pubTok, pubURL, _ := srv.RegisterSession(SessionBinding{
 		Channel: "native", ChatID: "chatA", SenderID: "userA",
-		Profile: runtime.ProfilePublic, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
+		Admin: false, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
 		Capabilities: DefaultP0Capabilities(),
 	})
 	admTok, admURL, _ := srv.RegisterSession(SessionBinding{
 		Channel: "native", ChatID: "admDM", SenderID: "adm",
-		Profile: runtime.ProfileAdmin, Capabilities: DefaultP0Capabilities(),
+		Admin: true, Capabilities: DefaultP0Capabilities(),
 	})
 
 	// 1. Allowed nanobanana image succeeds and is auto-cleaned after send.
@@ -288,7 +287,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 		t.Fatalf("expected generated temp image to be cleaned up, stat err=%v", err)
 	}
 
-	// 2. Second nanobanana image in same hour hits rate limit in chat_public.
+	// 2. Second nanobanana image in same hour hits rate limit in public sessions.
 	_, imgRate := postRPC(t, pubURL, pubTok, map[string]any{
 		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
 		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": genImg2}},
@@ -300,7 +299,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 		t.Fatalf("expected rate_limited on 2nd image, got %s", string(rawRate))
 	}
 
-	// 3. Outside path and traversal rejected in chat_public.
+	// 3. Outside path and traversal rejected in public sessions.
 	_, imgOut := postRPC(t, pubURL, pubTok, map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
 		"params": map[string]any{"name": "wechat_send_image", "arguments": map[string]any{"path": outsideImg}},
@@ -312,7 +311,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 		t.Fatalf("expected path_outside_allowlist, got %s", string(rawOut))
 	}
 
-	// 4. Credential path rejected even in admin_private.
+	// 4. Credential path rejected even in administrator sessions.
 	credFile := filepath.Join(tmp, "antigravity-oauth-token-unified.png")
 	_ = os.WriteFile(credFile, []byte("secret"), 0o600)
 	_, imgCred := postRPC(t, admURL, admTok, map[string]any{
@@ -323,15 +322,15 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 	var credResult toolCallResult
 	_ = json.Unmarshal(rawCred, &credResult)
 	if len(credResult.Content) != 1 || !strings.Contains(credResult.Content[0].Text, `"credential_denied"`) {
-		t.Fatalf("expected credential_denied even in admin_private, got %s", string(rawCred))
+		t.Fatalf("expected credential_denied even in administrator sessions, got %s", string(rawCred))
 	}
 
-	// 5. Scoped memory isolation over MCP: admin saves admin_private secret; chatA cannot search it.
+	// 5. Scoped memory isolation over MCP: admin saves administrator sessions secret; chatA cannot search it.
 	_, memAdmSave := postRPC(t, admURL, admTok, map[string]any{
 		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
 		"params": map[string]any{
 			"name":      "memory_save",
-			"arguments": map[string]any{"content": "Admin root password hint xyz", "scope": memory.ScopeAdminPrivate},
+			"arguments": map[string]any{"content": "Admin root password hint xyz", "scope": memory.ScopeOwner},
 		},
 	})
 	rawAdmSave, _ := json.Marshal(memAdmSave.Result)
@@ -348,13 +347,13 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 	})
 	rawPubSearch, _ := json.Marshal(memPubSearch.Result)
 	if strings.Contains(string(rawPubSearch), "Admin root password hint xyz") {
-		t.Fatalf("chat_public leaked admin_private memory via MCP: %s", string(rawPubSearch))
+		t.Fatalf("public sessions leaked administrator sessions memory via MCP: %s", string(rawPubSearch))
 	}
 }
 
 func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Profile: runtime.ProfilePublic}
+	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Admin: false}
 	token, endpoint, release, err := s.BindTurn(binding)("")
 	if err != nil {
 		t.Fatal(err)
@@ -394,14 +393,14 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 		if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.ValidateFileForSend(runtime.ProfilePublic, "", path); err == nil {
+		if _, err := b.ValidateFileForSend(false, "", path); err == nil {
 			t.Fatal("brain file allowed as generic attachment")
 		}
-		_, temporary, err := b.validateImage(runtime.ProfilePublic, "a", "", own, path)
+		_, temporary, err := b.validateImage(false, "a", "", own, path)
 		if (err == nil) != (dir == own) || temporary != (dir == own) {
 			t.Fatalf("wrong image access for %s", dir)
 		}
-		if _, temp, err := b.ValidateForSend(runtime.ProfileAdmin, "owner", "", path); temp || err != nil {
+		if _, temp, err := b.ValidateForSend(true, "owner", "", path); temp || err != nil {
 			t.Fatal("admin file eligible for cleanup")
 		}
 	}
@@ -423,17 +422,17 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 			t.Fatal("invalid junction", err, statErr)
 		}
 	}
-	if _, _, err := b.validateImage(runtime.ProfilePublic, "b", "", link, filepath.Join(own, "private.png")); err == nil {
+	if _, _, err := b.validateImage(false, "b", "", link, filepath.Join(own, "private.png")); err == nil {
 		t.Fatal("redirected output accepted")
 	}
-	if _, _, err := b.validateImage(runtime.ProfilePublic, "b", "", link, filepath.Join(link, "private.png")); err == nil {
+	if _, _, err := b.validateImage(false, "b", "", link, filepath.Join(link, "private.png")); err == nil {
 		t.Fatal("redirected output path accepted")
 	}
 }
 
 func TestToolErrorDoesNotEchoCredentials(t *testing.T) {
 	srv := NewServer(ServerOptions{Gateway: &fakeGateway{sendTextErr: &GatewayError{Code: "secret-marker", Message: "secret-marker"}}})
-	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfilePublic, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{Channel: "native", ChatID: "a", Admin: false, Capabilities: DefaultP0Capabilities()}
 	res := srv.executeToolCall(t.Context(), b, "wechat_send_text", map[string]any{"text": "test"})
 	raw, _ := json.Marshal(res)
 	if !res.IsError || bytes.Contains(raw, []byte("secret-marker")) {
@@ -453,7 +452,7 @@ func TestUnconfirmedImageIsRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(ServerOptions{Gateway: &pendingImageGateway{}, Images: NewImageBridge(ImageBridgeConfig{AllowlistDirs: []string{root}, AutoCleanup: true})})
-	b := SessionBinding{Channel: "native", ChatID: "a", Profile: runtime.ProfilePublic, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
+	b := SessionBinding{Channel: "native", ChatID: "a", Admin: false, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
 	_, code, err := srv.callSendImage(t.Context(), b, map[string]any{"path": path})
 	if err == nil || code != "send_unconfirmed" {
 		t.Fatal(code, err)

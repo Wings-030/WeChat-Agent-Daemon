@@ -26,7 +26,6 @@ type ChatSession struct {
 	Channel        string
 	ChatID         string
 	Engine         string
-	Profile        string
 	AgentSessionID string
 	ModelID        string
 	PromptHash     string
@@ -60,7 +59,6 @@ type AuditLog struct {
 	Channel     string
 	ChatID      string
 	SenderID    string
-	Profile     string
 	Engine      string
 	ToolName    string
 	Decision    string
@@ -245,13 +243,13 @@ func (s *Store) GetChatSession(ctx context.Context, channel, chatID string) (Cha
 	var cs ChatSession
 	var lastActiveMS, lastReplyMS, createdMS, updatedMS int64
 	err := s.db.QueryRowContext(ctx, `
-SELECT channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
+SELECT channel, chat_id, engine, agent_session_id, model_id, prompt_hash,
        last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
 FROM chat_sessions
 WHERE channel = ? AND chat_id = ?`,
 		channel, chatID,
 	).Scan(
-		&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
+		&cs.Channel, &cs.ChatID, &cs.Engine, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
 		&lastActiveMS, &lastReplyMS, &createdMS, &updatedMS,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -281,19 +279,18 @@ func (s *Store) UpsertChatSession(ctx context.Context, cs ChatSession) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO chat_sessions (
-	channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
+	channel, chat_id, engine, agent_session_id, model_id, prompt_hash,
 	last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(channel, chat_id) DO UPDATE SET
 	engine = excluded.engine,
-	profile = excluded.profile,
 	agent_session_id = excluded.agent_session_id,
 	model_id = excluded.model_id,
 	prompt_hash = excluded.prompt_hash,
 	last_active_at_ms = excluded.last_active_at_ms,
 	last_reply_at_ms = MAX(chat_sessions.last_reply_at_ms, excluded.last_reply_at_ms),
 	updated_at_ms = excluded.updated_at_ms`,
-		cs.Channel, cs.ChatID, cs.Engine, cs.Profile, cs.AgentSessionID, cs.ModelID, cs.PromptHash,
+		cs.Channel, cs.ChatID, cs.Engine, cs.AgentSessionID, cs.ModelID, cs.PromptHash,
 		timeToMillis(cs.LastActiveAt), timeToMillis(cs.LastReplyAt),
 		timeToMillis(cs.CreatedAt), timeToMillis(cs.UpdatedAt),
 	)
@@ -315,7 +312,7 @@ func (s *Store) DeleteChatSession(ctx context.Context, channel, chatID string) e
 // ListChatSessions returns all mapped chat sessions ordered by last activity descending.
 func (s *Store) ListChatSessions(ctx context.Context) ([]ChatSession, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT channel, chat_id, engine, profile, agent_session_id, model_id, prompt_hash,
+SELECT channel, chat_id, engine, agent_session_id, model_id, prompt_hash,
        last_active_at_ms, last_reply_at_ms, created_at_ms, updated_at_ms
 FROM chat_sessions
 ORDER BY last_active_at_ms DESC`)
@@ -329,7 +326,7 @@ ORDER BY last_active_at_ms DESC`)
 		var cs ChatSession
 		var lastActiveMS, lastReplyMS, createdMS, updatedMS int64
 		if err := rows.Scan(
-			&cs.Channel, &cs.ChatID, &cs.Engine, &cs.Profile, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
+			&cs.Channel, &cs.ChatID, &cs.Engine, &cs.AgentSessionID, &cs.ModelID, &cs.PromptHash,
 			&lastActiveMS, &lastReplyMS, &createdMS, &updatedMS,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan chat session: %w", err)
@@ -483,10 +480,10 @@ func (s *Store) RecordAudit(ctx context.Context, entry AuditLog) (int64, error) 
 	}
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO audit_logs (
-	channel, chat_id, sender_id, profile, engine, tool_name,
+	channel, chat_id, sender_id, engine, tool_name,
 	decision, reason, args_summary, duration_ms, created_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		entry.Channel, entry.ChatID, entry.SenderID, entry.Profile, entry.Engine,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.Channel, entry.ChatID, entry.SenderID, entry.Engine,
 		entry.ToolName, entry.Decision, entry.Reason, entry.ArgsSummary,
 		entry.DurationMS, now.UTC().UnixMilli(),
 	)
@@ -511,7 +508,7 @@ func (s *Store) ListAuditLogs(ctx context.Context, limit int, decisionFilter str
 	)
 	if strings.TrimSpace(decisionFilter) != "" {
 		rows, err = s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, sender_id, profile, engine, tool_name,
+SELECT id, channel, chat_id, sender_id, engine, tool_name,
        decision, reason, args_summary, duration_ms, created_at_ms
 FROM audit_logs
 WHERE decision = ?
@@ -519,7 +516,7 @@ ORDER BY created_at_ms DESC, id DESC
 LIMIT ?`, decisionFilter, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
-SELECT id, channel, chat_id, sender_id, profile, engine, tool_name,
+SELECT id, channel, chat_id, sender_id, engine, tool_name,
        decision, reason, args_summary, duration_ms, created_at_ms
 FROM audit_logs
 ORDER BY created_at_ms DESC, id DESC
@@ -535,7 +532,7 @@ LIMIT ?`, limit)
 		var a AuditLog
 		var createdMS int64
 		if err := rows.Scan(
-			&a.ID, &a.Channel, &a.ChatID, &a.SenderID, &a.Profile, &a.Engine,
+			&a.ID, &a.Channel, &a.ChatID, &a.SenderID, &a.Engine,
 			&a.ToolName, &a.Decision, &a.Reason, &a.ArgsSummary, &a.DurationMS, &createdMS,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan audit log: %w", err)

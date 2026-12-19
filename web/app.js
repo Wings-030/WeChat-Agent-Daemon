@@ -823,7 +823,7 @@
     if (!expired) badge.classList.add(entry.Disputed ? "badge-warn" : "badge-ok");
     find("time").dateTime = new Date(entry.Created).toISOString();
     find("time").textContent = memoryDate.format(entry.Created);
-    const kind = {person: "人物", relationship: "关系", event: "事件", summary: "摘要", self: "自身", admin_private: "管理员", fact: "事实", rule: "规则"};
+    const kind = {person: "人物", relationship: "关系", event: "事件", summary: "摘要", self: "自身", admin: "管理员", fact: "事实", rule: "规则"};
     const level = {0: "公开", 1: "社交", 2: "群聊", 3: "联系人", 4: "私密"};
     find("small").textContent = [
       entry.PersonName,

@@ -259,7 +259,6 @@ func (a *Adapter) RunTurn(
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
 			Engine:         a.Name(),
-			Profile:        string(sessionProfile(cfg, spec.Channel, spec.ChatID)),
 			AgentSessionID: mp.sessionID,
 			ModelID:        mp.modelID,
 			PromptHash:     promptDigest(spec.SystemPrompt),
@@ -395,13 +394,13 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 			return false
 		}
 		if a.policy == nil {
-			return spec.Profile == runtime.ProfileAdmin
+			return spec.Admin
 		}
 		dec := a.policy.Evaluate(permCtx, runtime.PermissionRequest{
 			Channel:         spec.Channel,
 			ChatID:          spec.ChatID,
 			SenderID:        spec.SenderID,
-			Profile:         spec.Profile,
+			Admin:           spec.Admin,
 			Engine:          a.Name(),
 			ToolName:        params.ToolCall.Name,
 			ToolKind:        params.ToolCall.Kind,
@@ -442,7 +441,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 
 	if a.store != nil {
 		if cs, getErr := a.store.GetChatSession(ctx, spec.Channel, spec.ChatID); getErr == nil {
-			if cs.Engine == a.Name() && cs.Profile == string(sessionProfile(cfg, spec.Channel, spec.ChatID)) && strings.TrimSpace(cs.AgentSessionID) != "" {
+			if cs.Engine == a.Name() && strings.TrimSpace(cs.AgentSessionID) != "" {
 				loadErr := mp.client.SessionLoad(ctx, cs.AgentSessionID, cwd, spec.MCPServers)
 				if loadErr == nil {
 					mp.sessionID = cs.AgentSessionID
@@ -489,7 +488,6 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
 			Engine:         a.Name(),
-			Profile:        string(sessionProfile(cfg, spec.Channel, spec.ChatID)),
 			AgentSessionID: sid,
 			ModelID:        mp.modelID,
 			PromptHash:     promptDigest(spec.SystemPrompt),
@@ -645,10 +643,4 @@ func mergeToolCallUpdate(list []runtime.ToolCallSummary, upd runtime.ToolCallSum
 		}
 	}
 	return append(list, upd)
-}
-
-// sessionProfile is the chat-level profile stored with the agy session. Tool
-// permissions for each turn still come from the live sender via mp.active.
-func sessionProfile(cfg *config.Config, channel, chatID string) runtime.Profile {
-	return runtime.DetermineProfile(cfg.Admins, channel, chatID, strings.HasSuffix(chatID, "@chatroom"))
 }

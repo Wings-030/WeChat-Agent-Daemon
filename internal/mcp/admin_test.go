@@ -3,14 +3,13 @@ package mcp
 import (
 	"context"
 	"testing"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 func TestAdminToolBoundary(t *testing.T) {
 	s := NewServer(ServerOptions{})
 	active := true
 	calls := 0
-	b := SessionBinding{Channel: "native", ChatID: "owner", SenderID: "owner", Profile: runtime.ProfileAdmin, Hooks: TurnHooks{Admin: &AdminTurn{
+	b := SessionBinding{Channel: "native", ChatID: "owner", SenderID: "owner", Admin: true, Hooks: TurnHooks{Admin: &AdminTurn{
 		Write: "wechat_accept_friend", Valid: func() bool { return active }, Call: func(context.Context, string, string, string) (any, error) { calls++; return "ok", nil },
 	}}}
 	if !s.isToolPermitted(b, "wechat_accept_friend") || s.isToolPermitted(b, "wechat_add_friend") || s.isToolPermitted(b, "wechat_update_profile") {
@@ -29,7 +28,7 @@ func TestAdminToolBoundary(t *testing.T) {
 		t.Fatal("stale grant")
 	}
 	active = true
-	b.Profile = runtime.ProfilePublic
+	b.Admin = false
 	if s.isToolPermitted(b, "wechat_contacts") {
 		t.Fatal("public")
 	}
@@ -37,11 +36,11 @@ func TestAdminToolBoundary(t *testing.T) {
 
 func TestGroupAdminBoundTools(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	b := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "owner", Profile: runtime.ProfileAdmin, Hooks: TurnHooks{Admin: &AdminTurn{Write: "wechat_accept_friend", Valid: func() bool { return true }}}}
+	b := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "owner", Admin: true, Hooks: TurnHooks{Admin: &AdminTurn{Write: "wechat_accept_friend", Valid: func() bool { return true }}}}
 	if !s.isToolPermitted(b, "wechat_accept_friend") {
 		t.Fatal("administrator ID in a group keeps admin tools")
 	}
-	b.Profile = runtime.ProfilePublic
+	b.Admin = false
 	if s.isToolPermitted(b, "wechat_accept_friend") {
 		t.Fatal("grant leaked")
 	}

@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"wechat-agent-daemon/internal/runtime"
 )
 
 type NativeMedia struct{ Kind, Path string }
@@ -55,7 +54,7 @@ func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]a
 		body["userId"] = id
 	case "wechat_send_contact_card":
 		id := get("contact_id")
-		if !safeID(id) || b.Profile != runtime.ProfileAdmin && id != b.SenderID {
+		if !safeID(id) || !b.Admin && id != b.SenderID {
 			return bad
 		}
 		body["kind"] = "contact_card"
@@ -88,7 +87,7 @@ func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]a
 			}
 		}
 		for _, p := range paths {
-			path, err := s.images.ValidateFileForSend(b.Profile, b.MediaSandboxDir, p)
+			path, err := s.images.ValidateFileForSend(b.Admin, b.MediaSandboxDir, p)
 			if err != nil {
 				return err
 			}

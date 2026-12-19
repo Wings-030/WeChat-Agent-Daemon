@@ -188,15 +188,15 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, d.chat, stickerKey(r))
 }
 
-func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, profile runtime.Profile) (HumanizedOutput, error) {
+func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, admin bool) (HumanizedOutput, error) {
 	d.seal()
-	if profile.IsAdmin() && strings.HasSuffix(d.chat, "@chatroom") {
+	if admin && strings.HasSuffix(d.chat, "@chatroom") {
 		redacted := logging.NewSecretRegistry(d.e.cfgFn().Secrets()...).Redact(res.Text)
 		if redacted != res.Text || !memory.SafeInput(res.Text) {
 			res.Text = "结果含敏感信息，已隐藏。请通过管理员私聊查询详情。"
 		}
 	}
-	out := Humanize(res.Text, cfg, profile, d.e.randFloat)
+	out := Humanize(res.Text, cfg, admin, d.e.randFloat)
 	if res.StopReason != "" && res.StopReason != "end_turn" {
 		return out, errors.New("incomplete agent turn")
 	}

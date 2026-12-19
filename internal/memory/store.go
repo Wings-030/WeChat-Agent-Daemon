@@ -368,6 +368,32 @@ CREATE VIEW evidence_primary AS
 			return fmt.Errorf("memory: commit migration v3: %w", err)
 		}
 	}
+	if version < 4 {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("memory: begin migration v4: %w", err)
+		}
+		// Fold the retired role-named memory scope and category into the
+		// administrator-owned names used by the current model.
+		if _, err := tx.ExecContext(ctx, `
+UPDATE memories SET scope='owner' WHERE scope='admin_private';
+UPDATE memories SET category='admin' WHERE category='admin_private';
+UPDATE memories_fts SET scope='owner' WHERE scope='admin_private';
+UPDATE memory_audit SET scope='owner' WHERE scope='admin_private';
+UPDATE evidence SET kind='admin' WHERE kind='admin_private';
+`); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: apply migration v4: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at_ms) VALUES (4, ?)`,
+			time.Now().UTC().UnixMilli()); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("memory: record migration v4: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("memory: commit migration v4: %w", err)
+		}
+	}
 	return nil
 }
 

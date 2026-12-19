@@ -6,15 +6,9 @@
 
 ### 1.1 目录与权限
 
-- **OAuth 凭据位置**：`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储于 `<gemini-dir>/<app-data-dir>/` 目录内部，而非共享于 `<gemini-dir>/` 根目录。新建空白 `--app-data-dir` 需通过官方交互命令 `agy acp --gemini-dir <dir> --app-data-dir <name> --login` 完成 Google 登录，否则调用 `session/new` 会返回错误 `-32000 Authentication required`。
-- **物理隔离验证**：使用独立 `--app-data-dir` 后，会话数据库 `conversations/<sessionId>.db`、`brain/<sessionId>/`、`conversation_summaries.db` 均落盘于独立目录，管理员交互目录 `$HOME/.gemini/antigravity-cli/conversations/` 零写入，彻底不污染 `/resume` 列表。
-- **AppArmor 沙箱降级发现**：目标主机内核开启 `kernel.apparmor_restrict_unprivileged_userns = 1`，导致 `agy acp --sandbox` 终端沙箱不可用并自动降级。因此 **`chat_public` 严禁依赖 `--sandbox` 兜底，必须以 Go 宿主层 `session/request_permission` 默认拒绝为第一安全边界**。
-- **启动参数与当轮权限**：群聊使用 `chat_public` 启动参数。Native 群内管理员明确唤醒时，Go 按该轮已核验的发送者授予管理权限，复用同一个群聊进程和会话。
-
-| 权限档位 | `--gemini-dir` | `--app-data-dir` | 定制加载 | 权限模式 | 工作目录 (`cwd`) |
-| --- | --- | --- | --- | --- | --- |
-| `chat_public` | 独立目录（如 `/var/lib/wxagd/agy-public-gemini`，不含个人 `config/`） | `wxagd-public` | `--include-default-customizations=false` | Go 宿主在 `session/request_permission` 默认拒绝，仅放行白名单工具 | 空沙箱目录 |
-| `admin_private` | `$HOME/.gemini`（共享管理员个人 Rules/Skills/Plugins） | `antigravity-cli`（默认共享管理员全局对话与登录态；也可按需改为独立目录） | `--include-default-customizations=true` | `--dangerously-skip-permissions`（Go MCP 层仍强制执行全局硬黑名单） | 管理员配置的工作目录 |
+- **单账号运行**：所有会话共用 `runtime.agy.gemini_dir`、`runtime.agy.app_data_dir` 和 `runtime.agy.cwd`，只保留一套 agy 登录与全局对话存储。`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储在 `<gemini-dir>/<app-data-dir>/` 内部；新建空白目录需通过 `agy acp --gemini-dir <dir> --app-data-dir <name> --login` 完成登录。
+- **当轮权限**：启动参数统一为 `--include-default-customizations=true`，不使用 `--dangerously-skip-permissions`。Go 宿主在每次 `session/request_permission` 时按该轮已核验的发送者身份判断：配置的管理员 ID 放行未被硬黑名单禁止的能力，其他人默认拒绝、只放行白名单工具。身份不落盘，也不存在独立的权限档位或启动参数。
+- **AppArmor 沙箱降级发现**：目标主机内核开启 `kernel.apparmor_restrict_unprivileged_userns = 1`，导致 `agy acp --sandbox` 终端沙箱不可用并自动降级。因此普通会话严禁依赖 `--sandbox` 兜底，必须以 Go 宿主层 `session/request_permission` 默认拒绝为第一安全边界。
 
 - **`/reset` 缓存清理**：调用 `session/close`（若有活跃会话），并清理 `<gemini-dir>/<app-data-dir>/conversations/<sessionId>.db` 及 `<gemini-dir>/<app-data-dir>/brain/<sessionId>/`。
 
@@ -71,7 +65,7 @@
 | | `GET /v1/accounts/{a}/threads/{id}` | read | 单个会话详情（含 `readStateVersion`） |
 | | `GET /v1/accounts/{a}/threads/{thread}/messages` | read | 指定会话消息列表（最新优先） |
 | | `GET /v1/accounts/{a}/messages/{id}` | read | 读取单条完整 `NativeMessage` |
-| | `GET /v1/accounts/{a}/messages` | read | 全账号消息搜索（仅 `admin_private` 或受限使用） |
+| | `GET /v1/accounts/{a}/messages` | read | 全账号消息搜索（仅管理员会话或受限使用） |
 | 入站媒体 | `GET /v1/accounts/{a}/messages/{id}/media` | media | 查询消息关联的 `MediaAsset[]` 及缓存状态 |
 | | `POST /v1/accounts/{a}/messages/{id}/media-transfers` | media | 触发缺失附件下载（`{messageId, assetId, quality:"best"}` → 202 `MediaJob`） |
 | | `GET /v1/accounts/{a}/media-jobs/{id}` | media/send | 轮询媒体上传/下载/表情任务状态 |

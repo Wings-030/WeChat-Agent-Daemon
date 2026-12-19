@@ -34,14 +34,14 @@ func scheduleTools() []toolDefinition {
 	return tools
 }
 
-// ScheduleAllowed decides whether a task target is authorized. The
-// administrator ID (the task owner) may schedule any chat on the native
+// ScheduleAllowed decides whether a task target is authorized by its current
+// owner. The configured administrator may schedule any chat on the native
 // channel; everyone else is limited to their own conversation.
 func ScheduleAllowed(c *config.Config, t scheduler.Target) bool {
 	if t.Owner == "" || t.Chat == "" || t.Account == "" || t.Owner == "webui_admin" {
 		return false
 	}
-	admin := runtime.Profile(t.Profile) == runtime.ProfileAdmin
+	admin := runtime.IsAdmin(c.Admins, t.Channel, t.Owner, false)
 	if t.Channel == "weixinoc" {
 		return admin && c.Channels.WeixinOC.Enabled && c.Channels.WeixinOC.BotID == t.Account
 	}
@@ -66,7 +66,7 @@ func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 	if b.Channel == "weixinoc" {
 		a = c.Channels.WeixinOC.BotID
 	}
-	t := scheduler.Target{Channel: b.Channel, Account: a, Chat: b.ChatID, Owner: b.SenderID, Profile: string(b.Profile)}
+	t := scheduler.Target{Channel: b.Channel, Account: a, Chat: b.ChatID, Owner: b.SenderID}
 	return t, ScheduleAllowed(c, t)
 }
 func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string, args map[string]any) (any, string, error) {
@@ -75,7 +75,7 @@ func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string
 		return nil, "permission_denied", errors.New("schedule denied")
 	}
 	if chat := strings.TrimSpace(strArg(args, "chat")); chat != "" && chat != target.Chat {
-		if b.Channel != "native" || b.Profile != runtime.ProfileAdmin {
+		if b.Channel != "native" || !b.Admin {
 			return nil, "permission_denied", errors.New("cannot change chat")
 		}
 		target.Chat = chat

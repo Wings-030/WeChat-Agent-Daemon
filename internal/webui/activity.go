@@ -30,7 +30,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("view") {
 	case "messages":
 		ch, chat := q.Get("channel"), q.Get("chat")
-		cs, err := s.store.GetChatSession(ctx, ch, chat)
+		_, err := s.store.GetChatSession(ctx, ch, chat)
 		if err != nil {
 			writeJSONError(w, 404, "未找到会话")
 			return
@@ -40,7 +40,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		private := cs.Profile == string(runtime.ProfileAdmin) && runtime.DetermineProfile(cfg.Admins, ch, chat, false) == runtime.ProfileAdmin
+		private := runtime.IsAdmin(cfg.Admins, ch, chat, false)
 		for i := len(logs) - 1; i >= 0; i-- {
 			l := logs[i]
 			body := "正文受限"
@@ -61,7 +61,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 			fail()
 			return
 		}
-		entries, err := s.memory.ListAudit(ctx, memory.AdminPrivateAccess("webui"), 100)
+		entries, err := s.memory.ListAudit(ctx, memory.OwnerAccess("webui"), 100)
 		if err != nil {
 			fail()
 			return

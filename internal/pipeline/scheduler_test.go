@@ -26,7 +26,7 @@ func TestDispatchScheduled(t *testing.T) {
 	reg.Register(ch)
 	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: &stubRuntime{}})
 	defer e.Close()
-	target := scheduler.Target{Channel: "native", Account: "acc", Chat: "alice", Owner: "alice", Profile: string(runtime.ProfileAdmin)}
+	target := scheduler.Target{Channel: "native", Account: "acc", Chat: "alice", Owner: "alice"}
 	now := time.Now()
 	for i := 1; i <= 3; i++ {
 		if _, err = st.CreateTask(ctx, target, "remind", now.Add(time.Second).Format(time.RFC3339Nano), "", now); err != nil {
@@ -50,5 +50,71 @@ func TestDispatchScheduled(t *testing.T) {
 		if len(ch.Sent()) != 1 {
 			t.Fatal(ch.Sent())
 		}
+	}
+}
+
+func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
+	ctx := t.Context()
+	c := config.Default()
+	c.Channels.Native.Enabled = true
+	c.Channels.Native.AccountID = "acc"
+	c.Admins.NativeIDs = []string{"owner"}
+	c.Access.DMWhitelist = []string{"owner", "friend"}
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: rt})
+	defer e.Close()
+
+	for _, tc := range []struct {
+		name      string
+		chat      string
+		owner     string
+		wantAdmin bool
+	}{
+		{"admin-group", "group@chatroom", "owner", false},
+		{"admin-friend", "friend", "owner", false},
+		{"admin-self", "owner", "owner", true},
+		{"member-self", "friend", "friend", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotAdmin bool
+			rt.replyFn = func(spec runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+				gotAdmin = spec.Admin
+				return "ok", nil
+			}
+			now := time.Now()
+			target := scheduler.Target{Channel: "native", Account: "acc", Chat: tc.chat, Owner: tc.owner}
+			if _, err := st.CreateTask(ctx, target, "check", now.Add(time.Second).Format(time.RFC3339Nano), "", now); err != nil {
+				t.Fatal(err)
+			}
+			task, err := st.ClaimTask(ctx, now.Add(2*time.Second))
+			if err != nil || task == nil {
+				t.Fatalf("claim task: task=%v err=%v", task, err)
+			}
+			if err := e.dispatchTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := st.TaskByID(ctx, task.ID)
+			if err != nil || saved.Status != "completed" {
+				t.Fatalf("task status: %+v err=%v", saved, err)
+			}
+			runs, err := st.TaskRuns(ctx, task.ID)
+			if err != nil || len(runs) != 1 || runs[0].Status != "completed" {
+				t.Fatalf("task runs: %+v err=%v", runs, err)
+			}
+			if gotAdmin != tc.wantAdmin {
+				t.Fatalf("spec.Admin=%v, want %v", gotAdmin, tc.wantAdmin)
+			}
+		})
+	}
+	if sent := ch.Sent(); len(sent) != 4 {
+		t.Fatalf("want 4 scheduled messages, got %d", len(sent))
 	}
 }

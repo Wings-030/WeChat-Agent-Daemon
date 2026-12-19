@@ -93,7 +93,7 @@ type MessageSummary struct {
 	Timestamp  time.Time `json:"timestamp"`
 }
 
-// ChatSummary is a sanitized view of a WeChat thread exposed to admin_private.
+// ChatSummary is a sanitized view of a WeChat thread exposed to administrators.
 type ChatSummary struct {
 	ChatID     string    `json:"chatId"`
 	Name       string    `json:"name"`

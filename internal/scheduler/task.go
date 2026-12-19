@@ -8,7 +8,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-type Target struct{ Channel, Account, Chat, Owner, Profile string }
+type Target struct{ Channel, Account, Chat, Owner string }
 type Task struct {
 	Target
 	ID, Prompt, Cron, Status, Source string
