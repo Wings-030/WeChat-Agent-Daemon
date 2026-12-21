@@ -27,8 +27,15 @@ func chatLine(at time.Time, name, id, mark, body string) groupLine {
 	stamp := ""
 	if !at.IsZero() {
 		stamp = at.Local().Format("01-02 15:04:05 ")
+		if at.Local().Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
+			stamp = at.Local().Format("15:04 ")
+		}
 	}
 	name = strings.Join(strings.Fields(name), " ")
+	if strings.HasPrefix(name, ">") || strings.HasPrefix(name, "+") || strings.HasPrefix(name, "[") {
+		name = "\\" + name
+	}
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	prefix := stamp + mark + name + ": "
 	return groupLine{at: at.UnixMilli(), current: mark != "", prefixSize: utf8.RuneCountInString(prefix), text: prefix + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n  ")}
 }

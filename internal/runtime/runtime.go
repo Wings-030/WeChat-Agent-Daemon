@@ -82,8 +82,13 @@ type SessionSpec struct {
 	ColdStartHistory []store.ChatLog
 }
 
+type MemoryItem struct{ Version, Line string }
+
 // PromptInput provides the user turn text, attachments, and injected contexts.
 type PromptInput struct {
+	// HistoryAfter renders a bounded snapshot relative to this live ACP session.
+	HistoryAfter  func(int64) (string, int64)
+	MemoryItems   []MemoryItem
 	Text          string
 	Images        []ImageInput
 	Audio         []AudioInput

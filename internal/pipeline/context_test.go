@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -47,5 +49,25 @@ func TestComposeScope(t *testing.T) {
 		if err != nil || !strings.Contains(in.Text, "topic") || !strings.Contains(in.Text, "previous") || strings.Contains(in.Text, "foreign") || strings.Contains(in.Text, "wrong room") || strings.Contains(in.Text, "recalled") {
 			t.Fatal(in.Text, err)
 		}
+	}
+}
+func TestHistoryDeltaAndBudget(t *testing.T) {
+	p := config.Default().Pipeline
+	var in runtime.PromptInput
+	attachHistory(&in, DebouncedBatch{}, nil, []store.ChatLog{{ID: 30, Content: "old"}, {ID: 31, Direction: "outgoing", MessageID: "manual:one", Content: "edited"}, {ID: 32, Content: "new"}}, p, "request")
+	txt, n := in.HistoryAfter(30)
+	if n != 32 || strings.Contains(txt, "old") || !strings.Contains(txt, "edited") || !strings.Contains(txt, "new") {
+		t.Fatal(txt, n)
+	}
+	if again, _ := in.HistoryAfter(n); again != "request" {
+		t.Fatal(again)
+	}
+	hit := memory.SearchHit{Memory: memory.Memory{ID: "1", Content: "tea"}}
+	items, _ := memoryBudget([]memory.SearchHit{hit, hit}, 100)
+	if len(items) != 1 {
+		t.Fatal(items)
+	}
+	if _, txt := memoryBudget([]memory.SearchHit{hit}, 1); txt != "" {
+		t.Fatal(txt)
 	}
 }
