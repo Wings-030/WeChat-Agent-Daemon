@@ -70,7 +70,7 @@ func TestQRBindsWeixinOCPrivateOwner(t *testing.T) {
 
 type stubProactiveRuntime struct{}
 
-func (stubProactiveRuntime) Draft(context.Context, string, string, string) (string, error) {
+func (stubProactiveRuntime) Draft(context.Context, runtime.SessionSpec, string) (string, error) {
 	return "草稿", nil
 }
 func (stubProactiveRuntime) Name() string { return "stub" }
@@ -429,6 +429,23 @@ webui:
 		t.Fatal("ticket reused")
 	}
 
+	req.Mode = "draft"
+	draft, err = eng.TriggerProactive(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Mode, req.Ticket = "cancel", draft.Ticket
+	if _, err = eng.TriggerProactive(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	req.Mode = "confirm"
+	if _, err = eng.TriggerProactive(ctx, req); err == nil {
+		t.Fatal("cancelled draft sent")
+	}
+	req.Mode, req.Prompt = "raw", "  exact text  "
+	if _, err = eng.TriggerProactive(ctx, req); err != nil || len(out.sent) != 4 || out.sent[3].Text != req.Prompt {
+		t.Fatal(err, out.sent)
+	}
 	// 8. Logout invalidates session cookie.
 	resp, _ = client.Post(srv.BaseURL()+"/api/auth/logout", "application/json", nil)
 	resp.Body.Close()

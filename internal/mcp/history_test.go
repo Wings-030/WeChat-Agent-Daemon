@@ -43,6 +43,12 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	add("b", chat, "other account")
 	add("a", "else@chatroom", "other group")
 	add("a", chat, "recalled")
+	draft := b
+	draft.DraftOnly = true
+	draft.Capabilities.SendText = true
+	if !s.isToolPermitted(draft, "wechat_group_history") || !s.isToolPermitted(draft, "memory_search") || s.isToolPermitted(draft, "memory_save") || s.isToolPermitted(draft, "wechat_send_text") {
+		t.Fatal("draft tool scope")
+	}
 	if !s.isToolPermitted(b, "wechat_group_history") {
 		t.Fatal("tool missing")
 	}

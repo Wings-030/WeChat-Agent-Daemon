@@ -476,3 +476,12 @@ func sanitizeArgsSummary(args map[string]any) string {
 	// Values and even field names may contain credentials or user content.
 	return fmt.Sprintf("argument_count=%d", len(args))
 }
+
+// DraftTool allows only local, audience-scoped reads.
+func DraftTool(name string) bool {
+	switch name {
+	case "memory_search", "wechat_group_history":
+		return true
+	}
+	return false
+}

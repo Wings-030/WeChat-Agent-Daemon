@@ -67,6 +67,7 @@ func isSkipSentinel(s string) bool {
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and the verified sender's live administrator status.
 type SessionBinding struct {
+	DraftOnly       bool
 	Hooks           TurnHooks
 	Audience        *memory.Audience
 	Lifetime        context.Context
@@ -206,7 +207,7 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 	var output atomic.Pointer[string]
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
-		Hooks: hooks, Audience: spec.Audience,
+		DraftOnly: spec.DraftOnly, Hooks: hooks, Audience: spec.Audience,
 		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Admin: spec.Admin,
 		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
 		Lifetime: ctx, StartedAt: time.Now(),
@@ -580,6 +581,15 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		)
 	}
 
+	if b.DraftOnly {
+		reads := tools[:0]
+		for _, tool := range tools {
+			if runtime.DraftTool(tool.Name) {
+				reads = append(reads, tool)
+			}
+		}
+		return reads
+	}
 	return tools
 }
 
