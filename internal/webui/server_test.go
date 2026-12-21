@@ -225,6 +225,20 @@ webui:
 	}
 	resp.Body.Close()
 
+	for _, tc := range []struct {
+		client *http.Client
+		want   int
+	}{{http.DefaultClient, 401}, {client, 403}} {
+		resp, err := tc.client.Post(srv.BaseURL()+"/api/quota", "application/json", strings.NewReader(`{"action":"release","group":"Gemini Models"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("quota release: got %d, want %d", resp.StatusCode, tc.want)
+		}
+	}
+
 	a := memory.Audience{Person: "stranger", Window: "dm", Source: "1"}
 	if _, err := mem.Remember(ctx, a, "contact-dm-body"); err != nil {
 		t.Fatal(err)

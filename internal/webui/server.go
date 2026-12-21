@@ -201,6 +201,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/backups", s.requireAuth(s.snapshots))
 	mux.HandleFunc("/api/tasks", s.requireAuth(s.tasks))
 	mux.HandleFunc("/api/activity", s.requireAuth(s.activity))
+	mux.HandleFunc("/api/quota", s.requireAuth(s.handleQuota))
 	mux.HandleFunc("/api/models", s.requireAuth(s.refreshModels))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
 	mux.HandleFunc("/api/control/pause", s.requireAuth(s.handlePause(true)))
@@ -965,4 +966,36 @@ func (s *Server) refreshModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, s.pipeline.Monitor().ModelOptions)
+}
+
+func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
+	var q struct{ Action, Group, Model string }
+	if !s.opsRequest(w, r, &q) {
+		return
+	}
+	if s.pipeline == nil || s.pipeline.QuotaControl() == nil {
+		writeJSONError(w, 503, "当前引擎不支持额度操作")
+		return
+	}
+	control := s.pipeline.QuotaControl()
+	switch q.Action {
+	case "refresh":
+		err := control.RefreshQuota(r.Context())
+		s.logAdmin(r, "refresh_quota", err == nil)
+		if err != nil {
+			writeJSONError(w, 503, "额度查询未完成，请稍后重试")
+			return
+		}
+	case "release":
+		err := control.ReleaseQuota(q.Group, q.Model)
+		s.logAdmin(r, "release_quota", err == nil)
+		if err != nil {
+			writeJSONError(w, 409, "熔断状态已变化，请刷新后再试")
+			return
+		}
+	default:
+		writeJSONError(w, 400, "无效的额度操作")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }

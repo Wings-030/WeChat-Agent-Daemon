@@ -281,6 +281,11 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
   aside nav .tab { width: 50%; }
 }
 
+#quota-holds { display: grid; gap: 10px; margin: 12px 0; }
+.quota-hold { border-left: 3px solid var(--danger); padding: 4px 14px; overflow-wrap: anywhere; }
+.quota-hold p { margin: 5px 0; color: var(--dim); font-variant-numeric: tabular-nums; }
+.quota-hold button { margin-top: 6px; }
+#quota-header { flex-wrap: wrap; }
 .quota-row { grid-template-columns: 1fr 1fr 1fr; }
 .quota-row b { float: right; color: var(--ink); }
 .quota-row progress { display: block; width: 100%; height: 6px; margin: 9px 0; border: none; accent-color: var(--ink); }

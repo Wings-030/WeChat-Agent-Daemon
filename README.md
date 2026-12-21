@@ -124,7 +124,9 @@ Run the scripts from the cloned repository as the user who installed the service
 
 Built-in commands run locally. Check that replies are active and refresh the model list under Models and Services. If that fails, run `agy models` on the server as the installation user and see [Sign-in troubleshooting](docs/deployment.md#sign-in-troubleshooting).
 
-Check the selected model’s quota in the overview. If either the five-hour or weekly allowance runs out, the assistant pauses calls to that pool and checks about once a minute until quota returns. It does not switch models or replay skipped replies or scheduled messages.
+The overview shows which allowance ran out. Calls to the selected model’s pool resume after a quota check confirms that both the five-hour and weekly windows have capacity. If both are exhausted, the assistant checks at the later reset. It never switches models or replays skipped messages.
+
+Use **Refresh quota** (立即刷新额度) to check now or **Release this hold** (解除本次熔断) to allow calls immediately. A new rejection can pause calls again. To turn automatic protection off or back on, go to **Agent Settings → Models and Services** and save the **自动额度熔断** switch. It defaults to on.
 
 ### WeChat account missing from the console
 

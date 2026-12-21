@@ -32,10 +32,14 @@ const (
 )
 
 type previewRuntime struct {
-	mu      sync.Mutex
-	calls   int64
-	tokens  int64
-	elapsed int64
+	config         func() *config.Config
+	quotaReset     time.Time
+	quotaRefreshed time.Time
+	released       bool
+	mu             sync.Mutex
+	calls          int64
+	tokens         int64
+	elapsed        int64
 }
 
 func (r *previewRuntime) Name() string { return "agy" }
@@ -67,7 +71,7 @@ func (r *previewRuntime) Monitor() runtime.Monitor {
 	for i, m := range models {
 		ids[i] = m.ID
 	}
-	return runtime.Monitor{
+	m := runtime.Monitor{
 		Sampled: now.Add(-45 * time.Second).UnixMilli(),
 		Stale:   false,
 		Buckets: []runtime.QuotaBucket{
@@ -88,6 +92,44 @@ func (r *previewRuntime) Monitor() runtime.Monitor {
 		ElapsedMS: 298400 + r.elapsed,
 		Active:    0,
 	}
+	if r.config != nil {
+		m.QuotaDisabled = !r.config().Runtime.Agy.AutoQuota
+	}
+	if !r.quotaRefreshed.IsZero() {
+		m.Sampled = r.quotaRefreshed.UnixMilli()
+	}
+	if now.Before(r.quotaReset) {
+		b := &m.Buckets[3]
+		b.Remaining = 0
+		b.Reset = r.quotaReset.Format(time.RFC3339)
+		if !m.QuotaDisabled {
+			if r.released {
+				m.Released = []string{b.Group}
+			} else {
+				m.Holds = []runtime.QuotaHold{{Group: b.Group, Windows: []string{"weekly"}, Reason: "exhausted", Until: r.quotaReset.UnixMilli(), CheckAt: r.quotaReset.UnixMilli()}}
+			}
+		}
+	}
+	return m
+}
+
+func (r *previewRuntime) RefreshQuota(context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.quotaRefreshed = time.Now()
+	r.quotaReset = time.Time{}
+	return nil
+}
+
+func (r *previewRuntime) ReleaseQuota(group, model string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if group != "Claude Models" || model != "" || r.released || !time.Now().Before(r.quotaReset) || !r.config().Runtime.Agy.AutoQuota {
+		return fmt.Errorf("no preview hold")
+	}
+	r.released = true
+	return nil
+
 }
 
 func (r *previewRuntime) RunTurn(_ context.Context, spec runtime.SessionSpec, input runtime.PromptInput, _ func(runtime.TurnEvent)) (runtime.TurnResult, error) {
@@ -440,7 +482,7 @@ mcp:
 	})
 	env.Channels = chRegistry
 
-	rt := &previewRuntime{}
+	rt := &previewRuntime{config: cfgMgr.Get, quotaReset: time.Now().Add(92 * time.Hour)}
 	env.Runtime = rt
 
 	pipeEngine := pipeline.NewEngine(pipeline.Options{

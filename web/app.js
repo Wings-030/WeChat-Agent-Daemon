@@ -340,6 +340,7 @@
   }
 
   function tick() {
+    updateQuotaCountdown();
     if (uptimeStart == null) return;
     const seconds = Math.floor((performance.now() - uptimeStart) / 1000);
     $("stat-uptime").textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -359,6 +360,67 @@
     } catch (err) { showToast(err.message,true); }
     finally { button.disabled=false; }
   };
+  let quotaBusy = false;
+  function updateQuotaCountdown() {
+    for (const el of all("#quota-holds [data-until]")) {
+      const seconds = Math.ceil((Number(el.dataset.until) - Date.now()) / 1000);
+      const days = Math.floor(seconds / 86400);
+      const clock = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
+        .map(n => String(n).padStart(2, "0")).join(":");
+      el.textContent = seconds > 0 ? "剩余 " + (days ? days + " 天 " : "") + clock : "等待状态更新";
+    }
+  }
+  async function quotaAction(action, hold) {
+    if (quotaBusy) return;
+    quotaBusy = true;
+    const refresh = $("refresh-quota");
+    refresh.disabled = true;
+    if (!hold) refresh.textContent = "查询中…";
+    try {
+      await adminPost("quota", {action, group:hold?.Group, model:hold?.Model});
+      showToast(hold ? "已解除本次熔断，自动保护仍开启" : "已刷新额度");
+    } catch (err) { showToast(err.message, true); }
+    finally {
+      quotaBusy = false;
+      refresh.disabled = false;
+      refresh.textContent = "立即刷新额度";
+      await loadOverview();
+    }
+  }
+  $("refresh-quota").onclick = () => quotaAction("refresh");
+
+  function renderQuotaHolds(m) {
+    const panel = $("quota-holds");
+    const rows = (m.Holds || []).map(h => {
+      const scope = h.Group || h.Model || "CLI 默认模型";
+      const windows = (h.Windows || []).map(w => ({"5h":"5 小时额度",weekly:"周额度"}[w] || w));
+      const reason = windows.length ? windows.join("、") + "已用完" : h.Reason === "rate_limit" ? "临时限流" : "额度不足";
+      const row = node("article", "", "quota-hold");
+      row.append(node("strong", scope + " · 已熔断 · " + reason));
+      const target = h.CheckAt || h.Until;
+      if (target) {
+        const label = !h.CheckAt ? "退避至" : h.Until === target ? "预计恢复" : "下次复查";
+        const countdown = node("p");
+        countdown.dataset.until = target;
+        row.append(node("p", label + " " + new Date(target).toLocaleString("zh-CN")), countdown);
+      }
+      const release = node("button", "解除本次熔断");
+      release.type = "button";
+      release.title = "立即允许调用，若上游再次拒绝将重新熔断";
+      release.onclick = () => quotaAction("release", h);
+      row.append(release);
+      return row;
+    });
+    for (const group of m.Released || []) rows.push(node("p", group + " · 已解除本次熔断，允许尝试调用", "hint"));
+    panel.replaceChildren(...rows);
+    panel.hidden = !rows.length;
+    const actions = $("quota-actions");
+    actions.hidden = !rows.length;
+    const container = rows.length ? actions : $("quota-header");
+    if ($("refresh-quota").parentElement !== container) container.append($("refresh-quota"));
+    updateQuotaCountdown();
+  }
+
   function renderQuota(m) {
     const stamp = $("quota-time");
     liveModels = (m.ModelOptions && m.ModelOptions.length)
@@ -389,7 +451,7 @@
         const title = document.createElement("h3");
         title.textContent = b.Group;
         if (m.Buckets.some(q => q.Group === b.Group && q.Remaining === 0)) {
-          title.append(node("span", " · 额度已用完，恢复后自动继续", "error"));
+          title.append(node("span", " · 额度已用完", "error"));
         }
         row.append(title);
         groups.set(b.Group, row);
@@ -408,13 +470,8 @@
       cell.append(name, pct, bar, reset);
       groups.get(b.Group).append(cell);
     }
-    const holds = (m.Holds || []).map(h => {
-      const scope = h.Group || h.Model || "CLI 默认模型";
-      const reason = h.Reason === "rate_limit" ? "触发限流" : "额度不足";
-      const when = h.Until ? new Date(h.Until).toLocaleString("zh-CN") : "";
-      return node("p", scope + " · " + reason + "，暂停调用至 " + when, "error");
-    });
-    $("quota-groups").replaceChildren(...holds, ...groups.values());
+    renderQuotaHolds(m);
+    $("quota-groups").replaceChildren(...groups.values());
   }
 
   $("edit-scope").onclick = () => { openTab("config"); selectGroup(2); };
@@ -427,8 +484,10 @@
       $("demo-mode").hidden = !data.preview;
       const m=data.monitor||{};
       $("ai-health").textContent=!m.Sampled||m.Stale?"暂时无法确认最新额度":(m.Buckets||[]).filter(b=>b.Window==="5h").map(b=>b.Group+" · "+Math.round(b.Remaining*100)+"%").join("　") || "已获取用量 · 展开查看详情";
-      if (m.DefaultBlocked) {
-        $("ai-health").textContent = "默认模型已暂停调用 · 展开查看额度与恢复时间";
+      if (m.QuotaDisabled) {
+        $("ai-health").textContent = "自动额度熔断已关闭 · " + $("ai-health").textContent;
+      } else if (m.DefaultBlocked) {
+        $("ai-health").textContent = "默认模型已暂停调用，确认额度恢复后自动继续";
       }
       $("health-alert").textContent = (data.alerts || []).join(" · ");
       $("health-alert").hidden = !data.alerts?.length;
