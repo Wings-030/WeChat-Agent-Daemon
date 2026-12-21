@@ -113,7 +113,7 @@ access:
     allowed_groups: []
 
 pipeline:
-  idle_review: 0s # Optional, e.g. 30m
+  idle_review: 30m # Set to 0s to disable idle review
   commands: {} # {"/hours": "09:00–18:00"}
   presets: {} # {"Morning": "Send a morning greeting."}
   merge_album: true

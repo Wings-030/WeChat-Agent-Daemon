@@ -13,6 +13,51 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
+func TestIdleReviewDrainsPartialWindows(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m, err := memory.Open(ctx, ":memory:", memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "bot"
+	cfg.Access.DMMode = "open"
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Memory: m})
+	defer e.Close()
+	for _, chat := range []string{"alice", "bob"} {
+		for _, msg := range []string{"1", "2", "3"} {
+			if err = db.EnqueueSample(ctx, store.Sample{Channel: "native", Account: "bot", Window: memory.Window("native", "bot", chat), Chat: chat, Sender: chat, Message: msg, Body: chat, Reply: "ok"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f := &factClassifier{}
+	cooldown := map[string]time.Time{}
+	for i, want := range []string{"", "alice", "bob", ""} {
+		worked, err := e.learn(ctx, f, i > 0, cooldown)
+		if err != nil || worked != (want != "") {
+			t.Fatal(i, worked, err)
+		}
+		if worked {
+			if len(f.texts) != 3 {
+				t.Fatal(f.texts)
+			}
+			for _, s := range f.texts {
+				if !strings.Contains(s, want) {
+					t.Fatal(s)
+				}
+			}
+		}
+	}
+}
+
 type flakyClassifier struct{ calls []string }
 
 func (f *flakyClassifier) SelectFacts(_ context.Context, texts []string) ([]runtime.MemoryFact, error) {
@@ -56,7 +101,7 @@ func TestLearningStoresStructuredFactWithBothSides(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &factClassifier{}
-	if err = e.learn(ctx, f, false, map[string]time.Time{}); err != nil {
+	if _, err = e.learn(ctx, f, false, map[string]time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.texts) != 1 || !strings.Contains(f.texts[0], "乌龙茶") || !strings.Contains(f.texts[0], "记住啦") {
@@ -97,11 +142,11 @@ func TestLearningSkipsFailedWindowUntilCooldownExpires(t *testing.T) {
 	f := &flakyClassifier{}
 	cooldown := make(map[string]time.Time)
 	first := memory.Window("native", "bot", "alice")
-	if e.learn(ctx, f, false, cooldown) == nil || time.Until(cooldown[first]) < 9*time.Minute {
+	if _, err = e.learn(ctx, f, false, cooldown); err == nil || time.Until(cooldown[first]) < 9*time.Minute {
 		t.Fatal(cooldown)
 	}
 	for range 2 {
-		if err = e.learn(ctx, f, false, cooldown); err != nil {
+		if _, err = e.learn(ctx, f, false, cooldown); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +154,7 @@ func TestLearningSkipsFailedWindowUntilCooldownExpires(t *testing.T) {
 		t.Fatal(n, err, f.calls)
 	}
 	cooldown[first] = time.Now().Add(-time.Second)
-	if err = e.learn(ctx, f, false, cooldown); err != nil || len(cooldown) != 0 || len(f.calls) != 3 || !strings.Contains(f.calls[2], "alice") {
+	if _, err = e.learn(ctx, f, false, cooldown); err != nil || len(cooldown) != 0 || len(f.calls) != 3 || !strings.Contains(f.calls[2], "alice") {
 		t.Fatal(err, cooldown, f.calls)
 	}
 }
