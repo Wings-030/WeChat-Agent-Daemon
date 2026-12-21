@@ -27,7 +27,7 @@ The console follows your browser language on first use. Choose English or Simpli
 | Monitoring and backups | Check message history, connection status and remaining AI quota. Pause replies, schedule backups and get email alerts when WeChat goes offline. |
 | Service maintenance | Install, update and uninstall with scripts. Updates back up the installation and attempt to restore it if the new service fails its startup check. |
 
-After 30 minutes of inactivity, background learning processes remaining complete private exchanges and eligible group messages in separate batches per chat. Set `pipeline.idle_review` to `0s` to disable idle review.
+After 30 minutes of inactivity, background learning processes remaining complete private exchanges and eligible group messages in separate batches per chat. Set `pipeline.idle_review` to `0s` to disable idle review. Independently, at 04:00 server local time the daemon processes outstanding batches, flags directly opposing preferences and archives eligible duplicates. A missed run starts when available later that day.
 
 ### Data storage and privacy
 

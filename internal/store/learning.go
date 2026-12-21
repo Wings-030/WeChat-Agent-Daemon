@@ -13,12 +13,20 @@ func (s *Store) EnqueueSample(ctx context.Context, r Sample) error {
 	return err
 }
 
+// LearningBoundary freezes a review at the first ID outside its backlog.
+func (s *Store) LearningBoundary(ctx context.Context) (int64, error) {
+	var before int64
+	err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(id),0)+1 FROM learning").Scan(&before)
+	return before, err
+}
+
 // LearningBatch picks one window whose pending samples reached its threshold.
 // A private chat counts completed rounds only: a round is one inbound message
 // plus the reply that followed it. A group chat counts every valid message.
-// Only completed private rounds are returned for the batch.
-func (s *Store) LearningBatch(ctx context.Context, dm, group int, partial bool, skip ...string) ([]Sample, error) {
-	args := []any{group, dm}
+// Partial reviews relax admission only, keeping the configured batch cap.
+// A nonzero before excludes later arrivals from both counting and selection.
+func (s *Store) LearningBatch(ctx context.Context, dm, group int, partial bool, before int64, skip ...string) ([]Sample, error) {
+	args := []any{group, dm, before}
 	filter := ""
 	for _, window := range skip {
 		filter += " AND window<>?"
@@ -28,11 +36,11 @@ func (s *Store) LearningBatch(ctx context.Context, dm, group int, partial bool, 
 	query := `WITH ready AS (
 SELECT window, CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold,
        sum(CASE WHEN chat LIKE '%@chatroom' THEN 1 ELSE (reply<>'') END) AS have
-FROM learning WHERE done=0` + filter + `
+FROM learning WHERE done=0 AND (?3=0 OR id<?3)` + filter + `
 GROUP BY window HAVING have>=CASE WHEN ? THEN 1 ELSE threshold END ORDER BY min(id) LIMIT 1)
 SELECT l.id,l.window,l.channel,l.account,l.chat,l.sender,l.message,l.body,l.reply
 FROM learning l JOIN ready USING(window)
-WHERE l.done=0 AND (CASE WHEN l.chat LIKE '%@chatroom' THEN 1 ELSE (l.reply<>'') END)=1
+WHERE l.done=0 AND (?3=0 OR l.id<?3) AND (CASE WHEN l.chat LIKE '%@chatroom' THEN 1 ELSE (l.reply<>'') END)=1
 ORDER BY l.id LIMIT (SELECT coalesce(max(threshold),0) FROM ready)`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
