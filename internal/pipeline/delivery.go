@@ -13,7 +13,6 @@ import (
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/logging"
 	"wechat-agent-daemon/internal/mcp"
-	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -59,6 +58,15 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	return d
 }
 
+// Keep credential protection independent of the sender's tool permissions.
+// Ordinary technical discussion (e.g. password rotation) is allowed.
+func (d *delivery) outboundText(chat, text string) string {
+	if strings.HasSuffix(chat, "@chatroom") {
+		return logging.NewSecretRegistry(d.e.cfgFn().Secrets()...).Redact(text)
+	}
+	return text
+}
+
 func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.SendResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -67,6 +75,7 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 	}
 	var res mcp.SendResult
 	var err error
+	r.Text = d.outboundText(r.ChatID, r.Text)
 	if d.group != nil && r.ChatID == d.chat {
 		res, err = d.group(ctx, r.Text)
 	} else {
@@ -190,12 +199,7 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 
 func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, admin bool) (HumanizedOutput, error) {
 	d.seal()
-	if admin && strings.HasSuffix(d.chat, "@chatroom") {
-		redacted := logging.NewSecretRegistry(d.e.cfgFn().Secrets()...).Redact(res.Text)
-		if redacted != res.Text || !memory.SafeInput(res.Text) {
-			res.Text = "结果含敏感信息，已隐藏。请通过管理员私聊查询详情。"
-		}
-	}
+	res.Text = d.outboundText(d.chat, res.Text)
 	out := Humanize(res.Text, cfg, admin, d.e.randFloat)
 	if res.StopReason != "" && res.StopReason != "end_turn" {
 		return out, errors.New("incomplete agent turn")
