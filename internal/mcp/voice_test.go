@@ -68,6 +68,8 @@ func TestVoiceDelivery(t *testing.T) {
 			g := &voiceFake{status: tc.status}
 			s := NewServer(ServerOptions{Gateway: g, State: st, Config: func() *config.Config { return cfg }})
 			b := SessionBinding{Channel: "native", ChatID: "chat", Admin: false, Capabilities: Capabilities{SendVoice: true, SendText: true}, Valid: func() bool { return !revoked.Load() }}
+			var outcomes []error
+			b.Hooks.OnDelivery = func(err error) { outcomes = append(outcomes, err) }
 			const tool = "wechat_send_voice"
 			if s.isToolPermitted(b, tool) {
 				t.Fatal("disabled")
@@ -78,6 +80,9 @@ func TestVoiceDelivery(t *testing.T) {
 			}
 			args := map[string]any{"text": tc.text}
 			res := s.executeToolCall(t.Context(), b, tool, args)
+			if tc.voices+tc.texts > 0 && (len(outcomes) != 1 || (outcomes[0] != nil) != tc.fail) {
+				t.Fatal(outcomes)
+			}
 			if res.IsError != tc.fail || int(requests.Load()) != tc.requests || g.voices != tc.voices || len(g.sentTexts) != tc.texts {
 				t.Fatal(res, requests.Load(), g.voices, g.sentTexts)
 			}

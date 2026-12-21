@@ -547,3 +547,14 @@ func TestSendTextSkipsSilenceSentinel(t *testing.T) {
 		t.Fatalf("normal text was blocked: result=%#v code=%q err=%v calls=%d", res, code, err, gw.sendTextCalls.Load())
 	}
 }
+
+func TestToolReceiptScope(t *testing.T) {
+	var results []error
+	b := SessionBinding{ChatID: "chat", Hooks: TurnHooks{OnDelivery: func(err error) { results = append(results, err) }}}
+	for _, tc := range []struct{ chat, status string }{{"other", "sent"}, {"chat", "skipped"}, {"chat", "accepted"}, {"chat", "pending"}} {
+		_ = b.checkDelivery(tc.chat, SendResult{Status: tc.status}, nil)
+	}
+	if len(results) != 2 || results[0] != nil || results[1] == nil {
+		t.Fatal(results)
+	}
+}

@@ -41,6 +41,13 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
 	}
+	hooks.OnDelivery = func(err error) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.closed {
+			d.recordDelivery(err)
+		}
+	}
 	if spec.Channel == "native" && d.ch != nil {
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
@@ -84,14 +91,19 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 	if err == nil {
 		err = res.Check()
 	}
-	if r.ChatID == d.chat {
-		if err != nil {
-			d.failed = err
-		} else {
-			d.wrote = true
-		}
+	if r.ChatID == d.chat && res.Status != "skipped" {
+		d.recordDelivery(err)
 	}
 	return res, err
+}
+
+// Caller holds d.mu. A later success cannot clear an ambiguous outcome.
+func (d *delivery) recordDelivery(err error) {
+	if err != nil {
+		d.failed = err
+	} else {
+		d.wrote = true
+	}
 }
 
 func stickerKey(r mcp.SendStickerRequest) string {
@@ -209,6 +221,7 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 	}
 	if out.Skipped && !out.Empty {
 		d.stickers = nil
+		out.Skipped = !d.wrote
 		return out, nil
 	}
 	if !d.valid() || ctx.Err() != nil || d.ch == nil {
