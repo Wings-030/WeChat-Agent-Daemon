@@ -1,16 +1,19 @@
 package prompt
 
 import (
-	"crypto/sha256"
-	"fmt"
+	"strings"
 	"testing"
 )
 
-func TestStableBaseline(t *testing.T) {
-	for i, want := range []string{"7c89b410730074e678ca4ac75dfae8de077f067313c6d95e3329d85f451f0de2", "9886dddb9ee41fe7509f543811a44e19c49b32e11dc0d66caa8e41b13df84fea"} {
-		got := fmt.Sprintf("%x", sha256.Sum256([]byte(BuildSystemPrompt(" sample ", i == 1))))
-		if got != want {
+func TestSystem(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		got := BuildSystemPrompt(Text("persona"), admin)
+		if strings.Contains(got, "Admin:") != admin || strings.Contains(got, "Public:") == admin || strings.Count(got, "wechat_send_text") != 1 {
 			t.Fatal(got)
 		}
+	}
+	got := System(" ", false, false, false)
+	if strings.HasPrefix(got, "\n") || strings.Contains(got, "voice") || strings.Contains(got, "media") {
+		t.Fatal(got)
 	}
 }

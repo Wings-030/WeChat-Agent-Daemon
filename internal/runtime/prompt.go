@@ -45,13 +45,13 @@ func BuildTurnPrompt(input PromptInput) string {
 	var sections []string
 
 	if mem := strings.TrimSpace(input.MemoryContext); mem != "" {
-		sections = append(sections, "[Relevant long-term memory]\n"+mem)
+		sections = append(sections, "[Memory]\n"+mem)
 	}
 	if prof := strings.TrimSpace(input.AdminProfile); prof != "" {
-		sections = append(sections, "[Admin profile]\n"+prof)
+		sections = append(sections, "[Profile]\n"+prof)
 	}
 	if notes := strings.TrimSpace(input.TurnNotes); notes != "" {
-		sections = append(sections, "[Turn notes]\n"+notes)
+		sections = append(sections, notes)
 	}
 	if txt := strings.TrimSpace(input.Text); txt != "" {
 		sections = append(sections, txt)

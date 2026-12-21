@@ -21,7 +21,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 		return "", e
 	}
 	defer client.Close()
-	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\n"+prompts.Text("draft"))
+	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\n"+prompts.Text("proactive")+"\n"+prompts.Text("draft"))
 	if e != nil {
 		return "", e
 	}

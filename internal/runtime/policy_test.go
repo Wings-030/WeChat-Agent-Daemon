@@ -198,7 +198,7 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 
 func TestPromptHelpersOmitEmptySections(t *testing.T) {
 	sys := BuildSystemPrompt("你是测试助手", false)
-	if !strings.Contains(sys, "memory_search") || !strings.Contains(sys, "[SKIP]") {
+	if !strings.Contains(sys, "scoped memory_*") || !strings.Contains(sys, "[SKIP]") {
 		t.Fatalf("unexpected system prompt: %s", sys)
 	}
 
@@ -221,7 +221,7 @@ func TestPromptHelpersOmitEmptySections(t *testing.T) {
 		MemoryContext: "- [global/fact] likes tea",
 		Text:          "reply",
 	})
-	if !strings.Contains(fullTurn, "reply") || !strings.Contains(fullTurn, "[Relevant long-term memory]") {
+	if !strings.Contains(fullTurn, "reply") || !strings.Contains(fullTurn, "[Memory]") {
 		t.Fatalf("expected both context headers, got %q", fullTurn)
 	}
 }

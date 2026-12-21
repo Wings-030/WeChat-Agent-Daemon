@@ -327,7 +327,7 @@ func TestAgySendsAudioPromptBlock(t *testing.T) {
 	}
 	audio := []byte("RIFFfakewav")
 	res, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{
-		Text:  "[语音消息（2秒）]",
+		Text:  "[Voice（2秒）]",
 		Audio: []runtime.AudioInput{{MimeType: "audio/wav", Data: audio}},
 	}, nil)
 	if err != nil {
@@ -375,7 +375,7 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(res.Text, "[Updated system prompt]") || strings.Contains(res.Text, "persona") ||
+	if strings.Contains(res.Text, "[System update]") || strings.Contains(res.Text, "persona") ||
 		!strings.Contains(res.Text, "loaded=true") || !strings.Contains(res.Text, "text=two") {
 		t.Fatalf("unchanged prompt should not be re-injected on load: %+v", res)
 	}
@@ -385,7 +385,7 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Text, "[Updated system prompt]") || !strings.Contains(res.Text, "fresh persona") {
+	if !strings.Contains(res.Text, "[System update]") || !strings.Contains(res.Text, "fresh persona") {
 		t.Fatalf("changed prompt must be injected once: %+v", res)
 	}
 	_ = a2.Close()
@@ -395,7 +395,7 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(res.Text, "[Updated system prompt]") || strings.Contains(res.Text, "fresh persona") ||
+	if strings.Contains(res.Text, "[System update]") || strings.Contains(res.Text, "fresh persona") ||
 		!strings.Contains(res.Text, "loaded=true") || !strings.Contains(res.Text, "text=four") {
 		t.Fatalf("persisted prompt hash should skip injection after reload: %+v", res)
 	}
@@ -420,7 +420,7 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Text, "[Updated system prompt]") || !strings.Contains(res.Text, "fresh persona") {
+	if !strings.Contains(res.Text, "[System update]") || !strings.Contains(res.Text, "fresh persona") {
 		t.Fatalf("pre-migration session must receive prompt once: %+v", res)
 	}
 	_ = a4.Close()
@@ -511,7 +511,7 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	if len(previousKeys) != 3 || previousKeys[0] != "" || previousKeys[1] != "test-key" || previousKeys[2] != "" || releases != 3 {
 		t.Fatalf("incorrect MCP lifecycle: %v, releases=%d", previousKeys, releases)
 	}
-	if strings.Contains(res3.Text, spec.SystemPrompt) || strings.Contains(res3.Text, "[Updated system prompt]") ||
+	if strings.Contains(res3.Text, spec.SystemPrompt) || strings.Contains(res3.Text, "[System update]") ||
 		!strings.Contains(res3.Text, "text=resumed") || !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
 		t.Fatalf("expected session/load recovery, got %+v", res3)
 	}

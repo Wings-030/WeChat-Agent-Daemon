@@ -274,7 +274,7 @@ func TestDebounceCoalescingRecallDedupeAndVoiceAudio(t *testing.T) {
 		t.Fatalf("expected 1 coalesced turn, got %d", len(turns))
 	}
 	gotText := turns[0].Text
-	if !strings.Contains(gotText, "第一条") || !strings.Contains(gotText, "[语音消息（5秒）]") {
+	if !strings.Contains(gotText, "第一条") || !strings.Contains(gotText, "[Voice 5s]") {
 		t.Fatalf("expected ordered text + voice placeholder, got %q", gotText)
 	}
 	if len(turns[0].Audio) != 1 || turns[0].Audio[0].MimeType != "audio/wav" || string(turns[0].Audio[0].Data) != "wav" {
@@ -329,14 +329,14 @@ func TestStickerMessageTriggersAdminReplyAndLogs(t *testing.T) {
 		t.Fatal("sticker message did not trigger a reply turn")
 	}
 	turns := rt.Turns()
-	if len(turns) != 1 || !strings.Contains(turns[0].Text, "[表情包]") {
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "[Sticker]") {
 		t.Fatalf("expected sticker placeholder in prompt, got %+v", turns)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		logs, err := st.ListRecentChatLogs(ctx, "native", "owner", 10)
 		if err == nil && len(logs) >= 2 {
-			if logs[len(logs)-1].Content != "[表情包]" && logs[len(logs)-2].Content != "[表情包]" {
+			if logs[len(logs)-1].Content != "[Sticker]" && logs[len(logs)-2].Content != "[Sticker]" {
 				t.Fatalf("sticker placeholder missing from chat logs: %+v", logs)
 			}
 			break
