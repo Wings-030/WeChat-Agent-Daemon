@@ -572,7 +572,7 @@
       tag.textContent = n.id === "person:owner" ? "管理员主星" : "联系人主星";
       tag.classList.add("is-person");
     } else if (n.kind === "topic") {
-      tag.textContent = "主题星核";
+      tag.textContent = "主题星团";
       tag.classList.add("is-topic");
     } else if (n.level === 0) {
       tag.textContent = "L0 · 全局规则";
@@ -820,6 +820,7 @@
     $("star-inspector").hidden = true;
     $("star-empty").hidden = true;
     $("star-search-meta").hidden = true;
+    expandGraph(false);
     if (starGraph) starGraph.setVisible(false);
     for (const id of ["memory-list", "owner-pairs", "memory-owner", "memory-status", "memory-preview", "memory-error"]) $(id).replaceChildren();
     for (const id of ["memory-scope", "memory-pending", "memory-resets"]) $(id).textContent = "—";
@@ -898,6 +899,7 @@
       if (!count) $("star-empty").textContent = "当前范围内暂无记忆星点，新增一条私密记忆试试吧。";
       if (g) {
         g.setData(graph, true);
+        runStarSearch(false);
         if (g.selectedId) g.selectNode(g.selectedId, false);
         else $("star-inspector").hidden = true;
       }
@@ -937,6 +939,21 @@
   $("star-zoom-in").onclick = () => ensureStarGraph()?.zoomBy(1.25);
   $("star-zoom-out").onclick = () => ensureStarGraph()?.zoomBy(0.8);
   $("star-fit").onclick = () => ensureStarGraph()?.fitToView(true);
+  const stage = $("star-canvas").parentElement;
+  const expand = $("star-fullscreen");
+  function expandGraph(open) {
+    stage.classList.toggle("expanded", open);
+    expand.setAttribute("aria-pressed", String(open));
+    expand.title = open ? "退出全屏 (Esc)" : "全屏星图";
+    expand.setAttribute("aria-label", expand.title);
+    expand.textContent = open ? "×" : "⛶";
+  }
+  expand.onclick = () => expandGraph(!stage.classList.contains("expanded"));
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && stage.classList.contains("expanded") && !document.querySelector("dialog[open]")) {
+      expandGraph(false);
+    }
+  });
   $("star-relayout").onclick = () => ensureStarGraph()?.relayout();
   const runStarSearch = (focus) => {
     const g = ensureStarGraph();

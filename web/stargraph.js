@@ -1,13 +1,69 @@
 (() => {
   const TAU = Math.PI * 2;
-  const CLUSTER_PALETTE = [
-    { hue: 204, rgb: "56, 189, 248" },  // sapphire
-    { hue: 160, rgb: "52, 211, 153" },  // aurora emerald
-    { hue: 264, rgb: "167, 139, 250" }, // amethyst
-    { hue: 38,  rgb: "251, 191, 36" },  // warm gold
-    { hue: 332, rgb: "244, 114, 182" }, // rose nebula
-    { hue: 188, rgb: "34, 211, 238" },  // cyan starlight
-  ];
+  const TEMPERATURES = ["209,221,241", "126,218,203", "117,198,248", "255,164,109", "186,159,246"];
+
+  // A compact saturated centre with a Gaussian shoulder and faint, extended
+  // scattering wings. Only the brightest sources resolve diffraction lines.
+  function stellarTexture(rgb, rays) {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 192;
+    const c = tile.getContext("2d");
+    const pixels = c.createImageData(tile.width, tile.height);
+    const tint = rgb.split(",").map(Number);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const x = (i / 4) % 192 - 95.5;
+      const y = Math.floor(i / 768) - 95.5;
+      const r2 = x * x + y * y;
+      const core = 440 * Math.exp(-r2 / 43);
+      const halo = 1.12 / Math.pow(1 + r2 / 112, 1.32);
+      const line = rays ? 92 * Math.exp(-Math.min(x * x, y * y) / 2.6 - r2 / 1670) : 0;
+      const falloff = Math.max(0, 1 - r2 / 9216);
+      for (let j = 0; j < 3; j++) pixels.data[i + j] = (core + line + tint[j] * halo) * falloff;
+      pixels.data[i + 3] = 255;
+    }
+    c.putImageData(pixels, 0, 0);
+    return tile;
+  }
+
+  // Layer seeded, progressively finer noise into a wispy band of dust.
+  function dustTexture() {
+    const tile = document.createElement("canvas");
+    tile.width = 768;
+    tile.height = 432;
+    const c = tile.getContext("2d");
+    const pixels = c.createImageData(tile.width, tile.height);
+    const noise = new Float32Array(pixels.data.length / 4);
+    let seed = 917;
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const smooth = t => t * t * (3 - 2 * t);
+    for (let step = 64; step >= 1; step /= 2) {
+      const stride = Math.ceil(tile.width / step) + 1;
+      const grid = Float32Array.from({length: stride * (Math.ceil(tile.height / step) + 1)}, random);
+      for (let y = 0; y < tile.height; y++) {
+        const v = smooth(y % step / step);
+        for (let x = 0; x < tile.width; x++) {
+          const u = smooth(x % step / step);
+          const i = Math.floor(y / step) * stride + Math.floor(x / step);
+          const a = grid[i] * (1 - u) + grid[i + 1] * u;
+          const b = grid[i + stride] * (1 - u) + grid[i + stride + 1] * u;
+          noise[y * tile.width + x] += (a * (1 - v) + b * v - .5) * Math.pow(step / 64, .45);
+        }
+      }
+    }
+    noise.forEach((value, i) => {
+      const x = i % tile.width / tile.width - .5;
+      const y = Math.floor(i / tile.width) / tile.height - .5;
+      const d = y + .55 * x + .09 * Math.sin(8 * x) + .11 * value;
+      const density = Math.exp(-d * d * 24 - x * x * 4) * Math.pow(Math.max(0, .74 + value), 2);
+      const violet = .5 + .5 * Math.sin(x * 10 + y * 6 + value);
+      pixels.data[4 * i] = 6 + density * (7 + violet * 20);
+      pixels.data[4 * i + 1] = 10 + density * (21 - violet * 9);
+      pixels.data[4 * i + 2] = 23 + density * 40;
+      pixels.data[4 * i + 3] = 255;
+    });
+    c.putImageData(pixels, 0, 0);
+    return tile;
+  }
 
   function hashStr(str) {
     let h = 2166136261 >>> 0;
@@ -54,7 +110,11 @@
       this.height = 560;
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-      this.bgStars = this._createBgStars(150);
+      this.bgStars = this._createBgStars(1800);
+      this.textures = new Map();
+      this.aspect = 1;
+      this.fitted = true;
+      this.fading = [];
       this.energy = 0;
       this.raf = 0;
       this.time = 0;
@@ -78,11 +138,11 @@
         stars.push({
           x: rand(),
           y: rand(),
-          r: 0.45 + rand() * 1.35,
+          r: 0.3 + Math.pow(rand(), 5) * 1.05,
           depth: 0.08 + rand() * 0.22,
           phase: rand() * TAU,
           speed: 0.35 + rand() * 1.1,
-          baseAlpha: 0.16 + rand() * 0.55,
+          baseAlpha: 0.18 + rand() * 0.61,
           tint: tints[Math.floor(rand() * tints.length)],
         });
       }
@@ -92,7 +152,7 @@
     resize() {
       const parent = this.canvas.parentElement;
       if (!parent) return;
-      const rect = parent.getBoundingClientRect();
+      const rect = { width: parent.clientWidth, height: parent.clientHeight };
       if (rect.width < 10 || rect.height < 10) return;
       this.width = rect.width;
       this.height = rect.height;
@@ -101,6 +161,7 @@
       this.canvas.height = Math.round(this.height * this.dpr);
       this.canvas.style.width = this.width + "px";
       this.canvas.style.height = this.height + "px";
+      if (this.fitted) this.fitToView(false);
       this._render(0);
     }
 
@@ -116,11 +177,13 @@
     }
 
     setData(graph, keepSelection = true) {
-      const prevPos = new Map(this.nodes.map(n => [n.id, { x: n.x, y: n.y }]));
+      const prevPos = this.nodeMap;
+      this.nodeMap = new Map();
+      this.hoveredId = null;
+      this.draggingNode = null;
       const prevSel = keepSelection ? this.selectedId : null;
 
       this.nodes = [];
-      this.nodeMap.clear();
       this.edges = [];
       this.adj.clear();
       this.clusters.clear();
@@ -128,7 +191,7 @@
       const rawNodes = graph?.nodes || [];
       const rawEdges = graph?.edges || [];
 
-      // Assign cluster color & radial anchor positions.
+      // Place topic and contact hubs around the owner.
       const clusterNames = [];
       for (const n of rawNodes) {
         if (n.kind === "topic" && !clusterNames.includes(n.cluster)) {
@@ -141,21 +204,8 @@
         }
       }
 
-      const ringR = Math.max(210, 150 + clusterNames.length * 24);
-      clusterNames.forEach((name, idx) => {
-        const angle = -Math.PI / 2 + (idx / Math.max(1, clusterNames.length)) * TAU;
-        const pal = CLUSTER_PALETTE[idx % CLUSTER_PALETTE.length];
-        this.clusters.set(name, {
-          name,
-          rgb: pal.rgb,
-          anchorX: Math.cos(angle) * ringR,
-          anchorY: Math.sin(angle) * ringR,
-          cx: Math.cos(angle) * ringR,
-          cy: Math.sin(angle) * ringR,
-          radius: 88,
-          count: 0,
-        });
-      });
+      for (const name of clusterNames) this.clusters.set(name, {});
+      this._placeClusters(0);
 
       // Instantiate physics nodes.
       const memberIdx = new Map();
@@ -194,6 +244,8 @@
           x, y,
           vx: 0, vy: 0,
           r: radius,
+          born: prevPos.size && !saved ? this.time : -1,
+          recalled: saved && rn.reads > saved.reads ? this.time : -2,
           deg: 0,
           phase: (hashStr(rn.id) % 628) / 100,
         };
@@ -213,25 +265,36 @@
         this.adj.get(t.id).add(s.id);
       }
 
+      // Keep only visual properties during a removal transition.
+      this.fading = [];
+      if (!this.reducedMotion && this.filterScope === "all") {
+        for (const {id, x, y, r, kind, level, pinned} of prevPos.values()) {
+          if (!this.nodeMap.has(id)) this.fading.push({x, y, r, kind, level, pinned, start: this.time});
+        }
+      }
       this.selectedId = prevSel && this.nodeMap.has(prevSel) ? prevSel : null;
       this._prewarm(prevPos.size ? 45 : 150);
       this.energy = 0.35;
       this.setSearch(this.searchQuery, false);
-      if (!prevPos.size) this.fitToView(false);
+      if (!prevPos.size || this.fitted) this.fitToView(false);
       this._startLoop();
     }
 
+    _placeClusters(rotation) {
+      // Fill the field instead of lining all contacts up on one orbit.
+      let index = 0;
+      for (const cl of this.clusters.values()) {
+        const angle = rotation + index * 2.3999632 - .4;
+        const distance = 190 * Math.sqrt(1 + ((index + Math.floor(this.clusters.size / 3)) % this.clusters.size));
+        index++;
+        cl.anchorX = Math.cos(angle) * distance;
+        cl.anchorY = Math.sin(angle) * distance;
+      }
+    }
+
     relayout() {
-      // Reset to fresh golden-angle constellation layout and re-settle smoothly.
-      const clusterNames = [...this.clusters.keys()];
-      const ringR = Math.max(210, 150 + clusterNames.length * 24);
+      this._placeClusters(Math.random() * TAU);
       const memberIdx = new Map();
-      clusterNames.forEach((name, idx) => {
-        const angle = -Math.PI / 2 + (idx / Math.max(1, clusterNames.length)) * TAU + 0.18;
-        const cl = this.clusters.get(name);
-        cl.anchorX = Math.cos(angle) * ringR;
-        cl.anchorY = Math.sin(angle) * ringR;
-      });
       for (const n of this.nodes) {
         n.vx = n.vy = 0;
         if (n.kind === "person" && n.id === "person:owner") {
@@ -258,6 +321,9 @@
 
     setFilter(scope) {
       this.filterScope = scope || "all";
+      this.hoveredId = null;
+      this.fading = [];
+      if (this.selectedId && !this._nodeVisible(this.nodeMap.get(this.selectedId))) this.selectNode(null);
       this._render(0);
     }
 
@@ -281,9 +347,12 @@
       this.selectedId = id && this.nodeMap.has(id) ? id : null;
       const node = this.selectedId ? this.nodeMap.get(this.selectedId) : null;
       if (fly && node) {
+        this.hoveredId = null;
+        this.fitted = false;
         this.targetCam.x = node.x;
-        this.targetCam.y = node.y;
-        this.targetCam.scale = Math.max(this.targetCam.scale, 1.15);
+        this.targetCam.scale = Math.max(this.targetCam.scale, 1.65);
+        const shift = this.width <= 800 ? this.height * .18 : 0;
+        this.targetCam.y = node.y + shift / this.targetCam.scale;
       }
       this.onSelect(node, node ? this._neighborsOf(node.id) : []);
       this._render(0);
@@ -315,63 +384,59 @@
     }
 
     zoomBy(factor, screenX = this.width / 2, screenY = this.height / 2) {
+      this.fitted = false;
       const before = this.screenToWorld(screenX, screenY, this.targetCam);
-      this.targetCam.scale = clamp(this.targetCam.scale * factor, 0.35, 3.2);
+      this.targetCam.scale = clamp(this.targetCam.scale * factor, 0.05, 3.2);
       const after = this.screenToWorld(screenX, screenY, this.targetCam);
       this.targetCam.x += before.x - after.x;
       this.targetCam.y += before.y - after.y;
     }
 
     fitToView(animate = true) {
-      const vis = this.nodes.filter(n => this._nodeVisible(n));
-      if (!vis.length) {
-        this.targetCam = { x: 0, y: 0, scale: 1 };
-        if (!animate) this.cam = { ...this.targetCam };
-        return;
-      }
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const n of vis) {
-        minX = Math.min(minX, n.x - 95);
-        maxX = Math.max(maxX, n.x + 95);
-        minY = Math.min(minY, n.y - 75);
-        maxY = Math.max(maxY, n.y + 75);
-      }
-      const spanX = Math.max(220, maxX - minX);
-      const spanY = Math.max(220, maxY - minY);
-      const pad = 64;
-      const scale = clamp(Math.min((this.width - pad * 2) / spanX, (this.height - pad * 2) / spanY), 0.42, 1.45);
-      this.targetCam = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale };
+      this.fitted = true;
+      this._frameNodes(this.nodes.filter(n => this._nodeVisible(n)), true);
       if (!animate) this.cam = { ...this.targetCam };
     }
 
     focusNodes(ids) {
-      const list = ids.map(id => this.nodeMap.get(id)).filter(Boolean);
-      if (!list.length) return;
-      if (list.length === 1) {
-        this.targetCam = { x: list[0].x, y: list[0].y, scale: clamp(this.targetCam.scale, 1.1, 1.65) };
+      this.fitted = false;
+      this._frameNodes(ids.map(id => this.nodeMap.get(id)).filter(Boolean), false);
+    }
+
+    _frameNodes(nodes, overview) {
+      if (!nodes.length) {
+        this.targetCam = { x: 0, y: 0, scale: 1 };
         return;
       }
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const n of list) {
-        minX = Math.min(minX, n.x - 80);
-        maxX = Math.max(maxX, n.x + 80);
-        minY = Math.min(minY, n.y - 80);
-        maxY = Math.max(maxY, n.y + 80);
-      }
-      const scale = clamp(Math.min((this.width - 140) / Math.max(180, maxX - minX), (this.height - 140) / Math.max(180, maxY - minY)), 0.55, 1.5);
-      this.targetCam = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale };
+      const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      const spanX = Math.max(100, maxX - minX), spanY = Math.max(100, maxY - minY);
+      const top = this.width < 560 ? 166 : 134;
+      const bottom = 84;
+      const w = Math.max(110, this.width - (this.width < 560 ? 78 : 188));
+      const h = Math.max(100, this.height - top - bottom);
+      // Stretch the layout, never the stars. Keep the inverse transform
+      // identical for picking, dragging and pointer-centred zoom.
+      if (overview) this.aspect = clamp(w / h * spanY / spanX, .52, 2.8);
+      const scale = Math.min(w / (spanX * this.aspect), h / spanY, overview ? 1.48 : 2.1);
+      this.targetCam = {
+        x: (minX + maxX) / 2,
+        y: (minY + maxY) / 2 - (top - bottom) / (2 * scale),
+        scale,
+      };
     }
 
     worldToScreen(wx, wy, cam = this.cam) {
       return {
-        x: (wx - cam.x) * cam.scale + this.width / 2,
+        x: (wx - cam.x) * cam.scale * this.aspect + this.width / 2,
         y: (wy - cam.y) * cam.scale + this.height / 2,
       };
     }
 
     screenToWorld(sx, sy, cam = this.cam) {
       return {
-        x: (sx - this.width / 2) / cam.scale + cam.x,
+        x: (sx - this.width / 2) / (cam.scale * this.aspect) + cam.x,
         y: (sy - this.height / 2) / cam.scale + cam.y,
       };
     }
@@ -419,8 +484,8 @@
         let ideal = 82;
         let k = 0.045;
         if (e.s.kind === "person" || e.t.kind === "person") {
-          ideal = 185;
-          k = 0.022;
+          ideal = e.s.id === "person:owner" ? 185 : 110;
+          k = e.s.id === "person:owner" ? .005 : .022;
         } else if (e.kind === "evolved" || e.kind === "derived") {
           ideal = 66;
           k = 0.06;
@@ -444,7 +509,7 @@
         } else {
           const cl = this.clusters.get(n.cluster);
           if (cl) {
-            const pull = n.kind === "topic" ? 0.026 : 0.014;
+            const pull = n.kind === "memory" ? .014 : .034;
             n.vx += (cl.anchorX - n.x) * pull * alpha;
             n.vy += (cl.anchorY - n.y) * pull * alpha;
           }
@@ -464,45 +529,18 @@
         totalSpeed += sp;
       }
 
-      // 5. Update cluster bounding circles.
-      for (const cl of this.clusters.values()) {
-        cl.cx = 0; cl.cy = 0; cl.count = 0; cl.radius = 60;
-      }
-      for (const n of nodes) {
-        if (n.id === "person:owner" || !this._nodeVisible(n)) continue;
-        const cl = this.clusters.get(n.cluster);
-        if (!cl) continue;
-        cl.cx += n.x;
-        cl.cy += n.y;
-        cl.count++;
-      }
-      for (const cl of this.clusters.values()) {
-        if (cl.count > 0) {
-          cl.cx /= cl.count;
-          cl.cy /= cl.count;
-        }
-      }
-      for (const n of nodes) {
-        if (n.id === "person:owner" || !this._nodeVisible(n)) continue;
-        const cl = this.clusters.get(n.cluster);
-        if (!cl) continue;
-        const d = Math.hypot(n.x - cl.cx, n.y - cl.cy) + n.r + 34;
-        if (d > cl.radius) cl.radius = d;
-      }
-
       return totalSpeed / Math.max(1, nCount);
     }
 
     _hitTest(sx, sy) {
-      const w = this.screenToWorld(sx, sy);
       let best = null;
       let bestDist = Infinity;
-      const pad = 10 / this.cam.scale;
       for (let i = this.nodes.length - 1; i >= 0; i--) {
         const n = this.nodes[i];
         if (!this._nodeVisible(n)) continue;
-        const d = Math.hypot(n.x - w.x, n.y - w.y);
-        const hitR = n.r + pad;
+        const p = this.worldToScreen(n.x, n.y);
+        const d = Math.hypot(p.x - sx, p.y - sy);
+        const hitR = n.r + 8;
         if (d <= hitR && d < bestDist) {
           best = n;
           bestDist = d;
@@ -554,7 +592,8 @@
           return;
         }
         if (this.panning) {
-          this.targetCam.x -= dx / this.cam.scale;
+          this.fitted = false;
+          this.targetCam.x -= dx / (this.cam.scale * this.aspect);
           this.targetCam.y -= dy / this.cam.scale;
           this.cam.x = this.targetCam.x;
           this.cam.y = this.targetCam.y;
@@ -570,10 +609,10 @@
       });
 
       const release = (e) => {
-        if (!this.pointerMoved) {
+        if (!this.pointerMoved && e.type === "pointerup") {
           const pos = getPos(e);
           const hit = this._hitTest(pos.x, pos.y);
-          if (hit) this.selectNode(hit.id, false);
+          if (hit) this.selectNode(hit.id, hit.kind === "person" || this.width <= 800);
           else if (this.selectedId) this.selectNode(null, false);
         }
         this.draggingNode = null;
@@ -581,6 +620,7 @@
         this.canvas.style.cursor = this.hoveredId ? "pointer" : "grab";
         try { this.canvas.releasePointerCapture(e.pointerId); } catch {}
       };
+      this.canvas.addEventListener("pointerleave", () => { this.hoveredId = null; });
       this.canvas.addEventListener("pointerup", release);
       this.canvas.addEventListener("pointercancel", release);
 
@@ -607,7 +647,15 @@
       let prev = performance.now();
       const frame = (now) => {
         if (!this.visible) { this.raf = 0; return; }
-        const dt = Math.min(0.05, (now - prev) / 1000);
+        // Slow the ambient sky when the camera and simulation are idle.
+        const idle = !this.draggingNode && this.energy <= .008 &&
+          Math.abs(this.cam.scale - this.targetCam.scale) < .001 &&
+          Math.hypot(this.cam.x - this.targetCam.x, this.cam.y - this.targetCam.y) < .1;
+        if (idle && now - prev < 40) {
+          this.raf = requestAnimationFrame(frame);
+          return;
+        }
+        const dt = Math.min(0.08, (now - prev) / 1000);
         prev = now;
         this.time += this.reducedMotion ? 0 : dt;
 
@@ -629,15 +677,68 @@
       this.raf = requestAnimationFrame(frame);
     }
 
-    _nodeColor(n) {
-      if (n.id === "person:owner") return { core: "#fbbf24", glow: "251, 191, 36", ring: "#fde68a" };
-      if (n.kind === "person") return { core: "#f59e0b", glow: "245, 158, 11", ring: "#fed7aa" };
-      if (n.kind === "topic") return { core: "#38bdf8", glow: "56, 189, 248", ring: "#bae6fd" };
-      if (n.level === 0) return { core: "#e2e8f0", glow: "203, 213, 225", ring: "#f8fafc" };
-      if (n.level === 1) return { core: "#34d399", glow: "52, 211, 153", ring: "#a7f3d0" };
-      if (n.level === 2) return { core: "#22d3ee", glow: "34, 211, 238", ring: "#a5f3fc" };
-      if (n.level === 3) return { core: "#fb923c", glow: "251, 146, 60", ring: "#fed7aa" };
-      return { core: "#a78bfa", glow: "167, 139, 250", ring: "#ddd6fe" }; // L4 private
+    _star(ctx, x, y, radius, color, rays, opacity) {
+      const key = color + "/" + Number(rays);
+      if (!this.textures.has(key)) this.textures.set(key, stellarTexture(color, rays));
+      ctx.globalAlpha = clamp(opacity, 0, 1);
+      ctx.drawImage(this.textures.get(key), x - radius, y - radius, radius * 2, radius * 2);
+    }
+
+    _drawSky(ctx, W, H) {
+      this.dust ||= dustTexture();
+      const dx = Math.sin(this.time * .025) * 12 - 32 * Math.tanh(this.cam.x / 450);
+      const dy = Math.sin(this.time * .04) * 7 - 20 * Math.tanh(this.cam.y / 450);
+      const dustWidth = Math.max(W + 96, H * 1.35);
+      ctx.drawImage(this.dust, dx + (W - dustWidth) / 2, dy - 32, dustWidth, H + 64);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const count = Math.min(this.bgStars.length, Math.round(W * H / 410));
+      for (let i = 0; i < count; i++) {
+        const s = this.bgStars[i];
+        const px = ((s.x * W - this.cam.x * s.depth) % W + W) % W;
+        const py = ((s.y * H - this.cam.y * s.depth) % H + H) % H;
+        const alpha = s.baseAlpha * (.78 + .22 * Math.sin(this.time * s.speed + s.phase));
+        if (s.r > 1.16) {
+          this._star(ctx, px, py, 8, s.tint, 0, alpha * .74);
+        } else {
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = "#d7e5ff";
+          ctx.fillRect(px, py, s.r * 1.4, s.r * 1.4);
+        }
+      }
+      ctx.restore();
+    }
+
+    _drawStar(ctx, n, p, emphasis, alpha) {
+      const person = n.kind === "person", topic = n.kind === "topic";
+      const color = person ? "255,202,146" : topic ? "123,178,255" : TEMPERATURES[n.level];
+      const phase = n.phase || 0;
+      const flicker = 1 + .042 * Math.sin(this.time * (1 + phase * .14) + phase)
+        + .021 * Math.sin(this.time * 2.31 - phase);
+      const size = n.r * clamp(Math.sqrt(this.cam.scale), .45, 1.18) * flicker;
+      const rays = Boolean(n.pinned || n.id === "person:owner" || emphasis || (person && n.deg > 4));
+      const magnitude = .88 + .15 * Math.sin(phase * 9) + Math.min(.24, (n.deg || 0) * .028);
+      const extent = person ? 3.45 : topic ? 3 : n.pinned ? 3.8 : 2.85;
+      const radius = Math.max(person ? 15 : 10, size * extent * magnitude) * (emphasis ? 1.2 : 1);
+      if (topic) {
+        // A tight spray of unresolved companion stars distinguishes a topic.
+        for (let i = 1; i <= 11; i++) {
+          const a = i * 2.4 + phase;
+          const d = Math.sqrt(i) * radius * .16;
+          this._star(ctx, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d * .74,
+            4 + i % 5, color, 0, alpha * (.29 + i % 4 * .13));
+        }
+      }
+      this._star(ctx, p.x, p.y, radius, color, rays, alpha);
+      if (n.disputed || n.id === this.selectedId || this.matchSet.has(n.id)) {
+        ctx.strokeStyle = n.disputed ? "#ff819d" : n.id === this.selectedId ? "#fff" : "#83d7ff";
+        ctx.lineWidth = 1.3;
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, size + 8, i * TAU / 4 + .49, i * TAU / 4 + 1.08);
+          ctx.stroke();
+        }
+      }
     }
 
     _render() {
@@ -645,47 +746,10 @@
       const W = this.width, H = this.height;
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
-
-      // 1. Deep midnight astronomical sky backdrop.
-      const sky = ctx.createRadialGradient(W * 0.52, H * 0.44, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.82);
-      sky.addColorStop(0, "#101930");
-      sky.addColorStop(0.55, "#090e1c");
-      sky.addColorStop(1, "#05070f");
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, W, H);
-
-      // Ambient cosmic dust clouds (soft parallax).
-      const nebulae = [
-        { wx: -260, wy: -140, r: 320, col: "56, 189, 248", a: 0.06 },
-        { wx: 280,  wy: -110, r: 340, col: "139, 92, 246", a: 0.065 },
-        { wx: 60,   wy: 220,  r: 300, col: "16, 185, 129", a: 0.05 },
-      ];
-      for (const nb of nebulae) {
-        const sx = W / 2 + (nb.wx - this.cam.x * 0.35) * Math.min(1.2, this.cam.scale);
-        const sy = H / 2 + (nb.wy - this.cam.y * 0.35) * Math.min(1.2, this.cam.scale);
-        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, nb.r);
-        g.addColorStop(0, `rgba(${nb.col}, ${nb.a})`);
-        g.addColorStop(1, `rgba(${nb.col}, 0)`);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
-      }
-
-      // 2. Subtle astronomical dot grid (aligned to world space).
-      this._drawDotGrid(ctx, W, H);
-
-      // 3. Twinkling background micro-stars with gentle parallax.
-      for (const s of this.bgStars) {
-        const px = ((s.x * W - this.cam.x * s.depth) % W + W) % W;
-        const py = ((s.y * H - this.cam.y * s.depth) % H + H) % H;
-        const twinkle = this.reducedMotion ? 1 : (0.55 + 0.45 * Math.sin(this.time * s.speed + s.phase));
-        ctx.fillStyle = `rgba(${s.tint}, ${(s.baseAlpha * twinkle).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, s.r, 0, TAU);
-        ctx.fill();
-      }
+      this._drawSky(ctx, W, H);
 
       // Focus / dimming state.
-      const focusId = this.hoveredId || this.selectedId;
+      const focusId = this.hoveredId || (this.searchQuery ? null : this.selectedId);
       const focusNeighbors = focusId ? (this.adj.get(focusId) || new Set()) : null;
       const hasSearch = Boolean(this.searchQuery);
       const isHighlighted = (id) => {
@@ -694,55 +758,32 @@
         return true;
       };
 
-      // 4. Constellation cluster halos & dashed orbit circles.
-      for (const cl of this.clusters.values()) {
-        if (cl.count < 1) continue;
-        const p = this.worldToScreen(cl.cx, cl.cy);
-        const r = cl.radius * this.cam.scale;
-        if (p.x + r < -40 || p.x - r > W + 40 || p.y + r < -40 || p.y - r > H + 40) continue;
-
-        const dim = focusId && this.nodeMap.get(focusId)?.cluster !== cl.name ? 0.35 : 1;
-        const aura = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, r);
-        aura.addColorStop(0, `rgba(${cl.rgb}, ${(0.075 * dim).toFixed(3)})`);
-        aura.addColorStop(0.75, `rgba(${cl.rgb}, ${(0.028 * dim).toFixed(3)})`);
-        aura.addColorStop(1, `rgba(${cl.rgb}, 0)`);
-        ctx.fillStyle = aura;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, TAU);
-        ctx.fill();
-
-        ctx.save();
-        ctx.setLineDash([4, 6]);
-        ctx.strokeStyle = `rgba(${cl.rgb}, ${(0.22 * dim).toFixed(3)})`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, TAU);
-        ctx.stroke();
-        ctx.restore();
-
-        // Cluster header badge at top of circle.
-        if (r > 34) {
-          ctx.save();
-          ctx.font = `600 11px Inter, "PingFang SC", "Microsoft YaHei", sans-serif`;
-          ctx.fillStyle = `rgba(${cl.rgb}, ${(0.72 * dim).toFixed(3)})`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText("✦ " + cl.name, p.x, p.y - r - 6);
-          ctx.restore();
-        }
+      const visibleNodes = this.nodes.filter(n => this._nodeVisible(n));
+      const positions = new Map(visibleNodes.map(n => [n.id, this.worldToScreen(n.x, n.y)]));
+      // Diffuse light traces the density of visible memories only.
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const density = clamp(26 / visibleNodes.length, .12, 1);
+      for (const n of visibleNodes) {
+        if (n.kind === "memory") continue;
+        const p = positions.get(n.id);
+        const radius = clamp(105 + Math.sqrt(n.deg) * 45, 110, 320) * Math.min(1, this.cam.scale);
+        this._star(ctx, p.x, p.y, radius, n.kind === "person" ? "211,127,80" : "69,112,234",
+          0, (isHighlighted(n.id) ? .12 : .035) * density);
       }
+      ctx.restore();
 
       // 5. Constellation silk edges.
       for (const e of this.edges) {
-        if (!this._nodeVisible(e.s) || !this._nodeVisible(e.t)) continue;
-        const ps = this.worldToScreen(e.s.x, e.s.y);
-        const pt = this.worldToScreen(e.t.x, e.t.y);
-        const active = focusId
+        const ps = positions.get(e.s.id), pt = positions.get(e.t.id);
+        if (!ps || !pt) continue;
+        const recalled = !this.reducedMotion && this.time - Math.max(e.s.recalled, e.t.recalled) < 1.8;
+        const active = recalled || (focusId
           ? (e.s.id === focusId || e.t.id === focusId)
           : hasSearch
             ? (this.matchSet.has(e.s.id) && this.matchSet.has(e.t.id))
-            : false;
-        const alpha = focusId ? (active ? 0.85 : 0.07) : hasSearch ? (active ? 0.72 : 0.1) : (e.kind === "related" ? 0.24 : 0.34);
+            : false);
+        const alpha = recalled ? .8 : focusId ? (active ? 0.85 : 0.07) : hasSearch ? (active ? 0.72 : 0.1) : (e.kind === "related" ? 0.12 : 0.19);
 
         const mx = (ps.x + pt.x) / 2;
         const my = (ps.y + pt.y) / 2;
@@ -765,8 +806,8 @@
           ctx.strokeStyle = `rgba(125, 211, 252, ${alpha})`;
           ctx.lineWidth = active ? 1.5 : 1;
         } else {
-          ctx.strokeStyle = `rgba(148, 163, 184, ${alpha})`;
-          ctx.lineWidth = active ? 1.5 : 0.95;
+          ctx.strokeStyle = `rgba(175, 205, 248, ${alpha})`;
+          ctx.lineWidth = active ? 1.2 : 0.76;
         }
         ctx.beginPath();
         ctx.moveTo(ps.x, ps.y);
@@ -774,15 +815,6 @@
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Midpoint starlight bead (like image 1!).
-        const bx = 0.25 * ps.x + 0.5 * cx + 0.25 * pt.x;
-        const by = 0.25 * ps.y + 0.5 * cy + 0.25 * pt.y;
-        ctx.fillStyle = `rgba(226, 232, 240, ${(alpha * 0.75).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(bx, by, active ? 2 : 1.25, 0, TAU);
-        ctx.fill();
-
-        // Traveling starlight pulse along active edges!
         if (active && !this.reducedMotion) {
           const t = (this.time * 0.55 + (e.s.phase % 1)) % 1;
           const it = 1 - t;
@@ -799,126 +831,23 @@
         ctx.restore();
       }
 
-      // 6. Luminous star nodes.
-      const visibleNodes = this.nodes.filter(n => this._nodeVisible(n));
-      for (const n of visibleNodes) {
-        const p = this.worldToScreen(n.x, n.y);
-        const r = n.r * clamp(this.cam.scale, 0.72, 1.38);
-        if (p.x + r * 4 < 0 || p.x - r * 4 > W || p.y + r * 4 < 0 || p.y - r * 4 > H) continue;
-
-        const col = this._nodeColor(n);
-        const hi = isHighlighted(n.id);
-        const isFocus = n.id === focusId || n.id === this.selectedId;
-        const isMatch = hasSearch && this.matchSet.has(n.id);
-        const baseAlpha = n.superseded ? 0.45 : 1;
-        const alpha = hi ? baseAlpha : baseAlpha * 0.18;
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        // Soft stellar corona.
-        const pulse = this.reducedMotion ? 1 : (0.9 + 0.1 * Math.sin(this.time * 1.9 + n.phase));
-        const glowR = r * (isFocus || isMatch ? 3.8 : n.kind === "person" ? 3.3 : 2.4) * pulse;
-        const corona = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, glowR);
-        corona.addColorStop(0, `rgba(${col.glow}, ${isFocus ? 0.62 : 0.36})`);
-        corona.addColorStop(0.5, `rgba(${col.glow}, ${isFocus ? 0.22 : 0.1})`);
-        corona.addColorStop(1, `rgba(${col.glow}, 0)`);
-        ctx.fillStyle = corona;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, glowR, 0, TAU);
-        ctx.fill();
-
-        // Pinned golden orbit ring.
-        if (n.pinned) {
-          ctx.save();
-          ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 5, 0, TAU);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Disputed warning halo.
-        if (n.disputed) {
-          ctx.strokeStyle = "rgba(251, 113, 133, 0.85)";
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 4.5, 0, TAU);
-          ctx.stroke();
-        }
-
-        // Selection or search ring.
-        if (n.id === this.selectedId || isMatch) {
-          ctx.strokeStyle = n.id === this.selectedId ? "#ffffff" : "#38bdf8";
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r + 6.5, 0, TAU);
-          ctx.stroke();
-        }
-
-        // Node body shape by kind.
-        if (n.kind === "person") {
-          // 4-point diffraction star flare behind warm gold star.
-          ctx.strokeStyle = "rgba(254, 243, 199, 0.55)";
-          ctx.lineWidth = 1.2;
-          const spike = r * 1.95;
-          ctx.beginPath();
-          ctx.moveTo(p.x - spike, p.y); ctx.lineTo(p.x + spike, p.y);
-          ctx.moveTo(p.x, p.y - spike); ctx.lineTo(p.x, p.y + spike);
-          ctx.stroke();
-
-          ctx.fillStyle = col.core;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, TAU);
-          ctx.fill();
-          ctx.fillStyle = "#fffbeb";
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r * 0.42, 0, TAU);
-          ctx.fill();
-        } else if (n.kind === "topic") {
-          // Crisp diamond beacon.
-          ctx.fillStyle = col.core;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y - r);
-          ctx.lineTo(p.x + r, p.y);
-          ctx.lineTo(p.x, p.y + r);
-          ctx.lineTo(p.x - r, p.y);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = col.ring;
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
-        } else {
-          // Luminous circular star with bright specular center.
-          ctx.fillStyle = col.core;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, TAU);
-          ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.72)";
-          ctx.beginPath();
-          ctx.arc(p.x - r * 0.22, p.y - r * 0.22, r * 0.34, 0, TAU);
-          ctx.fill();
-        }
-        ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      this.fading = this.fading.filter(n => this.time - n.start < .65);
+      for (const n of this.fading) {
+        this._drawStar(ctx, n, this.worldToScreen(n.x, n.y), false, 1 - (this.time - n.start) / .65);
       }
-
-      // 7. Priority-ordered anti-overlap labels.
+      for (const n of visibleNodes) {
+        const p = positions.get(n.id);
+        if (p.x < -128 || p.x > W + 128 || p.y < -128 || p.y > H + 128) continue;
+        const emphasis = n.id === focusId || this.matchSet.has(n.id) ||
+          (!this.reducedMotion && this.time - n.recalled < 1.8);
+        const fade = this.reducedMotion ? 1 : Math.min(1, (this.time - n.born) / .72);
+        this._drawStar(ctx, n, p, emphasis, fade * (isHighlighted(n.id) ? 1 : .23) * (n.superseded ? .5 : 1));
+      }
+      ctx.restore();
       this._drawLabels(ctx, visibleNodes, focusId, focusNeighbors, hasSearch, W, H);
       ctx.restore();
-    }
-
-    _drawDotGrid(ctx, W, H) {
-      const step = clamp(44 * this.cam.scale, 24, 96);
-      const ox = ((W / 2 - this.cam.x * this.cam.scale) % step + step) % step;
-      const oy = ((H / 2 - this.cam.y * this.cam.scale) % step + step) % step;
-      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
-      for (let x = ox; x < W; x += step) {
-        for (let y = oy; y < H; y += step) {
-          ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
-        }
-      }
     }
 
     _drawLabels(ctx, nodes, focusId, focusNeighbors, hasSearch, W, H) {
@@ -928,6 +857,7 @@
         else if (n.id === this.hoveredId) prio = 950;
         else if (hasSearch && this.matchSet.has(n.id)) prio = 880;
         else if (focusId && focusNeighbors?.has(n.id)) prio = 800;
+        else if (n.id === "person:owner") prio = 780;
         else if (n.kind === "person") prio = 720;
         else if (n.kind === "topic") prio = 640;
         else if (n.pinned) prio = 520;
@@ -935,7 +865,10 @@
         return { n, prio };
       }).sort((a, b) => b.prio - a.prio);
 
-      const placed = [];
+      const placed = nodes.map(n => {
+        const {x, y} = this.worldToScreen(n.x, n.y);
+        return {x1: x - 10, y1: y - 10, x2: x + 10, y2: y + 10};
+      });
       const overlaps = (box) => placed.some(b =>
         !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
       );
@@ -947,44 +880,38 @@
             ? this.matchSet.has(n.id)
             : true;
         if (!hi && prio < 700) continue;
-        if (n.kind === "memory" && this.cam.scale < 0.58 && prio < 520) continue;
+        if (prio < 800 && this.cam.scale < .55 && n.id !== "person:owner" && n.deg < 3) continue;
+        if (n.kind === "memory" && this.cam.scale < 1.6 && prio < 800) continue;
 
         const p = this.worldToScreen(n.x, n.y);
         if (p.x < -80 || p.x > W + 80 || p.y < -30 || p.y > H + 30) continue;
 
         const isMajor = n.kind === "person" || n.kind === "topic" || n.id === focusId || n.id === this.selectedId;
-        const fontSize = n.kind === "person" ? 13 : isMajor ? 12 : 11.5;
-        ctx.font = `${isMajor ? 600 : 450} ${fontSize}px Inter, "PingFang SC", "Microsoft YaHei", sans-serif`;
+        const fontSize = n.kind === "person" && W > 550 ? 13 : isMajor ? 12 : 11.5;
+        ctx.font = `${prio >= 950 ? 600 : 450} ${fontSize}px Inter, "PingFang SC", "Microsoft YaHei", sans-serif`;
         const text = n.label;
-        const tw = ctx.measureText(text).width;
-        const r = n.r * clamp(this.cam.scale, 0.72, 1.38);
-        const lx = p.x + r + 8;
-        const ly = p.y;
-        const box = { x1: lx - 4, y1: ly - fontSize * 0.75, x2: lx + tw + 6, y2: ly + fontSize * 0.75 };
-
-        if (prio < 800 && overlaps(box)) continue;
-        placed.push(box);
-
+        const tw = Math.min(ctx.measureText(text).width, W - 24);
+        const offset = n.kind === "person" ? 19 : 16;
+        const candidates = [
+          [p.x + offset, p.y - 14], [p.x - tw - offset, p.y - 14],
+          [p.x - tw / 2, p.y + offset + 7], [p.x - tw / 2, p.y - offset - 7],
+        ];
+        const boxes = candidates.map(([x, y]) => ({x1: x - 4, y1: y - 10, x2: x + tw + 4, y2: y + 10}));
+        const box = boxes.find(b => b.x1 > 0 && b.x2 < W && b.y1 > 0 && b.y2 < H && !overlaps(b));
+        if (!box && prio < 950 && n.id !== "person:owner") continue;
+        const lx = box ? box.x1 + 4 : clamp(p.x - tw / 2, 8, W - tw - 8);
+        const ly = box ? box.y1 + 10 : p.y + 25;
+        placed.push(box || {x1: lx, y1: ly - 10, x2: lx + tw, y2: ly + 10});
         ctx.save();
-        ctx.globalAlpha = hi ? (n.superseded ? 0.58 : 0.96) : 0.22;
-        if (n.id === focusId || n.id === this.selectedId || n.kind === "person") {
-          ctx.fillStyle = "rgba(8, 13, 27, 0.78)";
-          ctx.strokeStyle = n.kind === "person" ? "rgba(251, 191, 36, 0.42)" : "rgba(148, 163, 184, 0.35)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 4);
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.shadowColor = "rgba(4, 7, 15, 0.95)";
-          ctx.shadowBlur = 5;
-        }
+        ctx.globalAlpha = hi ? (n.superseded ? .58 : .96) : .24;
+        ctx.shadowColor = "#030715";
+        ctx.shadowBlur = 5;
         ctx.fillStyle = n.kind === "person" ? "#fef3c7"
           : n.kind === "topic" ? "#bae6fd"
           : isMajor ? "#ffffff" : "#e2e8f0";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(text, lx, ly);
+        ctx.fillText(text, lx, ly, tw);
         ctx.restore();
       }
     }
