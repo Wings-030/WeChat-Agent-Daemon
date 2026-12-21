@@ -28,6 +28,14 @@ func TestParseModels(t *testing.T) {
 
 // Run the test binary as a stand-in for "agy models" on every platform.
 func TestMain(m *testing.M) {
+	if path := os.Getenv("WXAGD_TEST_QUOTA"); path != "" && len(os.Args) == 3 && os.Args[1] == "usage" && os.Args[2] == "--json" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Stdout.Write(raw)
+		os.Exit(0)
+	}
 	if mode := os.Getenv("WXAGD_TEST_MODELS"); mode != "" {
 		if len(os.Args) != 2 || os.Args[1] != "models" {
 			os.Exit(2)

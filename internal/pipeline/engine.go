@@ -280,6 +280,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			spec := runtime.SessionSpec{DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: draftSystem(cfg)}
 			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
 			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
+			if errors.Is(err, runtime.ErrQuotaExceeded) {
+				return ProactiveResult{}, errors.New("模型额度不足或限流，草稿生成已暂停")
+			}
 			if err != nil || !valid() || strings.TrimSpace(text) == "" || isSkipSignal(text) {
 				return ProactiveResult{}, errors.New("草稿生成失败，没有发送消息")
 			}
@@ -705,6 +708,11 @@ func receiptIDs(batch DebouncedBatch) []int64 {
 	return ids
 }
 
+func (e *Engine) quotaBlocked(model string) bool {
+	gate, ok := e.rt.(runtime.QuotaGate)
+	return ok && gate.QuotaBlocked(model)
+}
+
 func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	ids := receiptIDs(*batch)
 	// A recalled mention must not turn its unaddressed attachments into a wake.
@@ -739,6 +747,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 				}
 			}
 		}
+	}
+	if e.quotaBlocked(cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID)) {
+		// Finalize the receipt without typing or sending a late reply.
+		e.finish(ctx, ids)
+		return
 	}
 	turnAdmin := batch.Admin
 	lines, images, audio := assembleBatchInput(*batch)
@@ -848,6 +861,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {
+		if errors.Is(err, runtime.ErrQuotaExceeded) {
+			e.finish(ctx, ids)
+			return
+		}
 		e.logger.Error("agent turn failed",
 			"channel", batch.Channel, "chat_id", batch.ChatID, "error", err)
 		return

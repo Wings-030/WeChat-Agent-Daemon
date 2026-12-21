@@ -13,9 +13,13 @@ import (
 // cite. The CLI cannot choose the destination, speaker, privacy level or
 // audience; the Go host re-validates every field before storing anything.
 func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []runtime.MemoryFact, callErr error) {
-	call := a.begin("learning", "")
-	defer func() { a.finish(call, callErr) }()
 	cfg := a.cfgFn()
+	model := cfg.Runtime.Agy.DefaultModel
+	if err := a.checkQuota(ctx, model); err != nil {
+		return nil, err
+	}
+	call := a.begin("learning", model)
+	defer func() { a.finish(call, callErr) }()
 	cwd, err := os.MkdirTemp("", "wxagd-memory-")
 	if err != nil {
 		return nil, err
@@ -33,8 +37,17 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
 	}
+	defer c.SessionClose(ctx, sid)
+	if model != "" {
+		if err := c.SessionSetModel(ctx, sid, model); err != nil {
+			return nil, err
+		}
+	}
 	raw, _ := json.Marshal(texts)
 	var b strings.Builder
+	if a.QuotaBlocked(model) {
+		return nil, errQuotaPaused
+	}
 	_, call.usage, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" {
 			b.WriteString(u.Text)
@@ -43,7 +56,6 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if err != nil {
 		return nil, err
 	}
-	_ = c.SessionClose(ctx, sid)
 	var wire []struct {
 		Index      *int     `json:"index"`
 		Kind       *string  `json:"kind"`

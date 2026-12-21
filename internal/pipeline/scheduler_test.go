@@ -118,3 +118,49 @@ func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
 		t.Fatalf("want 4 scheduled messages, got %d", len(sent))
 	}
 }
+
+type limitedRuntime struct{ stubRuntime }
+
+func (*limitedRuntime) QuotaBlocked(model string) bool { return model == "blocked" }
+
+func TestQuotaSkipsOnlySelectedScheduledModel(t *testing.T) {
+	ctx := t.Context()
+	c := config.Default()
+	c.Channels.Native.Enabled = true
+	c.Channels.Native.AccountID = "acc"
+	c.Admins.NativeIDs = []string{"alice", "bob"}
+	c.Runtime.Agy.DefaultModel = "blocked"
+	c.Runtime.Agy.ChatModels = map[string]string{"native:bob": "available"}
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	rt := &limitedRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: rt})
+	defer e.Close()
+	now := time.Now()
+	for chat, want := range map[string]string{"alice": "skipped", "bob": "completed"} {
+		target := scheduler.Target{Channel: "native", Account: "acc", Chat: chat, Owner: chat}
+		if _, err := st.CreateTask(ctx, target, "check", now.Add(time.Second).Format(time.RFC3339Nano), "", now); err != nil {
+			t.Fatal(err)
+		}
+		task, err := st.ClaimTask(ctx, now.Add(2*time.Second))
+		if err != nil || task == nil {
+			t.Fatal(err)
+		}
+		if err := e.dispatchTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := st.TaskByID(ctx, task.ID)
+		if err != nil || saved.Status != want {
+			t.Fatal(saved, err)
+		}
+	}
+	if len(rt.Turns()) != 1 || len(ch.Sent()) != 1 {
+		t.Fatal("unexpected send or model call")
+	}
+}

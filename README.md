@@ -124,6 +124,8 @@ Run the scripts from the cloned repository as the user who installed the service
 
 Built-in commands run locally. Check that replies are active and refresh the model list under Models and Services. If that fails, run `agy models` on the server as the installation user and see [Sign-in troubleshooting](docs/deployment.md#sign-in-troubleshooting).
 
+Check the selected model’s quota in the overview. If either the five-hour or weekly allowance runs out, the assistant pauses calls to that pool and checks about once a minute until quota returns. It does not switch models or replay skipped replies or scheduled messages.
+
 ### WeChat account missing from the console
 
 Check that Agent WeChat is running under the same Linux account. The default setup reads its credentials automatically. For custom directories, see [Native connection settings](docs/deployment.md#native-connection-settings).

@@ -41,7 +41,7 @@ func (e *Engine) learnLoop(c classifier) {
 		case <-e.ctx.Done():
 			return
 		case <-ticker.C:
-			if e.IsPaused() || e.slots.busy() {
+			if e.IsPaused() || e.slots.busy() || e.quotaBlocked(e.cfgFn().Runtime.Agy.DefaultModel) {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
@@ -86,7 +86,7 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 	}
 	// The single learning loop owns this map. Pending samples stay durable.
 	defer func() {
-		if err != nil && !errors.Is(err, context.Canceled) && !e.IsPaused() && e.cfgFn() == cfg {
+		if err != nil && !errors.Is(err, runtime.ErrQuotaExceeded) && !errors.Is(err, context.Canceled) && !e.IsPaused() && e.cfgFn() == cfg {
 			cooldown[batch[0].Window] = time.Now().Add(10 * time.Minute)
 		}
 	}()

@@ -666,11 +666,16 @@ func encodeMCPServers(servers []runtime.MCPServerSpec) []map[string]any {
 
 func classifyRPCError(err *rpcWireError) error {
 	lower := strings.ToLower(err.Message)
+	// Some ACP servers also use the generic -32000 code for capacity errors.
+	// Do not propagate raw upstream error text into logs or API responses.
+	if strings.Contains(lower, "quota") || strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "resource exhausted") {
+		return runtime.ErrQuotaExceeded
+	}
+	if err.Code == 429 || strings.Contains(lower, "rate limit") || strings.Contains(lower, "rate_limit") || strings.Contains(lower, "too many requests") || strings.Contains(lower, "http 429") || strings.HasPrefix(lower, "429") {
+		return fmt.Errorf("%w: %w", runtime.ErrQuotaExceeded, errRateLimit)
+	}
 	if err.Code == -32000 || strings.Contains(lower, "authentication required") || strings.Contains(lower, "not authenticated") {
 		return fmt.Errorf("%w: %s", runtime.ErrAuthRequired, err.Message)
-	}
-	if strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "exhausted") {
-		return fmt.Errorf("%w: %s", runtime.ErrQuotaExceeded, err.Message)
 	}
 	return err
 }

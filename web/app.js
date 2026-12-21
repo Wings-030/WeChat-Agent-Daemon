@@ -388,6 +388,9 @@
         row.className = "channel quota-row";
         const title = document.createElement("h3");
         title.textContent = b.Group;
+        if (m.Buckets.some(q => q.Group === b.Group && q.Remaining === 0)) {
+          title.append(node("span", " · 额度已用完，恢复后自动继续", "error"));
+        }
         row.append(title);
         groups.set(b.Group, row);
       }
@@ -405,7 +408,13 @@
       cell.append(name, pct, bar, reset);
       groups.get(b.Group).append(cell);
     }
-    $("quota-groups").replaceChildren(...groups.values());
+    const holds = (m.Holds || []).map(h => {
+      const scope = h.Group || h.Model || "CLI 默认模型";
+      const reason = h.Reason === "rate_limit" ? "触发限流" : "额度不足";
+      const when = h.Until ? new Date(h.Until).toLocaleString("zh-CN") : "";
+      return node("p", scope + " · " + reason + "，暂停调用至 " + when, "error");
+    });
+    $("quota-groups").replaceChildren(...holds, ...groups.values());
   }
 
   $("edit-scope").onclick = () => { openTab("config"); selectGroup(2); };
@@ -418,6 +427,9 @@
       $("demo-mode").hidden = !data.preview;
       const m=data.monitor||{};
       $("ai-health").textContent=!m.Sampled||m.Stale?"暂时无法确认最新额度":(m.Buckets||[]).filter(b=>b.Window==="5h").map(b=>b.Group+" · "+Math.round(b.Remaining*100)+"%").join("　") || "已获取用量 · 展开查看详情";
+      if (m.DefaultBlocked) {
+        $("ai-health").textContent = "默认模型已暂停调用 · 展开查看额度与恢复时间";
+      }
       $("health-alert").textContent = (data.alerts || []).join(" · ");
       $("health-alert").hidden = !data.alerts?.length;
       renderQuota(data.monitor || {});

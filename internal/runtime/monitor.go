@@ -16,7 +16,22 @@ type UsageBucket struct {
 	Calls, Failures, Reused, ElapsedMS                   int64
 	Reported, Input, Output, Total, CacheReports, Cached int64
 }
+
+// QuotaGate is optional. Each runtime owns its account and model grouping.
+// Callers pass the model selected for this operation.
+type QuotaGate interface {
+	QuotaBlocked(model string) bool
+}
+
+// QuotaHold describes temporary backoff after an upstream rejection.
+type QuotaHold struct {
+	Group, Model, Reason string
+	Until                int64
+}
+
 type Monitor struct {
+	DefaultBlocked                             bool
+	Holds                                      []QuotaHold
 	Usage                                      []UsageBucket
 	Sampled                                    int64
 	Stale                                      bool

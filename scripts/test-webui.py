@@ -24,6 +24,22 @@ def exercise(browser, url, width, height):
 
     expect(loc("#usage-breakdown")).to_contain_text("会话复用")
 
+    def exhausted(route):
+        response = route.fetch()
+        data = response.json()
+        data["monitor"]["DefaultBlocked"] = True
+        data["monitor"]["Buckets"][0]["Remaining"] = 0
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/overview", exhausted)
+    page.reload()
+    expect(loc("#ai-health")).to_contain_text("默认模型已暂停调用")
+    expect(loc("#quota-groups")).to_contain_text("额度已用完")
+    page.unroute("**/api/overview", exhausted)
+    page.reload()
+    expect(loc("#ai-health")).not_to_contain_text("默认模型已暂停调用")
+    expect(loc("#quota-groups")).to_contain_text("Gemini Models")
+
     def tab(name):
         if width == 390:
             page.click("#menu-toggle")
