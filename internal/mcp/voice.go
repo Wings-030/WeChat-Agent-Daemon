@@ -74,7 +74,7 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 	if res.Status == "failed" || res.Status == "cancelled" {
 		return fallback("send_failed")
 	}
-	if err = b.checkDelivery(b.ChatID, res, err); err != nil {
+	if err = b.checkDelivery(b.ChatID, "voice", text, res, err); err != nil {
 		return nil, "send_unconfirmed", err
 	}
 	return res, "", nil

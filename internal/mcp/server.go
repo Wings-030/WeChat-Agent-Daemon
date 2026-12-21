@@ -29,18 +29,23 @@ type TextSender func(context.Context, string) (SendResult, error)
 type TurnHooks struct {
 	// Report sends for this chat outside the pipeline's text and sticker paths.
 	OnDelivery func(error)
-	React      func(context.Context, Reaction) error
-	SendText   func(context.Context, SendTextRequest) (SendResult, error)
-	Queue      func(context.Context, SendStickerRequest) error
-	Text       TextSender
-	Admin      *AdminTurn
+	// OnSent records the actual destination independently of this turn's reply count.
+	OnSent   func(chat, kind, body string, res SendResult)
+	React    func(context.Context, Reaction) error
+	SendText func(context.Context, SendTextRequest) (SendResult, error)
+	Queue    func(context.Context, SendStickerRequest) error
+	Text     TextSender
+	Admin    *AdminTurn
 }
 
 // checkDelivery counts only actual sends to the turn's recipient. A queued
 // sticker, a suppressed sentinel or a send to another chat is not a reply.
-func (b SessionBinding) checkDelivery(chat string, res SendResult, err error) error {
+func (b SessionBinding) checkDelivery(chat, kind, body string, res SendResult, err error) error {
 	if err == nil {
 		err = res.Check()
+	}
+	if err == nil && res.Status != "skipped" && b.Hooks.OnSent != nil {
+		b.Hooks.OnSent(chat, kind, body, res)
 	}
 	if chat == b.ChatID && b.Hooks.OnDelivery != nil && res.Status != "skipped" {
 		b.Hooks.OnDelivery(err)
@@ -56,7 +61,7 @@ func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTex
 		return b.Hooks.SendText(ctx, req)
 	}
 	res, err := s.gateway.SendText(ctx, b.Channel, req)
-	return res, b.checkDelivery(req.ChatID, res, err)
+	return res, b.checkDelivery(req.ChatID, "text", req.Text, res, err)
 }
 
 func isSkipSentinel(s string) bool {
@@ -775,7 +780,7 @@ func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[s
 		Path:    resolved,
 		Caption: strArg(args, "caption"),
 	})
-	if err := b.checkDelivery(chatID, res, sendErr); err != nil {
+	if err := b.checkDelivery(chatID, "image", "", res, sendErr); err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
 	if original != nil {
@@ -806,7 +811,7 @@ func (s *Server) callSendFile(ctx context.Context, b SessionBinding, args map[st
 		Path:     resolved,
 		Filename: strArg(args, "filename"),
 	})
-	if err := b.checkDelivery(chatID, res, sendErr); err != nil {
+	if err := b.checkDelivery(chatID, "file", "", res, sendErr); err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
 	return res, "", nil

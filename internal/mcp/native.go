@@ -135,7 +135,7 @@ func (s *Server) callNative(ctx context.Context, b SessionBinding, name string, 
 	}
 	result, err := gw.NativeAction(ctx, req)
 	if sent, ok := result.(SendResult); ok {
-		err = b.checkDelivery(req.Chat, sent, err)
+		err = b.checkDelivery(req.Chat, strings.TrimPrefix(strings.TrimPrefix(name, "wechat_"), "send_"), "", sent, err)
 	}
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err

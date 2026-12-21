@@ -1085,7 +1085,7 @@
     quota_paused:"额度熔断中", quota_exceeded:"额度不足", rate_limit:"触发限流", auth_required:"需要重新登录",
     timeout:"超时", incomplete_turn:"模型未正常结束", empty_response:"模型未返回正文", model_skipped:"模型选择跳过",
     invalid_response:"响应格式异常", response_too_large:"响应超出长度上限", cancelled:"已取消",
-    operation_failed:"操作失败", permission_denied:"权限不足", process_exited:"模型进程退出",
+    outgoing_history_failed:"已发消息写入历史失败", history:"聊天记录", sent:"已发送", operation_failed:"操作失败", permission_denied:"权限不足", process_exited:"模型进程退出",
     not_sent:"未发送", unconfirmed:"发送结果待确认", request_permission:"工具授权", delivery:"消息投递",
     prompt:"模型生成", validate:"结果校验", quota_check:"额度检查", network_error:"网络错误"
   };

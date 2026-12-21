@@ -345,11 +345,16 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 				return ProactiveResult{}, errors.New("收件人变化或草稿已失效，请重新生成")
 			}
 			stage = "delivery"
-			if err := sendText(ctx, ch, mcp.SendTextRequest{ChatID: chatID, Text: req.Prompt}); err != nil {
+			sent, err := ch.SendText(ctx, mcp.SendTextRequest{ChatID: chatID, Text: req.Prompt})
+			if err != nil || sent.Check() != nil || sent.Status == "skipped" {
 				return ProactiveResult{}, errors.New("发送结果待确认，请先查看微信")
 			}
 			if e.store != nil {
-				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: chName, ChatID: chatID, MessageID: "manual:" + rand.Text(), SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: req.Prompt, OccurredAt: time.Now().UTC()})
+				id := sent.MessageID
+				if id == "" {
+					id = "manual:" + rand.Text()
+				}
+				e.rememberOutgoing(account, chName, chatID, id, "text", req.Prompt)
 				_ = e.store.RecordReply(ctx, chName, chatID, 0)
 			}
 			return ProactiveResult{Bubbles: []string{req.Prompt}}, nil
@@ -822,7 +827,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			e.logger.Warn("history unavailable", "error", err)
 		}
 		for _, l := range history {
-			if batch.IsGroup || (l.Direction == "outgoing" && strings.HasPrefix(l.MessageID, "manual:")) {
+			if batch.IsGroup || replayOutgoing(l) {
 				logs = append(logs, l)
 				through = l.ID
 			}
