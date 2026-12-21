@@ -17,25 +17,26 @@ type parsedCommand struct {
 	Args string
 }
 
-// parseLocalCommand checks whether an inbound event invokes a built-in P0 local command.
-// Local commands never call the Agent CLI and consume zero model quota.
-func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (parsedCommand, bool) {
-	text := strings.TrimSpace(ev.Text)
-	if text == "" {
-		return parsedCommand{}, false
-	}
-
-	// In group chats, strip a leading @mention token if present before /command.
+// A WeChat mention may contain spaces in the display name. Prefer its
+// U+2005 separator, falling back to a single whitespace-delimited name.
+func commandText(ev channel.InboundEvent) (text string, direct bool) {
+	text = strings.TrimSpace(ev.Text)
 	if ev.IsGroup && strings.HasPrefix(text, "@") {
-		if idx := strings.IndexAny(text, " \t\u2005\n"); idx > 0 {
-			rest := strings.TrimSpace(text[idx+1:])
-			if strings.HasPrefix(rest, "/") {
-				text = rest
-			}
+		idx := strings.IndexAny(text, " \t\u2005\n")
+		if sep := strings.Index(text, "\u2005"); sep > 0 && !strings.ContainsAny(text[:sep], "/\n") {
+			idx = sep
+		}
+		if idx > 1 {
+			return strings.TrimSpace(text[idx:]), ev.MentionsSelf && !ev.MentionsAll && !strings.Contains(text[1:idx], "@")
 		}
 	}
+	return text, false
+}
 
-	if !strings.HasPrefix(text, "/") {
+// Local commands never call the Agent CLI and consume zero model quota.
+func parseLocalCommand(ev channel.InboundEvent, custom ...map[string]string) (parsedCommand, bool) {
+	text, direct := commandText(ev)
+	if !strings.HasPrefix(text, "/") || ev.IsGroup && !direct {
 		return parsedCommand{}, false
 	}
 

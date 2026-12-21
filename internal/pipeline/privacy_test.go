@@ -74,27 +74,27 @@ func TestLocalForget(t *testing.T) {
 	cfg := config.Default()
 	cfg.Channels.Native.Enabled = true
 	cfg.Channels.Native.AccountID = "account"
+	cfg.Admins.NativeIDs = []string{"alice", "bob"}
 	rt := &stubRuntime{}
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Memory: m, Runtime: rt})
 	defer e.Close()
 	ev := channel.InboundEvent{Channel: "native", AccountID: "account", ChatID: "room@chatroom", IsGroup: true, SenderID: "alice"}
-	a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, true, false)
+	a := audience(cfg, ev.Channel, ev.AccountID, ev.ChatID, ev.SenderID, true, true)
 	a.Source = "one"
 	fact, err := m.Remember(ctx, a, "地点上海")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev.Text = "/forget " + fact.ID
-	cmd, ok := parseLocalCommand(ev)
-	if !ok {
-		t.Fatal("unrecognized command")
-	}
+	ev.Type = channel.EventMessage
+	ev.Kind = channel.KindText
+	ev.MentionsSelf = true
+	ev.Text = "@助手 /forget " + fact.ID
 	for _, sender := range []string{"bob", "alice"} {
 		ev.SenderID = sender
-		reply := e.executeLocalCommand(ctx, ev, false, cmd)
+		e.HandleEvent(ctx, ev)
 		blocked, err := m.Forgotten(ctx, a.Window, a.Source)
 		if err != nil || blocked != (sender == "alice") {
-			t.Fatal(sender, reply, err)
+			t.Fatal(sender, blocked, err)
 		}
 	}
 	if rt.resetCalls.Load() != 1 || len(rt.Turns()) != 0 {

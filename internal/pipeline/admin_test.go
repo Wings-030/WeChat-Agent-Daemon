@@ -97,12 +97,12 @@ func TestGroupAdminBySender(t *testing.T) {
 	if !e.IsPaused() {
 		t.Fatal("group admin cannot pause")
 	}
-	ev.Text = "/status"
+	ev.Text = "@助手 /status"
 	send()
-	if got := ch.Sent(); len(got) != 3 || !strings.Contains(got[2].Text, "状态概览") {
+	if got := ch.Sent(); len(got) != 2 || !strings.Contains(got[1].Text, "状态概览") {
 		t.Fatal(got)
 	}
-	ev.Text = "/resume"
+	ev.Text = "@助手 /resume"
 	ev.SenderID = "friend"
 	send()
 	if !e.IsPaused() {
@@ -114,7 +114,7 @@ func TestGroupAdminBySender(t *testing.T) {
 		t.Fatal("group admin cannot resume")
 	}
 	cfg.Admins.NativeIDs = nil
-	ev.Text = "/pause"
+	ev.Text = "@助手 /pause"
 	send()
 	if e.IsPaused() {
 		t.Fatal("revocation ignored")
@@ -177,5 +177,39 @@ func TestCommandHelpBySender(t *testing.T) {
 		if !strings.Contains(help, "/about") || strings.Index(help, "/hours") < strings.Index(help, "/about") || strings.Contains(help, "hidden reply") {
 			t.Fatal(help)
 		}
+	}
+}
+
+func TestGroupCommandRequiresAdminAndDirectMention(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "bot"
+	cfg.Admins.NativeIDs = []string{"owner"}
+	cfg.Pipeline.Commands = map[string]string{"/hours": "open"}
+	cfg.Pipeline.DebounceWindow = 0
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg, Runtime: rt})
+	defer e.Close()
+	for _, c := range []struct {
+		sender, text string
+		self, all    bool
+	}{
+		{"friend", "@助手 /help", true, false},
+		{"friend", "@助手 /hours", true, false},
+		{"friend", "@助手 /reset", true, false},
+		{"owner", "/reset", false, false},
+		{"owner", "/help", true, false},
+		{"owner", "@其他人 /reset", false, false},
+		{"owner", "@所有人 /reset", true, true},
+		{"owner", "@助手 /hours", true, false},
+		{"owner", "@My Bot\u2005/reset", true, false},
+	} {
+		e.HandleEvent(t.Context(), channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "bot", ChatID: "g@chatroom", SenderID: c.sender, IsGroup: true, Kind: channel.KindText, Text: c.text, MentionsSelf: c.self, MentionsAll: c.all})
+	}
+	if got := ch.Sent(); len(got) != 2 || got[0].Text != "open" || rt.resetCalls.Load() != 1 || len(rt.Turns()) != 0 {
+		t.Fatal(got, rt.resetCalls.Load(), rt.Turns())
 	}
 }

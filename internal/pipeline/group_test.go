@@ -89,13 +89,13 @@ func TestRecallFencesWarmSessionAfterRestart(t *testing.T) {
 func TestLocalShortcuts(t *testing.T) {
 	c := config.Default()
 	c.Pipeline.Commands = map[string]string{"/hours": "9–5"}
-	ev := channel.InboundEvent{Text: "@bot /hours", IsGroup: true}
+	ev := channel.InboundEvent{Text: "@bot /hours", IsGroup: true, MentionsSelf: true}
 	cmd, ok := parseLocalCommand(ev, c.Pipeline.Commands)
 	if !ok {
 		t.Fatal(cmd)
 	}
 	e := &Engine{cfgFn: func() *config.Config { return c }}
-	if got := e.executeLocalCommand(t.Context(), ev, false, cmd); got != "9–5" {
+	if got := e.executeLocalCommand(t.Context(), ev, true, cmd); got != "9–5" {
 		t.Fatal(got)
 	}
 	c.Pipeline.Commands["/reset"] = "blocked"
