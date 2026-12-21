@@ -12,7 +12,9 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []byte) (store.Sticker, error) {
+func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []byte) (result store.Sticker, callErr error) {
+	call := a.begin("sticker", model)
+	defer func() { a.finish(call, callErr) }()
 	var item store.Sticker
 	cfg := a.cfgFn()
 	cwd, e := os.MkdirTemp("", "wxagd-sticker-")
@@ -40,7 +42,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	}
 	images := []runtime.ImageInput{{MimeType: http.DetectContentType(original), Data: original}}
 	var text strings.Builder
-	_, _, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, nil, func(u SessionUpdate) {
+	_, call.usage, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
 		}

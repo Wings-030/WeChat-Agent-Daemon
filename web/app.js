@@ -300,6 +300,7 @@
     memoryQuery = "";
     overviewRequest++;
     currentOverview = null;
+    $("usage-breakdown").replaceChildren();
     $("native-account").replaceChildren();
     $("native-login-state").textContent="";
     uptimeStart = null;
@@ -369,6 +370,17 @@
     $("agy-calls").textContent = (m.Calls || 0) + " / " + (m.Failures || 0);
     $("agy-active").textContent = (m.Active || 0) + " / " + (m.Calls ? (m.ElapsedMS / m.Calls / 1000).toFixed(1) + " s" : "—");
     $("agy-tokens").textContent = m.Tokens ? m.Tokens.toLocaleString() : "—";
+    const labels = {dm:"私聊", group:"群聊", proactive:"主动发言", draft:"草稿", scheduled:"定时任务", learning:"记忆学习", sticker:"表情分析"};
+    const rows = (m.Usage || []).map(row => {
+      const panel = node("article", "", "binding");
+      panel.append(node("strong", (labels[row.Purpose] || row.Purpose) + " · " + (row.Model || "CLI 默认模型")));
+      const tokens = row.Reported ? `输入 ${row.Input} · 输出 ${row.Output} · 总计 ${row.Total}` : "暂无用量报告";
+      const cached = row.CacheReports ? ` · 缓存读取 ${row.Cached}（${row.CacheReports} 次报告）` : "";
+      panel.append(node("p", tokens + cached));
+      panel.append(node("p", `调用 ${row.Calls} · 失败 ${row.Failures} · 会话复用 ${row.Reused} · 平均 ${(row.ElapsedMS / row.Calls / 1000).toFixed(1)} s · 有用量报告 ${row.Reported} 次`, "hint"));
+      return panel;
+    });
+    $("usage-breakdown").replaceChildren(...(rows.length ? rows : [node("p","暂无调用记录","hint")]));
     const groups = new Map();
     for (const b of m.Buckets || []) {
       if (!groups.has(b.Group)) {

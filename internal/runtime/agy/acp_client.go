@@ -567,17 +567,13 @@ func (c *acpClient) dispatchSessionUpdate(rawParams json.RawMessage) {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content,omitempty"`
-			ToolCallID string `json:"toolCallId,omitempty"`
-			Name       string `json:"name,omitempty"`
-			Title      string `json:"title,omitempty"`
-			Kind       string `json:"kind,omitempty"`
-			Status     string `json:"status,omitempty"`
-			Usage      *struct {
-				InputTokens  int64 `json:"inputTokens"`
-				OutputTokens int64 `json:"outputTokens"`
-				TotalTokens  int64 `json:"totalTokens"`
-			} `json:"usage,omitempty"`
-			Meta *struct {
+			ToolCallID string             `json:"toolCallId,omitempty"`
+			Name       string             `json:"name,omitempty"`
+			Title      string             `json:"title,omitempty"`
+			Kind       string             `json:"kind,omitempty"`
+			Status     string             `json:"status,omitempty"`
+			Usage      *runtime.UsageInfo `json:"usage,omitempty"`
+			Meta       *struct {
 				Antigravity *struct {
 					TurnUsage *runtime.UsageInfo `json:"turnUsage,omitempty"`
 				} `json:"antigravity,omitempty"`
@@ -610,11 +606,7 @@ func (c *acpClient) dispatchSessionUpdate(rawParams json.RawMessage) {
 	if envelope.Update.Meta != nil && envelope.Update.Meta.Antigravity != nil && envelope.Update.Meta.Antigravity.TurnUsage != nil {
 		u.Usage = envelope.Update.Meta.Antigravity.TurnUsage
 	} else if envelope.Update.Usage != nil {
-		u.Usage = &runtime.UsageInfo{
-			InputTokens:  envelope.Update.Usage.InputTokens,
-			OutputTokens: envelope.Update.Usage.OutputTokens,
-			TotalTokens:  envelope.Update.Usage.TotalTokens,
-		}
+		u.Usage = envelope.Update.Usage
 	}
 
 	fn(u)

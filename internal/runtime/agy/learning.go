@@ -12,7 +12,9 @@ import (
 // SelectFacts returns classifier-proposed facts with the item indices they
 // cite. The CLI cannot choose the destination, speaker, privacy level or
 // audience; the Go host re-validates every field before storing anything.
-func (a *Adapter) SelectFacts(ctx context.Context, texts []string) ([]runtime.MemoryFact, error) {
+func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []runtime.MemoryFact, callErr error) {
+	call := a.begin("learning", "")
+	defer func() { a.finish(call, callErr) }()
 	cfg := a.cfgFn()
 	cwd, err := os.MkdirTemp("", "wxagd-memory-")
 	if err != nil {
@@ -33,7 +35,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) ([]runtime.Me
 	}
 	raw, _ := json.Marshal(texts)
 	var b strings.Builder
-	_, _, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
+	_, call.usage, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" {
 			b.WriteString(u.Text)
 		}

@@ -78,11 +78,15 @@ func (r *previewRuntime) Monitor() runtime.Monitor {
 		},
 		Models:       ids,
 		ModelOptions: models,
-		Calls:        142 + r.calls,
-		Failures:     3,
-		Tokens:       486250 + r.tokens,
-		ElapsedMS:    298400 + r.elapsed,
-		Active:       0,
+		Usage: []runtime.UsageBucket{
+			{Purpose: "dm", Model: ids[0], Calls: 102 + r.calls, Reported: 102 + r.calls, Reused: 83, Failures: 2, Input: 300000 + r.tokens, Output: 36250, Total: 336250 + r.tokens, ElapsedMS: 218400 + r.elapsed},
+			{Purpose: "group", Model: ids[1], Calls: 40, Reported: 40, Reused: 31, Failures: 1, Input: 130000, Output: 20000, Total: 150000, ElapsedMS: 80000},
+		},
+		Calls:     142 + r.calls,
+		Failures:  3,
+		Tokens:    486250 + r.tokens,
+		ElapsedMS: 298400 + r.elapsed,
+		Active:    0,
 	}
 }
 

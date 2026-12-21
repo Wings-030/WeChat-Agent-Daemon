@@ -1,4 +1,5 @@
 """Optional integration test. Requires Python Playwright, Chromium and Go."""
+import os
 import shutil
 import socket
 import subprocess
@@ -20,6 +21,8 @@ def exercise(browser, url, width, height):
     page.click("#login-form button")
     loc = page.locator
     expect(loc("#demo-mode")).to_be_visible()
+
+    expect(loc("#usage-breakdown")).to_contain_text("会话复用")
 
     def tab(name):
         if width == 390:
@@ -242,7 +245,7 @@ def exercise(browser, url, width, height):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        binary = Path(tmp) / "wxagd"
+        binary = Path(tmp) / ("wxagd.exe" if os.name == "nt" else "wxagd")
         subprocess.run(["go", "build", "-o", binary, "./cmd/wxagd"], check=True)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
