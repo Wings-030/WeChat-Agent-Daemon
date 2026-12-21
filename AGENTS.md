@@ -5,7 +5,7 @@
 wxagd is a modular monolith. One pure Go daemon runs the message pipeline, scheduler, local MCP server and embedded web console. It opens separate SQLite databases for operational state and long-term memory. Agent WeChat and Antigravity CLI (`agy`) run outside the daemon. Start at [main.go](cmd/wxagd/main.go) to see how the components are wired.
 
 - **Incoming chat.** The channel adapter normalizes an event into `channel.InboundEvent`. The pipeline checks admission, handles local commands, decides whether to wake, batches related messages and queues work per chat. It selects authorized history and memory and binds tools for this sender before calling `RunTurn`.
-- **Model and delivery.** The runtime formats the turn and talks to `agy` over ACP. The CLI can call local MCP tools before returning text. Follow both tool sends and final replies through delivery and the channel adapter. Record sends in the actual recipient's history, including sends to another chat.
+- **Model and delivery.** The runtime assembles the turn using prompt helpers and talks to `agy` over ACP. The CLI can call local MCP tools before returning text. Follow both tool sends and final replies through delivery and the channel adapter. Record sends in the actual recipient's history, including sends to another chat.
 - **Scheduled work.** The scheduler computes due times. The store persists and claims tasks. The pipeline rechecks current permissions and dispatches through the proactive path.
 - **Console.** Browser controls call authenticated Go handlers. Follow a setting from its form through the HTTP API to configuration validation, save/reload and the consuming component. A value that saves successfully still needs a behavioral test.
 
@@ -77,7 +77,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `internal/runtime/` — model execution contracts
 
 - `runtime.go` defines session, turn and adapter types. `monitor.go` describes model, usage and quota reporting. `policy.go` evaluates privileges and tool restrictions and records decisions.
-- `prompt.go` formats history and turn sections. `reparse_windows.go` and `reparse_other.go` provide platform-specific path checks.
+- `prompt.go` selects history rows and delegates turn formatting to `internal/prompt/`. `reparse_windows.go` and `reparse_other.go` provide platform-specific path checks.
 - `internal/runtime/claude/` and `internal/runtime/codex/` contain only placeholders. Neither implements an active runtime.
 
 #### `internal/runtime/agy/` — Antigravity CLI adapter
@@ -88,14 +88,16 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/mcp/` — model tools
 
-- `server.go` handles the local protocol, session bindings, tool exposure and dispatch. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
+- `server.go` handles the local protocol, session bindings, tool exposure and dispatch. Use `defineTool` to attach catalog descriptions to the schema. Keep names, types, required fields, capability checks and execution in MCP. Never infer permission from the catalog. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
 - `admin.go` handles privileged tools, `history.go` scopes history reads, and `schedule.go` checks and manages scheduled requests.
 - `native.go` routes Native tools. `native_send.go` builds send requests. `reaction.go` parses sticker selection requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
 
 #### `internal/prompt/` and `internal/prompt/templates/` — model wording
 
-- `builder.go` embeds templates, composes system instructions and exposes defaults. Keep built-in instructions and generated event descriptions in English `.tmpl` files under `templates/`. Use `prompt.Text` and `prompt.Join`. Preserve original messages and configured wording. Keep temporary guidance in `TurnNotes`.
-- Template names omit the `.tmpl` suffix here. `core` and `persona` set defaults. `admin`, `public`, `group_admin` and `group_public` cover roles. `history`, `memory` and `learning` cover context and fact extraction. `draft`, `proactive` and `scheduled` cover task modes. `media`, `voice`, `sticker` (analysis), `stickers` (sending), `pat`, `pat_event` and `pat_context` cover attachments and interactions.
+- `builder.go` embeds templates, composes system instructions and exposes defaults. Use `prompt.Text` and `prompt.Join` for instructions and event templates. Keep temporary guidance in `TurnNotes`. The default persona comes from the template when the config key is absent. Preserve explicit overrides, including empty strings.
+- Template names omit the `.tmpl` suffix here. `core` and `persona` set defaults. `admin`, `public`, `group_admin` and `group_public` cover roles. `history`, `memory` and `learning` cover context and fact extraction. `draft`, `proactive` and `scheduled` cover task modes. `media`, `listen`, `voice`, `sticker_request` and `sticker` (analysis), `stickers` (sending), `pat`, `pat_event` and `pat_context` cover attachments and interactions.
+- `context.go` formats turn sections, history, learning samples, chat lines, quotes and attachments. Callers select authorized data. `tools.go` owns MCP descriptions, parameter wording and model-facing failure guidance. Use `tools_test.go` and the binding tests in `internal/mcp/server_test.go` to check catalog coverage.
+- Write all built-in model instructions and descriptions in English in this package. Keep it independent of application packages. Preserve literal confirmation commands, original messages and user settings. Chinese console labels and the three editable quick-message presets stay in the frontend.
 
 #### `internal/store/` — operational SQLite database
 
