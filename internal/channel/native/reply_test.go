@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
 )
@@ -22,11 +21,14 @@ func TestBatchTarget(t *testing.T) {
 			t.Error(r.URL.Path)
 		}
 	})
-	for _, mode := range []string{"quote", "mention"} {
+	for _, mode := range []string{"quote", "mention", "plain"} {
 		req, e := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", mode, []string{"old", "new"})
-		if e != nil || (req.QuoteMessageID == "old") != (mode == "quote") || (len(req.MentionUserIDs) == 1) != (mode == "mention") {
+		if e != nil || req.ChatID != "g@chatroom" || (req.QuoteMessageID == "old") != (mode == "quote") || (len(req.MentionUserIDs) == 1) != (mode == "mention") {
 			t.Fatal(req, e)
 		}
+	}
+	if _, err := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "plain", []string{"new"}); err == nil {
+		t.Fatal("plain reply to recalled message")
 	}
 }
 
@@ -48,11 +50,15 @@ func TestPatSenderAndReply(t *testing.T) {
 	}
 	convert := func() channel.InboundEvent { return a.convertMessage(t.Context(), nativeEvent{}, m, "incoming") }
 	ev := convert()
-	if ev.Kind != channel.KindPat || !ev.MentionsSelf || ev.SenderID != "u" || !strings.Contains(ev.Text, "拍了拍你") {
+	if ev.Kind != channel.KindPat || !ev.MentionsSelf || ev.SenderID != "u" || ev.Text != "[Pat] Group member u patted you." {
 		t.Fatal(ev)
 	}
 	req, err := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "quote", []string{"pat"})
 	if err != nil || req.QuoteMessageID != "" || len(req.MentionUserIDs) != 1 || req.MentionUserIDs[0] != "u" {
+		t.Fatal(req, err)
+	}
+	req, err = a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "plain", []string{"pat"})
+	if err != nil || req.ChatID != "g@chatroom" || req.QuoteMessageID != "" || len(req.MentionUserIDs) != 0 {
 		t.Fatal(req, err)
 	}
 	m.SenderID = "someone_else"

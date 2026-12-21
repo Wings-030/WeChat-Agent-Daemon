@@ -20,6 +20,7 @@ import (
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/media"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
 	"wechat-agent-daemon/internal/store"
@@ -917,7 +918,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
 	if batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention }) {
-		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n本轮有人拍了拍你。可自行决定是否用 wechat_pat 拍回对方。")
+		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("pat"))
 	}
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {

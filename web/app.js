@@ -1901,8 +1901,7 @@
       const groupMode = field.id === "cfg-group-replies";
       const valIn = node(groupMode ? "select" : "input", "", "kv-val");
       if (groupMode) {
-        valIn.add(new Option("引用原消息","quote"));
-        valIn.add(new Option("@ 发言者","mention"));
+        for (const option of $("cfg-group-reply").options) valIn.add(new Option(option.text, option.value));
         v ||= "quote";
       } else valIn.type = "text";
       valIn.value = v;

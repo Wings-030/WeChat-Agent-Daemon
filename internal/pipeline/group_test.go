@@ -271,16 +271,16 @@ func TestGroupPatTurn(t *testing.T) {
 	rt := &stubRuntime{}
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Channels: reg, Runtime: rt})
 	defer e.Close()
-	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "a", ChatID: "g@chatroom", IsGroup: true, SenderID: "peer", SenderName: "Pat", Kind: channel.KindPat, EventID: "p1", MessageID: "p1", Text: "[拍一拍] 群友互拍", OccurredAt: time.Now()}
+	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "a", ChatID: "g@chatroom", IsGroup: true, SenderID: "peer", SenderName: "Pat", Kind: channel.KindPat, EventID: "p1", MessageID: "p1", Text: "[Pat] 群友互拍", OccurredAt: time.Now()}
 	e.HandleEvent(ctx, ev)
-	ev.EventID, ev.MessageID, ev.MentionsSelf, ev.Text = "p2", "p2", true, "[拍一拍] 群成员 peer 拍了拍你。"
+	ev.EventID, ev.MessageID, ev.MentionsSelf, ev.Text = "p2", "p2", true, "[Pat] Group member peer patted you."
 	e.HandleEvent(ctx, ev)
 	deadline := time.Now().Add(2 * time.Second)
 	for len(ch.Sent()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	turns := rt.Turns()
-	if len(turns) != 1 || !strings.Contains(turns[0].Text, "拍了拍你") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "wechat_pat") || len(ch.Sent()) != 1 {
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "Someone patted you this turn. You may use wechat_pat to pat them back.") || len(ch.Sent()) != 1 {
 		t.Fatalf("unexpected turns: %+v, sends: %d", turns, len(ch.Sent()))
 	}
 }
