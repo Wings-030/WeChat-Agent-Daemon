@@ -492,3 +492,37 @@ func TestAccountLoginAndRotation(t *testing.T) {
 	call("GET", "auth/me", "", c, 200)
 	call("POST", "auth/login", updated, nil, 200)
 }
+
+func TestProviderKeyBinding(t *testing.T) {
+	for _, service := range []string{"tts", "embedding"} {
+		for _, tc := range []struct {
+			address string
+			ok      bool
+		}{
+			{"https://API.example:443/other", true}, {"https://api.example/v1", true}, {"http://api.example", false}, {"https://new.example", false}, {"https://api.example:8443", false},
+		} {
+			old := config.Default()
+			old.Peripherals.TTS.BaseURL = "https://api.example"
+			old.Peripherals.Embedding.BaseURL = "https://api.example"
+			old.Peripherals.TTS.APIKey = "placeholder"
+			old.Peripherals.Embedding.APIKey = "placeholder"
+			next, _ := maskConfigSecrets(old)
+			var key *string
+			if service == "tts" {
+				next.Peripherals.TTS.BaseURL = tc.address
+				key = &next.Peripherals.TTS.APIKey
+			} else {
+				next.Peripherals.Embedding.BaseURL = tc.address
+				key = &next.Peripherals.Embedding.APIKey
+			}
+			err := restoreBlankSecrets(next, old)
+			if (err == nil) != tc.ok || (*key == "placeholder") != tc.ok {
+				t.Fatal(service, tc, err)
+			}
+			*key = "replacement"
+			if err := restoreBlankSecrets(next, old); err != nil || *key != "replacement" {
+				t.Fatal(service, tc, err)
+			}
+		}
+	}
+}

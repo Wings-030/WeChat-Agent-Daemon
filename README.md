@@ -22,6 +22,8 @@ WeChat Agent Daemon is a self-hosted AI assistant for WeChat on Linux. It is a d
 
 **Data and privacy.** Chat history, memories and tasks are stored locally in SQLite. The AI service receives prompts and relevant context. Optional text-to-speech and embedding services receive the content they process.
 
+When changing the TTS or embedding endpoint in the console, enter a new API key if the scheme, host or port changes. A path-only change keeps the saved key.
+
 ## Requirements
 
 Install both tools yourself before running the installer. Use the same regular Linux account for all three services.

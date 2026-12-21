@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -503,7 +504,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 400, "更换 SMTP 服务器时请重新输入授权码")
 			return
 		}
-		restoreBlankSecrets(next, current)
+		if err := restoreBlankSecrets(next, current); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
 			return
@@ -760,9 +764,32 @@ func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 	return cp, flags
 }
 
-func restoreBlankSecrets(dst, cur *config.Config) {
+// Compare effective origins even when a provider is temporarily disabled.
+func sameProvider(a, b string) bool {
+	if a == b {
+		return true
+	}
+	origin := func(raw string) string {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return ""
+		}
+		port := u.Port()
+		if port == "" {
+			port = "443"
+			if u.Scheme == "http" {
+				port = "80"
+			}
+		}
+		return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	}
+	first := origin(a)
+	return first != "" && first == origin(b)
+}
+
+func restoreBlankSecrets(dst, cur *config.Config) error {
 	if dst == nil || cur == nil {
-		return
+		return errors.New("缺少配置")
 	}
 	if strings.TrimSpace(dst.Channels.Native.Token) == "" {
 		dst.Channels.Native.Token = cur.Channels.Native.Token
@@ -777,14 +804,21 @@ func restoreBlankSecrets(dst, cur *config.Config) {
 		dst.Channels.WeixinOC.BotToken = cur.Channels.WeixinOC.BotToken
 	}
 	if strings.TrimSpace(dst.Peripherals.Embedding.APIKey) == "" {
+		if cur.Peripherals.Embedding.APIKey != "" && !sameProvider(cur.Peripherals.Embedding.BaseURL, dst.Peripherals.Embedding.BaseURL) {
+			return errors.New("Embedding 服务地址已更改，请重新输入 API Key")
+		}
 		dst.Peripherals.Embedding.APIKey = cur.Peripherals.Embedding.APIKey
 	}
 	if strings.TrimSpace(dst.Peripherals.TTS.APIKey) == "" {
+		if cur.Peripherals.TTS.APIKey != "" && !sameProvider(cur.Peripherals.TTS.BaseURL, dst.Peripherals.TTS.BaseURL) {
+			return errors.New("TTS 服务地址已更改，请重新输入 API Key")
+		}
 		dst.Peripherals.TTS.APIKey = cur.Peripherals.TTS.APIKey
 	}
 	dst.WebUI.AdminToken = cur.WebUI.AdminToken
 	dst.WebUI.AdminUsername = cur.WebUI.AdminUsername
 	dst.WebUI.AdminPasswordHash = cur.WebUI.AdminPasswordHash
+	return nil
 }
 
 func cloneConfig(src *config.Config) *config.Config {
