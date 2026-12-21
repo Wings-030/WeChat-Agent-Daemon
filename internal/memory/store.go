@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 
 	_ "modernc.org/sqlite"
 )
@@ -1166,7 +1167,7 @@ func FormatContextBlock(hits []SearchHit) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "- [%s/%s] %s", h.Memory.Scope, h.Memory.Category, h.Memory.Content)
+		b.WriteString(prompt.Fact(h.Memory.Scope, h.Memory.Category, h.Memory.Content))
 	}
 	return b.String()
 }
