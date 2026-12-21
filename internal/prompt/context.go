@@ -9,6 +9,7 @@ import (
 const (
 	Assistant              = "Assistant"
 	User                   = "User"
+	Member                 = "Member"
 	Current                = ">"
 	FollowUp               = "+"
 	Sticker                = "[Sticker]"
@@ -98,9 +99,22 @@ func ChatLine(at time.Time, name, id, mark, body string) (prefix, content string
 func ContextFormats() map[string]string {
 	return map[string]string{
 		"sections": strings.Join([]string{Text("history"), memoryHeader, profileHeader, taskHeader, scheduledHeader, updateHeader, messageHeader}, "\n"),
+		"speakers": strings.Join([]string{User, Assistant, Member}, "\n"),
 		"group":    Current + " " + FollowUp,
 		"memory":   memoryLine,
 		"quote":    strings.Join([]string{quoteOnly, quoteNamed, QuotedImage, QuotedImageUnavailable}, "\n"),
 		"media":    strings.Join([]string{Sticker, imagePath, ImageUnavailable, filePath, FileUnavailable, voiceLabel, voiceDuration, VoiceUnavailable, VoiceUnreadable, VoiceUnsupported}, "\n"),
 	}
+}
+
+// LearningSample includes assistant replies only in private exchanges.
+func LearningSample(group bool, body, reply string) string {
+	if group {
+		return HistoryLine(Member, body)
+	}
+	sample := HistoryLine(User, body)
+	if reply != "" {
+		sample += "\n" + HistoryLine(Assistant, reply)
+	}
+	return sample
 }

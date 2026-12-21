@@ -141,9 +141,6 @@ func (r *previewRuntime) RunTurn(_ context.Context, spec runtime.SessionSpec, in
 	r.mu.Unlock()
 
 	prompt := strings.TrimSpace(input.Text)
-	if _, body, ok := strings.Cut(prompt, "\n"); ok && strings.HasPrefix(prompt, "[管理员手动主动发言指令]") {
-		prompt = strings.TrimSpace(body)
-	}
 	if len([]rune(prompt)) > 36 {
 		prompt = string([]rune(prompt)[:36]) + "…"
 	}
@@ -323,11 +320,6 @@ runtime:
     gemini_dir: %s/agy-gemini
     app_data_dir: wxagd-public
     cwd: %s
-
-persona:
-  system_prompt: |
-    你是林晚星的私人微信助手，日常回复简洁自然、带一点幽默感，不使用机械客服腔。
-    面对管理员私聊时可直接执行日程、记忆整理与信息查询，并给出清晰结论。
 
 security:
   public_rate_limit_per_min: 12

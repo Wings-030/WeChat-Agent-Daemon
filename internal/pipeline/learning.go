@@ -8,6 +8,7 @@ import (
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -107,7 +108,7 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 		if err != nil {
 			return err
 		}
-		if blocked || strings.HasPrefix(strings.TrimSpace(r.Body), "更正为：") {
+		if blocked || strings.HasPrefix(strings.TrimSpace(r.Body), prompt.CorrectionPrefix) {
 			if err := e.store.CompleteSample(ctx, r.ID); err != nil {
 				return err
 			}
@@ -115,7 +116,7 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 		}
 		if _, ok := valid(r); ok {
 			eligible = true
-			texts[i] = learningText(r)
+			texts[i] = prompt.LearningSample(strings.HasSuffix(r.Chat, "@chatroom"), r.Body, r.Reply)
 		}
 	}
 	var facts []runtime.MemoryFact
@@ -186,16 +187,4 @@ func (e *Engine) recordFact(ctx context.Context, batch []store.Sample, valid fun
 			e.logger.Warn("record memory fact", "error", err)
 		}
 	}
-}
-
-// learningText presents each sample to the classifier with both sides of the
-// exchange, so derived facts can rely on the full context.
-func learningText(r store.Sample) string {
-	if strings.HasSuffix(r.Chat, "@chatroom") {
-		return "Member: " + r.Body
-	}
-	if r.Reply != "" {
-		return "User: " + r.Body + "\nAssistant: " + r.Reply
-	}
-	return "User: " + r.Body
 }
