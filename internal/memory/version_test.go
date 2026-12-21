@@ -183,3 +183,34 @@ func TestDerivedForget(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestDailyPreferenceReview(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Simulate historical evidence predating the write-time conflict check.
+	for i, item := range []struct{ person, body string }{{"a", "我喜欢红茶。"}, {"a", "我不喜欢红茶"}, {"b", "我喜欢红茶"}} {
+		a := Audience{Person: item.person, Window: "g", Group: true, Source: string(rune('a' + i)), Text: "旧记录"}
+		m, err := s.Record(ctx, a, item.body, "person", "", 0.7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.ExecContext(ctx, "UPDATE evidence SET source_text=? WHERE memory_id=?", item.body, m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err = s.FinishDailyReview(ctx, "2026-12-21"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		blocked, err := s.BlockedSource(ctx, "g", id)
+		if err != nil || blocked != (id != "c") {
+			t.Fatal(id, blocked, err)
+		}
+	}
+}

@@ -71,3 +71,58 @@ func checkPreference(ctx context.Context, tx *sql.Tx, e *Evidence, scope, conten
 	_, err = tx.ExecContext(ctx, `INSERT INTO disputes VALUES(?,?,?,?,unixepoch('subsec')*1000)`, target, e.Window, e.Source, content)
 	return target, err
 }
+
+// reviewPreferences checks historical direct statements within one audience.
+// Flag each side with its own evidence so forgetting one source cannot remove
+// another speaker's evidence or turn the opposite claim into a confirmed fact.
+func reviewPreferences(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.scope,e.person,e.window,e.source_id,m.content
+ FROM memories m JOIN evidence_primary e ON e.memory_id=m.id
+ WHERE e.kind='person' AND e.person<>'' AND e.source_id<>'' AND e.previous=''
+ AND (e.expires=0 OR e.expires>unixepoch('subsec')*1000)
+ AND trim(e.source_text)=m.content AND m.content LIKE '我%喜欢%'
+ AND NOT EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
+ AND NOT EXISTS(SELECT 1 FROM forgotten f WHERE f.window=e.window AND f.source_id=e.source_id)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type subject struct{ scope, person, window, object string }
+	type claim struct{ id, source, text string }
+	groups := map[subject][]claim{}
+	for rows.Next() {
+		var k subject
+		var c claim
+		if err = rows.Scan(&c.id, &k.scope, &k.person, &k.window, &c.source, &c.text); err != nil {
+			return err
+		}
+		parts := preference.FindStringSubmatch(c.text)
+		if parts == nil {
+			continue
+		}
+		k.object = parts[2]
+		groups[k] = append(groups[k], c)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for k, claims := range groups {
+		positive, negative := false, false
+		for _, c := range claims {
+			if strings.HasPrefix(c.text, "我喜欢") {
+				positive = true
+			} else {
+				negative = true
+			}
+		}
+		if !positive || !negative {
+			continue
+		}
+		for _, c := range claims {
+			if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO disputes(memory_id,window,source_id,claim,created_ms) VALUES(?,?,?,?,unixepoch('subsec')*1000)`, c.id, k.window, c.source, c.text); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

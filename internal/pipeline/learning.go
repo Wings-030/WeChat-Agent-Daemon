@@ -36,6 +36,7 @@ func (e *Engine) sample(ctx context.Context, ev channel.InboundEvent, reply stri
 func (e *Engine) learnLoop(c classifier) {
 	defer close(e.learnDone)
 	cooldown := make(map[string]time.Time)
+	var daily dailyReview
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -47,16 +48,7 @@ func (e *Engine) learnLoop(c classifier) {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
-			interval := time.Duration(e.cfgFn().Pipeline.IdleReview)
-			last := e.lastActivity.Load()
-			idle := interval > 0 && time.Since(time.UnixMilli(last)) >= interval
-			worked, err := e.learn(ctx, c, idle, cooldown)
-			if idle && !worked && len(cooldown) == 0 && err == nil && !e.IsPaused() && e.lastActivity.Load() == last {
-				err = e.memory.ArchiveDuplicates(ctx)
-				if err == nil {
-					e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
-				}
-			}
+			err := e.reviewTick(ctx, c, cooldown, &daily, time.Now())
 			cancel()
 			if err != nil {
 				e.logger.With("component", "learning").Warn("background memory consolidation deferred", "class", store.ErrorClass(err))
@@ -64,7 +56,60 @@ func (e *Engine) learnLoop(c classifier) {
 		}
 	}
 }
-func (e *Engine) learn(ctx context.Context, c classifier, partial bool, cooldown map[string]time.Time) (worked bool, err error) {
+
+// One background batch per tick keeps foreground conversations responsive.
+type dailyReview struct {
+	day    string
+	before int64
+}
+
+func (e *Engine) reviewTick(ctx context.Context, c classifier, cooldown map[string]time.Time, daily *dailyReview, now time.Time) error {
+	if now.Hour() >= 4 && daily.before == 0 && daily.day != now.Format(time.DateOnly) {
+		day := now.Format(time.DateOnly)
+		done, err := e.memory.DailyReviewDone(ctx, day)
+		if err != nil {
+			return err
+		}
+		if !done {
+			before, err := e.store.LearningBoundary(ctx)
+			if err != nil {
+				return err
+			}
+			daily.before = before
+		}
+		daily.day = day
+	}
+	interval := time.Duration(e.cfgFn().Pipeline.IdleReview)
+	last := e.lastActivity.Load()
+	idle := interval > 0 && now.Sub(time.UnixMilli(last)) >= interval
+	worked, err := e.learn(ctx, c, idle || daily.before != 0, daily.before, cooldown)
+	if err != nil || worked || e.IsPaused() {
+		return err
+	}
+	if daily.before != 0 {
+		if len(cooldown) > 0 {
+			// Keep ordinary threshold learning available while a failed chat waits.
+			_, err = e.learn(ctx, c, idle, 0, cooldown)
+			return err
+		}
+		if err = e.memory.FinishDailyReview(ctx, daily.day); err != nil {
+			return err
+		}
+		daily.before = 0
+	} else if idle && len(cooldown) == 0 && e.lastActivity.Load() == last {
+		if err = e.memory.ArchiveDuplicates(ctx); err != nil {
+			return err
+		}
+	} else {
+		return nil
+	}
+	if idle {
+		e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
+	}
+	return nil
+}
+
+func (e *Engine) learn(ctx context.Context, c classifier, partial bool, before int64, cooldown map[string]time.Time) (worked bool, err error) {
 	cfg := e.cfgFn()
 	dm, g := cfg.Pipeline.MemoryDMRounds, cfg.Pipeline.MemoryGroupMessages
 	if dm <= 0 {
@@ -82,7 +127,7 @@ func (e *Engine) learn(ctx context.Context, c classifier, partial bool, cooldown
 			delete(cooldown, window)
 		}
 	}
-	batch, err := e.store.LearningBatch(ctx, dm, g, partial, skip...)
+	batch, err := e.store.LearningBatch(ctx, dm, g, partial, before, skip...)
 	if err != nil || len(batch) == 0 {
 		return false, err
 	}
