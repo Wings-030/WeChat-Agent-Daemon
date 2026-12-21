@@ -9,8 +9,46 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 
+def exercise_language(browser, url, width, height):
+    page = browser.new_page(locale="en-US", viewport=dict(width=width, height=height))
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    loc = page.locator
+    page.goto(url)
+    expect(loc("#login-form h1")).to_have_text("Sign in to the console")
+    loc("#login-form .language").select_option("zh-CN")
+    expect(loc("#login-form h1")).to_have_text("登录控制台")
+    page.reload()
+    expect(loc("html")).to_have_attribute("lang", "zh-CN")
+    loc("#login-form .language").select_option("en")
+    expect(loc("html")).to_have_attribute("lang", "en")
+    page.fill("#login-password", "wx123456")
+    page.click("#login-form button")
+    expect(loc("#usage-breakdown")).to_contain_text("Reused sessions")
+    expect(loc("#health-alert")).to_contain_text("15% or less")
+    for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+        if loc("#menu-toggle").is_visible():
+            page.click("#menu-toggle")
+        page.click("[data-tab=" + name + "]")
+        expect(loc("#tab-" + name + " h1")).to_be_visible()
+        if name == "config":
+            page.click("[data-group='5']")
+            expect(loc("label[for=cfg-auto-quota]")).to_have_text("Automatic quota protection")
+        if name == "memory":
+            expect(loc("#memory-scope")).to_contain_text("All memories")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    loc(".tools .language").select_option("zh-CN")
+    expect(loc("#refresh-quota")).to_have_text("立即刷新额度")
+    expect(loc("#demo-mode")).to_be_visible()
+    assert not errors, errors
+    page.close()
+    print(width, height, "language OK")
+
+
 def exercise(browser, url, width, height):
-    page = browser.new_page(viewport=dict(width=width, height=height), timezone_id="UTC")
+    page = browser.new_page(locale="zh-CN", viewport=dict(width=width, height=height), timezone_id="UTC")
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -328,7 +366,11 @@ if __name__ == "__main__":
                 except OSError:
                     time.sleep(.1)
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-            for size in [(390, 844), (1366, 820)]:
+            sizes = [(390, 844), (1366, 820)]
+            # Exercise both languages before the workflow tests change quota and credentials.
+            for size in sizes:
+                exercise_language(browser, "http://" + address, *size)
+            for size in sizes:
                 exercise(browser, "http://" + address, *size)
             browser.close()
         finally:

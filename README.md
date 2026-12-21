@@ -8,6 +8,8 @@ This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) 
 
 [Local preview](#local-preview) · [Quick start](#quick-start) · [First connection](#first-connection) · [Chat commands](#chat-commands) · [Updates and removal](#updates-and-removal) · [Troubleshooting and backups](#troubleshooting-and-backups)
 
+The console follows your browser language on first use. Choose English or Simplified Chinese on the sign-in page or in the navigation panel. Your browser remembers the selection. Save edits before switching languages.
+
 ## Features
 
 | Feature | Description |
@@ -128,7 +130,9 @@ Built-in commands run locally. Check that replies are active and refresh the mod
 
 The overview shows which allowance ran out. Calls to the selected model’s pool resume after a quota check confirms that both the five-hour and weekly windows have capacity. If both are exhausted, the assistant checks at the later reset. It never switches models or replays skipped messages.
 
-Use **Refresh quota** (立即刷新额度) to check now or **Release this hold** (解除本次熔断) to allow calls immediately. A new rejection can pause calls again. To turn automatic protection off or back on, go to **Agent Settings → Models and Services** and save the **自动额度熔断** switch. It defaults to on.
+Select **Refresh quota** to check again now or **Release this hold** to allow calls immediately. If the provider rejects another call, the assistant may pause calls again.
+
+**Automatic quota protection** is on by default. To change it, go to **Agent Settings → Models and Services**, toggle the setting and save your changes.
 
 ### WeChat account missing from the console
 
