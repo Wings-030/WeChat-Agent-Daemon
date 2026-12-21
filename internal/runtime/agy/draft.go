@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	prompts "wechat-agent-daemon/internal/prompt"
 )
 
 // Draft never binds a chat session, MCP server or outbound delivery hooks.
@@ -20,7 +21,7 @@ func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (str
 		return "", e
 	}
 	defer client.Close()
-	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\nReturn only the WeChat message draft text; do not perform any actions.")
+	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\n"+prompts.Text("draft"))
 	if e != nil {
 		return "", e
 	}
