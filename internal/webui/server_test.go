@@ -190,6 +190,17 @@ webui:
 	if !strings.Contains(string(indexBytes), "WeChat-Agent-Daemon") {
 		t.Fatalf("unexpected embedded index.html")
 	}
+	if !strings.Contains(string(indexBytes), `href="/wxagd.svg"`) {
+		t.Fatal("missing console favicon")
+	}
+	resp, err = client.Get(srv.BaseURL() + "/wxagd.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/svg+xml") {
+		t.Fatalf("unexpected icon response: %s, %s", resp.Status, resp.Header.Get("Content-Type"))
+	}
 	if !strings.Contains(string(indexBytes), `data-path="runtime.idle_process_ttl"`) {
 		t.Fatalf("advanced settings missing idle_process_ttl field")
 	}

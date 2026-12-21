@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <style>
+    .bubble{fill:#161616}.mark{fill:#fff}.slash{fill:#54e798}
+    @media(prefers-color-scheme:dark){.bubble{fill:#f1f1f1}.mark{fill:#101010}.slash{fill:#09945b}}
+  </style>
+  <path class="bubble" d="M20 3H44C56 3 63 10 63 22V35C63 47 56 54 44 54H29L13 62Q10 63.5 10.8 60L13 53C5 51 1 45 1 35V22C1 10 8 3 20 3Z"/>
+  <path class="mark" d="M8 15H17L23 32L29 15H37L27 43H19Z M31 35L35.5 22.5L40 35L37 43H34Z"/>
+  <path class="slash" d="M47 15H56L46 43H37Z"/>
+</svg>
