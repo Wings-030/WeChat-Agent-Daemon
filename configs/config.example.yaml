@@ -12,6 +12,26 @@ daemon:
   log_format: json         # json | text
   paused: false
 
+# Optional Native WeChat email alerts. Fill in only the selected provider.
+mail:
+  enabled: false
+  provider: smtp # smtp | resend
+  recipients: [] # [me@example.org]
+  console_url: ""
+  offline_minutes: 3
+  repeat_minutes: 0 # 0 sends once per outage
+  recovery: true
+  smtp:
+    host: ""
+    port: 465
+    encryption: tls # tls (implicit TLS) | starttls
+    username: ""
+    password: ""
+    from: ""
+  resend:
+    api_key: ""
+    from: ""
+
 admins:
   # 核实两端身份后填写，顺序为 Native 账号、管理员 wxid、OC bot_id、OC 用户 ID
   # memory_owner: [native_account, wxid_owner, oc_bot, oc_owner]

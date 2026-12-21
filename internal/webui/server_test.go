@@ -114,6 +114,12 @@ channels:
     token: mock
 daemon:
   data_dir: ` + filepath.ToSlash(dir) + `
+mail:
+  smtp:
+    host: smtp.example.org
+    password: super-secret-mail
+  resend:
+    api_key: super-secret-resend
 peripherals:
   tts:
     api_key: super-secret-tts-key
@@ -261,6 +267,8 @@ webui:
 		status     int
 	}{
 		{"memory/export", "{}", 200},
+		{"mail/test", "{}", 400},
+		{"mail/test", `{"recipients":["untrusted@example.org"]}`, 400},
 		{"memory/export", `{"owner":"stranger"}`, 400},
 		{"memory/export", "{}{}", 400},
 		{"memory/pair", `{"action":"link","pair":["x","y","a","b"]}`, 409},
@@ -294,7 +302,7 @@ webui:
 	}
 	cfgBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if strings.Contains(string(cfgBody), "super-secret-tts-key") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
+	if strings.Contains(string(cfgBody), "super-secret") || strings.Contains(string(cfgBody), "admin-secret-token-123") {
 		t.Fatalf("GET /api/config leaked secrets: %s", string(cfgBody))
 	}
 
@@ -325,6 +333,9 @@ webui:
 	putResp.Body.Close()
 	if c := cfgMgr.Get().Peripherals.TTS; !c.Enabled || c.ReferenceID != "voice-id" || c.APIKey != "super-secret-tts-key" {
 		t.Fatal("TTS reload failed")
+	}
+	if m := cfgMgr.Get().Mail; m.SMTP.Password != "super-secret-mail" || m.Resend.APIKey != "super-secret-resend" {
+		t.Fatal("mail credentials lost")
 	}
 
 	if p := cfgMgr.Get().Peripherals; p.Embedding.BaseURL != "https://memory.example/v1" {

@@ -1642,6 +1642,37 @@
   let selected = 0;
   let saving = false;
   let reading = false;
+  let testingMail = false;
+  const mailMethods = all('input[name="mail-method"]');
+  const mailProvider = $("cfg-mail-provider");
+  for (const radio of mailMethods) radio.onchange = () => {
+    mailProvider.value = radio.value;
+    mailProvider.dispatchEvent(new Event("input"));
+  };
+  $("cfg-smtp-encryption").onchange = e => {
+    const port = $("cfg-smtp-port");
+    if (["465","587"].includes(port.value)) {
+      port.value = e.target.value === "tls" ? "465" : "587";
+      port.dispatchEvent(new Event("input"));
+    }
+  };
+  $("mail-test").onclick = async () => {
+    testingMail = true;
+    updateForm();
+    const feedback = $("mail-feedback");
+    feedback.classList.remove("error");
+    feedback.textContent = "正在发送测试邮件…";
+    try {
+      const result = await adminPost("mail/test", {});
+      feedback.textContent = result.preview ? "预览模式已验证配置，未实际发信。" : "服务商已接收，请检查收件箱。";
+    } catch (err) {
+      feedback.textContent = err.message;
+      feedback.classList.add("error");
+    } finally {
+      testingMail = false;
+      updateForm();
+    }
+  };
 
   function renderKVEditor(field) {
     const editor = field.closest(".row")?.querySelector(".kv-editor");
@@ -1710,6 +1741,8 @@
     return field.type === "checkbox" ? field.checked : field.value;
   }
   function assign(field, v) {
+    // Older configs use zero for the pipeline's default learning thresholds.
+    if (["cfg-memory-dm", "cfg-memory-group"].includes(field.id) && v === 0) v = field.dataset.default;
     if (field.hasAttribute("data-pairs")) {
       field.value = typeof v === "string" ? v : Object.entries(v || {}).map(([k,text]) => k + " = " + text).join("\n");
       renderKVEditor(field);
@@ -1746,6 +1779,7 @@
     };
     for (const f of fields) {
       const service = f.id.split("-")[1];
+      if (["smtp","resend"].includes(service)) visible[f.id] = service === mailProvider.value;
       if (["tts","emb"].includes(service) && !f.id.endsWith("-enabled"))
         visible[f.id] = $("cfg-"+service+"-enabled").checked;
     }
@@ -1790,6 +1824,20 @@
   function updateForm() {
     const changed = dirty();
     const locked = saving || reading || !baseline.size;
+    for (const radio of mailMethods) {
+      radio.checked = radio.value === mailProvider.value;
+      radio.disabled = locked;
+    }
+    const pendingMail = changed.some(f => f.dataset.path.startsWith("mail."));
+    $("mail-test").disabled = locked || testingMail || pendingMail;
+    if (!testingMail) {
+      const feedback = $("mail-feedback");
+      const hint = "请先保存更改，再测试发信。";
+      if (pendingMail || feedback.textContent === hint) {
+        feedback.textContent = pendingMail ? hint : "";
+        feedback.classList.remove("error");
+      }
+    }
     const times = intervals.map(f => Number(f.value)).join(",");
     $("speed").value = [...$("speed").options].some(o => o.value === times) ? times : "";
     $("speed").disabled = locked;
@@ -1808,6 +1856,13 @@
   }
 
   const notes = {
+    "cfg-mail-enabled": "只监控 Native 微信。需要重新登录时立即提醒，短暂断线会等待重连。",
+    "cfg-mail-provider": "只用所选方式发送邮件，另一种方式的配置会保留。",
+    "cfg-smtp-password": "更换 SMTP 服务器时需重新输入授权码。",
+    "cfg-resend-from": "请使用 Resend 已验证域名下的发件邮箱。",
+    "cfg-mail-to": "多个邮箱用逗号分隔。收件人可以看到彼此的邮箱地址。",
+    "cfg-mail-url": "填写后邮件会附上打开管理控制台的链接。",
+    "cfg-mail-repeat": "设为 0 时，同一次掉线只提醒一次。",
     "cfg-prob-enabled": "开启后即使没有被叫到，Agent 也可能接话。",
     "cfg-persona-prompt": "全局共享。描述 Agent 的身份、表达习惯与行为边界。",
     "cfg-debounce": "群里 @ 一次后，同一人接着发的文字、图片和文件会一起处理。每条消息重新计时，填 0 关闭。",
@@ -1999,7 +2054,7 @@
     for (const field of fields) {
       const v = field.dataset.path.split(".").reduce((obj, key) => obj?.[key], config);
       if (field.type === "password") {
-        const key = field.dataset.path.split(".")[1] + "_api_key";
+        const key = field.dataset.secret || field.dataset.path.split(".")[1] + "_api_key";
         field.placeholder = secrets?.[key] ? "已配置，留空保持不变" : "未配置";
         field.value = "";
       } else assign(field, v ?? field.dataset.default);
