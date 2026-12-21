@@ -330,6 +330,7 @@ func Default() *Config {
 			},
 		},
 		Pipeline: PipelineConfig{
+			IdleReview: Duration(30 * time.Minute),
 			MergeAlbum: true, ReadReceipt: "never", Typing: true,
 			GroupContextMinutes:  30,
 			GroupContextLimit:    30,

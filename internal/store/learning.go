@@ -17,18 +17,19 @@ func (s *Store) EnqueueSample(ctx context.Context, r Sample) error {
 // A private chat counts completed rounds only: a round is one inbound message
 // plus the reply that followed it. A group chat counts every valid message.
 // Only completed private rounds are returned for the batch.
-func (s *Store) LearningBatch(ctx context.Context, dm, group int, skip ...string) ([]Sample, error) {
+func (s *Store) LearningBatch(ctx context.Context, dm, group int, partial bool, skip ...string) ([]Sample, error) {
 	args := []any{group, dm}
 	filter := ""
 	for _, window := range skip {
 		filter += " AND window<>?"
 		args = append(args, window)
 	}
+	args = append(args, partial)
 	query := `WITH ready AS (
 SELECT window, CASE WHEN chat LIKE '%@chatroom' THEN ? ELSE ? END AS threshold,
        sum(CASE WHEN chat LIKE '%@chatroom' THEN 1 ELSE (reply<>'') END) AS have
 FROM learning WHERE done=0` + filter + `
-GROUP BY window HAVING have>=threshold ORDER BY min(id) LIMIT 1)
+GROUP BY window HAVING have>=CASE WHEN ? THEN 1 ELSE threshold END ORDER BY min(id) LIMIT 1)
 SELECT l.id,l.window,l.channel,l.account,l.chat,l.sender,l.message,l.body,l.reply
 FROM learning l JOIN ready USING(window)
 WHERE l.done=0 AND (CASE WHEN l.chat LIKE '%@chatroom' THEN 1 ELSE (l.reply<>'') END)=1

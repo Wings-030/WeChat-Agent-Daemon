@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
@@ -48,10 +49,13 @@ func (e *Engine) learnLoop(c classifier) {
 			ctx, cancel := context.WithTimeout(e.ctx, 90*time.Second)
 			interval := time.Duration(e.cfgFn().Pipeline.IdleReview)
 			last := e.lastActivity.Load()
-			idle := interval > 0 && time.Since(time.UnixMilli(last)) >= interval && e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
-			err := e.learn(ctx, c, idle, cooldown)
-			if idle && err == nil && !e.IsPaused() {
+			idle := interval > 0 && time.Since(time.UnixMilli(last)) >= interval
+			worked, err := e.learn(ctx, c, idle, cooldown)
+			if idle && !worked && len(cooldown) == 0 && err == nil && !e.IsPaused() && e.lastActivity.Load() == last {
 				err = e.memory.ArchiveDuplicates(ctx)
+				if err == nil {
+					e.lastActivity.CompareAndSwap(last, time.Now().UnixMilli())
+				}
 			}
 			cancel()
 			if err != nil {
@@ -60,7 +64,7 @@ func (e *Engine) learnLoop(c classifier) {
 		}
 	}
 }
-func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown map[string]time.Time) (err error) {
+func (e *Engine) learn(ctx context.Context, c classifier, partial bool, cooldown map[string]time.Time) (worked bool, err error) {
 	cfg := e.cfgFn()
 	dm, g := cfg.Pipeline.MemoryDMRounds, cfg.Pipeline.MemoryGroupMessages
 	if dm <= 0 {
@@ -68,9 +72,6 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 	}
 	if g <= 0 {
 		g = 50
-	}
-	if idle {
-		dm, g = 1, 1
 	}
 	now := time.Now()
 	var skip []string
@@ -81,10 +82,15 @@ func (e *Engine) learn(ctx context.Context, c classifier, idle bool, cooldown ma
 			delete(cooldown, window)
 		}
 	}
-	batch, err := e.store.LearningBatch(ctx, dm, g, skip...)
+	batch, err := e.store.LearningBatch(ctx, dm, g, partial, skip...)
 	if err != nil || len(batch) == 0 {
-		return err
+		return false, err
 	}
+	err = e.learnBatch(ctx, c, cfg, batch, cooldown)
+	return true, err
+}
+
+func (e *Engine) learnBatch(ctx context.Context, c classifier, cfg *config.Config, batch []store.Sample, cooldown map[string]time.Time) (err error) {
 	// The single learning loop owns this map. Pending samples stay durable.
 	defer func() {
 		if err != nil && !errors.Is(err, runtime.ErrQuotaExceeded) && !errors.Is(err, context.Canceled) && !e.IsPaused() && e.cfgFn() == cfg {
