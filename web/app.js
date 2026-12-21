@@ -1528,7 +1528,7 @@
     const privateChannel = channel.value === "weixinoc";
     chat.readOnly = privateChannel;
     if (privateChannel) chat.value = owner;
-    $("btn-proactive-send").disabled = privateChannel && !owner;
+    $("send-raw").disabled = $("draft-create").disabled = $("btn-proactive-send").disabled = privateChannel && !owner;
     chat.placeholder = privateChannel ? "请先扫码绑定管理员" : "wxid 或群 ID";
     $("recipient").textContent = chat.value.trim() ? channel.value === "native" ? chatNameByID(chat.value.trim()) : "本人 · OC" : "未选择会话";
     $("proactive-result").classList.add("hidden");
@@ -1580,21 +1580,24 @@
 
   let ticket = "";
   function clearDraft() {
+    if (ticket) adminPost("proactive/send", {mode:"cancel",ticket}).catch(() => {});
     ticket = "";
     $("draft-box").hidden = true;
     $("draft-text").value = "";
-    $("draft-create").textContent = "先看看内容";
+    $("draft-create").textContent = "生成 AI 草稿";
   }
   $("proactive-form").onsubmit = e => e.preventDefault();
   $("proactive-prompt").oninput = clearDraft;
   $("draft-cancel").onclick = clearDraft;
   $("draft-create").onclick = () => compose("draft");
   $("draft-confirm").onclick = () => compose("confirm");
+  $("send-raw").onclick = () => compose("raw");
   $("btn-proactive-send").onclick = () => compose("");
   async function compose(mode) {
-    const prompt = mode === "confirm" ? $("draft-text").value : $("proactive-prompt").value.trim();
+    const prompt = mode === "confirm" ? $("draft-text").value : $("proactive-prompt").value;
     if (!chat.value.trim() || !prompt.trim()) return showToast("请选择收件人并填写内容",true);
     const target = $("recipient").textContent, caller = session;
+    if (mode === "raw" && !confirm(`原文发送给「${target}」？\n\n${prompt}`)) return;
     if (!mode && !confirm("生成后将直接发给「"+target+"」，Agent 也可能决定不发送。继续吗？")) return;
     const controls = [...$("proactive-form").elements].filter(el=>!el.disabled);
     controls.forEach(el=>el.disabled=true);

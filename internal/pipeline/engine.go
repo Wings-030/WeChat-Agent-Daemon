@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	prompts "wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -182,8 +183,12 @@ func (e *Engine) adminProfileContext(ctx context.Context, admin bool) string {
 }
 
 func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
+	if req.Mode == "cancel" {
+		e.drafts.Delete(req.Ticket)
+		return ProactiveResult{}, nil
+	}
 	e.lastActivity.Store(time.Now().UnixMilli())
-	if e.rt == nil {
+	if e.rt == nil && req.Mode != "raw" {
 		return ProactiveResult{}, fmt.Errorf("pipeline: runtime is not configured")
 	}
 	chName := strings.TrimSpace(req.Channel)
@@ -252,6 +257,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		}
 	}
 	if req.Mode != "" {
+		if req.Mode == "draft" {
+			e.drafts.Delete(req.Ticket)
+		}
 		type recipient struct {
 			binding       context.Context
 			account, chat string
@@ -262,25 +270,35 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		switch req.Mode {
 		case "draft":
 			writer, ok := e.rt.(interface {
-				Draft(context.Context, string, string, string) (string, error)
+				Draft(context.Context, runtime.SessionSpec, string) (string, error)
 			})
 			if !ok {
 				return ProactiveResult{}, errors.New("当前引擎不支持草稿")
 			}
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
-			text, err := writer.Draft(draftCtx, cfg.Runtime.Agy.ModelFor(chName, chatID), cfg.Persona.SystemPrompt, runtime.BuildTurnPrompt(input))
-			if err != nil || !valid() || strings.TrimSpace(text) == "" {
+			spec := runtime.SessionSpec{DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: prompts.Join(cfg.Persona.SystemPrompt, prompts.Text("memory"), prompts.Text("proactive"), prompts.Text("draft"))}
+			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
+			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
+			if err != nil || !valid() || strings.TrimSpace(text) == "" || isSkipSignal(text) {
 				return ProactiveResult{}, errors.New("草稿生成失败，没有发送消息")
 			}
 			ticket := rand.Text()
 			e.drafts.Store(ticket, dest)
 			time.AfterFunc(10*time.Minute, func() { e.drafts.Delete(ticket) })
 			return ProactiveResult{Draft: text, Ticket: ticket}, nil
-		case "confirm":
-			saved, ok := e.drafts.LoadAndDelete(req.Ticket)
+		case "confirm", "raw":
+			if req.Mode == "confirm" {
+				saved, ok := e.drafts.LoadAndDelete(req.Ticket)
+				if !ok || saved != dest {
+					return ProactiveResult{}, errors.New("收件人变化或草稿已失效，请重新生成")
+				}
+			}
+			if isSkipSignal(req.Prompt) || (&delivery{e: e}).outboundText(chatID, req.Prompt) != req.Prompt {
+				return ProactiveResult{}, errors.New("请检查消息内容或敏感信息")
+			}
 			ch, enabled := e.channels.Get(chName)
-			if !ok || saved != dest || !enabled || !valid() {
+			if !enabled || !valid() || e.IsPaused() {
 				return ProactiveResult{}, errors.New("收件人变化或草稿已失效，请重新生成")
 			}
 			if err := sendText(ctx, ch, mcp.SendTextRequest{ChatID: chatID, Text: req.Prompt}); err != nil {

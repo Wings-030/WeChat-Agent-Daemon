@@ -5,23 +5,39 @@ import (
 	"errors"
 	"os"
 	"strings"
-	prompts "wechat-agent-daemon/internal/prompt"
+	"wechat-agent-daemon/internal/runtime"
 )
 
-// Draft never binds a chat session, MCP server or outbound delivery hooks.
-func (a *Adapter) Draft(ctx context.Context, model, persona, prompt string) (string, error) {
+// Draft uses an isolated session with a short-lived read-only binding.
+func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt string) (string, error) {
+	if !spec.DraftOnly || spec.Admin {
+		return "", errors.New("invalid draft binding")
+	}
+	model := spec.ModelID
+	var servers []runtime.MCPServerSpec
+	if spec.BindMCP != nil {
+		_, server, release, err := spec.BindMCP("")
+		if err != nil {
+			return "", err
+		}
+		defer release()
+		servers = append(servers, server)
+	}
 	cfg := a.cfgFn()
 	cwd, e := os.MkdirTemp("", "wxagd-draft-")
 	if e != nil {
 		return "", e
 	}
 	defer os.RemoveAll(cwd)
-	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(_ context.Context, p PermissionParams) bool {
+		name := strings.TrimPrefix(p.ToolCall.Name, "mcp__wxagd__")
+		return len(servers) > 0 && spec.Valid != nil && spec.Valid() && runtime.DraftTool(name)
+	}, a.logger)
 	if e != nil {
 		return "", e
 	}
 	defer client.Close()
-	sid, e := client.SessionNew(ctx, cwd, nil, persona+"\n"+prompts.Text("proactive")+"\n"+prompts.Text("draft"))
+	sid, e := client.SessionNew(ctx, cwd, servers, spec.SystemPrompt)
 	if e != nil {
 		return "", e
 	}
