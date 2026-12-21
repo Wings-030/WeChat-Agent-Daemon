@@ -17,7 +17,7 @@ This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) 
 | Administrator access | The assistant checks the sender’s WeChat ID on every turn. Administrators can manage the server in allowed groups. Other members get a limited set of tools. |
 | Personality and models | Set the tone, choose a model and reasoning level available in `agy`, or select different models for individual chats. |
 | Chat commands | Use six built-in commands or add shortcuts for common replies, such as `/hours` for opening times. |
-| Long-term memory | Search, inspect and export memories. Explore connections in a graph and correct or forget records you can manage. Group chats retrieve only memories allowed for that audience. |
+| Long-term memory | Search, inspect and export memories. Open the star map in full screen, select a person to focus or zoom in to see memory labels. Correct or forget records you can manage. Group chats retrieve only memories allowed for that audience. |
 | Messages and reminders | Review and edit drafts before sending. Schedule a one-time reminder or a recurring one, such as a meeting reminder every Monday at 9 a.m. server time. |
 | WeChat management | Manage contacts, friend requests, labels and stickers, and review previous actions. |
 | Voice messages | Let `agy` listen to incoming voice messages directly. Add a text-to-speech service for spoken replies. |

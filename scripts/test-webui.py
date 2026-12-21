@@ -187,6 +187,19 @@ def exercise(browser, url, width, height):
     with page.expect_download():
         page.click("#memory-export")
     page.click("#memory-view-graph")
+    expect(loc("#star-empty")).to_be_hidden()
+    page.click("#star-fullscreen")
+    expect(loc("#star-fullscreen")).to_have_attribute("aria-pressed", "true")
+    stage = loc(".starfield-stage").bounding_box()
+    assert stage["width"] == width and stage["height"] == height
+    page.click('[data-star-filter="4"]')
+    page.fill("#star-search", "不存在的星图关键词")
+    expect(loc("#star-search-meta")).to_have_text("未找到匹配星点")
+    page.fill("#star-search", "")
+    page.click('[data-star-filter="all"]')
+    page.click("#star-relayout")
+    page.keyboard.press("Escape")
+    expect(loc("#star-fullscreen")).to_have_attribute("aria-pressed", "false")
 
     tab("ops")
     page.check("#backup-auto")
