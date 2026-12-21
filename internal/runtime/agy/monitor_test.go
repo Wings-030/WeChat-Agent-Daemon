@@ -2,7 +2,6 @@ package agy
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 	"wechat-agent-daemon/internal/config"
 )
@@ -26,19 +25,37 @@ func TestParseModels(t *testing.T) {
 	}
 }
 
+// Run the test binary as a stand-in for "agy models" on every platform.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("WXAGD_TEST_MODELS"); mode != "" {
+		if len(os.Args) != 2 || os.Args[1] != "models" {
+			os.Exit(2)
+		}
+		switch mode {
+		case "success":
+			os.Stdout.WriteString("stable-x\tNew Model (Adaptive)\n")
+			os.Exit(0)
+		case "failure":
+			os.Exit(1)
+		case "empty":
+			os.Exit(0)
+		default:
+			os.Exit(2)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 func TestRefreshModelsKeepsLastCatalog(t *testing.T) {
 	cfg := config.Default()
-	path := filepath.Join(t.TempDir(), "agy")
-	cfg.Runtime.Agy.BinaryPath = path
+	cfg.Runtime.Agy.BinaryPath = os.Args[0]
 	a := &Adapter{cfgFn: func() *config.Config { return cfg }}
-	for i, script := range []string{"test \"$1\" = models && printf 'stable-x\\tNew Model (Adaptive)\\n'", "exit 1", "exit 0"} {
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0700); err != nil {
-			t.Fatal(err)
-		}
+	for _, mode := range []string{"success", "failure", "empty"} {
+		t.Setenv("WXAGD_TEST_MODELS", mode)
 		err := a.RefreshModels(t.Context())
 		options := a.Monitor().ModelOptions
-		if (err == nil) != (i == 0) || len(options) != 1 || options[0].Name != "New Model (Adaptive)" {
-			t.Fatal(err, options)
+		if (err == nil) != (mode == "success") || len(options) != 1 || options[0].Name != "New Model (Adaptive)" {
+			t.Fatal(mode, err, options)
 		}
 	}
 }
