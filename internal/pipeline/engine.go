@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	prompts "wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -148,6 +147,7 @@ func (e *Engine) bindTools(ctx context.Context, spec *runtime.SessionSpec, valid
 
 // ProactiveRequest configures a manual WebUI-triggered proactive turn.
 type ProactiveRequest struct {
+	preview   bool
 	scheduled *scheduler.Task
 	Mode      string `json:"mode"`
 	Ticket    string `json:"ticket"`
@@ -277,7 +277,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			}
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
-			spec := runtime.SessionSpec{DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: prompts.Join(cfg.Persona.SystemPrompt, prompts.Text("memory"), prompts.Text("proactive"), prompts.Text("draft"))}
+			spec := runtime.SessionSpec{DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: draftSystem(cfg)}
 			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
 			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
 			if err != nil || !valid() || strings.TrimSpace(text) == "" || isSkipSignal(text) {
@@ -766,7 +766,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Admin)
 	aud.Text = batch.Items[len(batch.Items)-1].Text
 	aud.Source = batch.Items[len(batch.Items)-1].MessageID
-	input := e.scopedInput(ctx, aud, userText)
+	input := e.scopedInput(ctx, aud, userText, false)
 	// Prepare per-chat media sandbox and ephemeral MCP session binding.
 	sandboxDir := ""
 	if e.sandbox != nil {

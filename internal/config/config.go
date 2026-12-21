@@ -55,6 +55,7 @@ var immutableCredentialDenylist = []string{
 
 // Config holds the complete runtime configuration for wxagd.
 type Config struct {
+	Prompts     PromptConfig      `yaml:"prompts"`
 	Mail        MailConfig        `yaml:"mail"`
 	Daemon      DaemonConfig      `yaml:"daemon"`
 	Admins      AdminsConfig      `yaml:"admins"`
@@ -138,6 +139,16 @@ type AgyConfig struct {
 }
 
 // PersonaConfig defines the single global Gemini persona prompt.
+type PromptConfig struct {
+	Style           string `yaml:"style"`
+	Proactive       string `yaml:"proactive"`
+	Draft           string `yaml:"draft"`
+	Scheduled       string `yaml:"scheduled"`
+	Sticker         string `yaml:"sticker"`
+	MemoryAnalysis  string `yaml:"memory_analysis"`
+	StickerAnalysis string `yaml:"sticker_analysis"`
+}
+
 type PersonaConfig struct {
 	SystemPrompt string `yaml:"system_prompt"`
 }

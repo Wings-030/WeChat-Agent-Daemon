@@ -78,6 +78,7 @@ func (r SaveRequest) evidenceRows() []Evidence {
 
 // SearchRequest specifies parameters for scoped memory retrieval.
 type SearchRequest struct {
+	Preview     bool // Local snapshot only. Do not record exposure or call embeddings.
 	HistoryOnly bool // explicitly request expired versions instead of current facts
 	Query       string
 	Scopes      []string
@@ -836,7 +837,7 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 	}
 
 	mode := searchModeFTSOnly
-	if emb := s.getEmbedder(); emb != nil && !access.local {
+	if emb := s.getEmbedder(); emb != nil && !access.local && !req.Preview {
 		vecs, err := emb.Embed(ctx, []string{req.Query})
 		if err != nil {
 			s.logger.Warn("memory embedding failed during search; falling back to FTS5", "error", err)
@@ -930,8 +931,10 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		hits = hits[:limit]
 	}
 
-	if err := s.trackReads(ctx, access.window, hits); err != nil {
-		return SearchResponse{}, err
+	if !req.Preview {
+		if err := s.trackReads(ctx, access.window, hits); err != nil {
+			return SearchResponse{}, err
+		}
 	}
 	return SearchResponse{
 		Hits: hits,

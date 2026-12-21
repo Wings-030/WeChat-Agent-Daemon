@@ -66,6 +66,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 // SessionSpec identifies the WeChat chat, the verified sender's live
 // administrator status, and session setup.
 type SessionSpec struct {
+	PreviewTools     func(string)
 	DraftOnly        bool
 	Audience         *memory.Audience
 	Valid            func() bool

@@ -145,6 +145,17 @@
             <button type="button" id="draft-cancel">取消</button>
             <button type="button" id="draft-confirm" class="primary">确认发送</button>
           </div>
+          <details id="prompt-preview">
+            <summary>提示词预览</summary>
+            <p class="hint">按当前收件人、输入和已保存设置生成快照。不会调用模型或发送消息。</p>
+            <div class="actions">
+              <button type="button" class="chip" id="preview-draft">预览草稿指令</button>
+              <button type="button" class="chip" id="preview-live">预览主动发言</button>
+              <button type="button" class="chip" id="preview-copy" disabled>复制</button>
+            </div>
+            <p class="hint" role="status" id="prompt-size"></p>
+            <textarea readonly id="preview-text" rows="12" aria-label="已组装提示词" hidden></textarea>
+          </details>
           <div id="proactive-result" class="hidden" role="status"></div>
         </form>
         <div id="preset-editor" hidden>
@@ -372,6 +383,24 @@
                   <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
                 </div>
 
+                <details id="prompt-prefs"><summary>提示词管理</summary>
+                  <p class="hint">补充偏好随配置保存。单项重置后保存即可恢复默认。可在「发消息」预览已保存的提示词。</p>
+                  <div class="row field"><label for="pref-style">日常交流风格</label>
+                    <textarea id="pref-style" data-path="prompts.style" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-proactive">主动发言</label>
+                    <textarea id="pref-proactive" data-path="prompts.proactive" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-draft">草稿生成</label>
+                    <textarea id="pref-draft" data-path="prompts.draft" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-scheduled">定时任务</label>
+                    <textarea id="pref-scheduled" data-path="prompts.scheduled" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-sticker">表情包使用</label>
+                    <textarea id="pref-sticker" data-path="prompts.sticker" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-memory_analysis">记忆提取</label>
+                    <textarea id="pref-memory_analysis" data-path="prompts.memory_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <div class="row field"><label for="pref-sticker_analysis">表情包分析</label>
+                    <textarea id="pref-sticker_analysis" data-path="prompts.sticker_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                  <details><summary>查看内置模板（只读）</summary><pre id="prompt-defaults"></pre></details>
+                </details>
                 <div id="builtin-panel">
                   <h3>默认指令</h3>
                   <p class="hint">系统内置，只读。指令在本地执行，不消耗模型额度。以下权限适用于私聊。群聊中仅管理员可直接 @ 助手后使用内置或自定义指令。</p>

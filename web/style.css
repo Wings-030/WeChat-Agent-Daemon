@@ -664,3 +664,10 @@ input[type=search] + select { margin-top: 6px; }
   #builtin-commands li { grid-template-columns: 1fr auto; gap: 4px; }
   #builtin-commands span { grid-area: 2/1/3/-1; }
 }
+
+#prompt-prefs, #prompt-preview { border-top: 1px solid var(--line); padding: 16px 0; }
+#prompt-prefs summary, #prompt-preview summary { cursor: pointer; font-weight: 600; }
+#prompt-prefs .hint, #prompt-preview .hint { margin: 10px 0; }
+#sections #prompt-prefs textarea:not([hidden]) { min-height: 72px; }
+#prompt-defaults, #preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 monospace; max-height: 26rem; overflow: auto; }
+#prompt-preview .actions { flex-wrap: wrap; }
