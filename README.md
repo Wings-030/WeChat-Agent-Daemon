@@ -6,7 +6,7 @@ Run a WeChat AI assistant on your own Linux server. It can reply to friends and 
 
 This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) for WeChat messaging and uses Antigravity CLI (`agy`) to generate replies.
 
-[Quick start](#quick-start) · [First connection](#first-connection) · [Chat commands](#chat-commands) · [Updates and removal](#updates-and-removal) · [Troubleshooting and backups](#troubleshooting-and-backups)
+[Local preview](#local-preview) · [Quick start](#quick-start) · [First connection](#first-connection) · [Chat commands](#chat-commands) · [Updates and removal](#updates-and-removal) · [Troubleshooting and backups](#troubleshooting-and-backups)
 
 ## Features
 
@@ -27,6 +27,20 @@ This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) 
 ### Data storage and privacy
 
 Chat history, memories and tasks are stored in SQLite on your server. The AI service receives prompts and relevant context. Optional speech and embedding providers receive the content they process.
+
+## Local preview
+
+Preview the console with sample data without installing `wx` or `agy`. With Go 1.27.4 or later, run this from the repository root.
+
+```bash
+go run ./cmd/wxagd -preview
+```
+
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and sign in with `admin` / `wx123456`.
+
+If port 8765 is in use, append `-preview-addr 127.0.0.1:8766` to the command and open [http://127.0.0.1:8766](http://127.0.0.1:8766).
+
+Press **Ctrl+C** to stop. Each run starts with fresh sample data.
 
 ## Quick start
 
