@@ -164,7 +164,7 @@ If startup or the health check fails, restore `wxagd.previous` and start the ser
    - **Native** detects the local Agent WeChat service at `http://127.0.0.1:6174` and reuses its local credentials. With the default Linux setup, you do not need to enter an API key. If already signed in, check the detected account. Otherwise, choose **Scan to sign in** or **Create account and scan** and confirm on your phone. If several accounts are available, select the one you want. Click **Enable channel** to start receiving and replying to messages.
    - **Weixin OC** is an optional channel for private messages with the administrator. Scan its separate QR code to link your account.
 
-5. **Send `/help`** in an allowed chat. In groups, mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
+5. **Send `/help`** in an allowed chat. In groups, only the administrator can run commands and must mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
 
 ## Native WeChat email alerts
 
@@ -173,6 +173,8 @@ Open **Agent 设置 → 通知中心** and leave alerts off while setting up del
 The daemon checks the enabled Native channel about every 10 seconds. WeixinOC never triggers email. Login failures requiring reauthentication trigger an alert on detection. Other outages must last 3 minutes by default. A repeat interval of 0 sends one alert per outage. Recovery email is on by default. Disabling Native or stopping the daemon is silent. Restarting resets outage tracking. Delivery requires a running daemon and a reachable mail provider.
 
 ## Chat commands
+
+The table lists private chat permissions. In groups, only the administrator can run built-in commands and custom shortcuts. Mention the assistant directly, then type the command (e.g. `@Assistant /help`). Other group commands are ignored.
 
 | Command | Action | Who |
 | --- | --- | --- |

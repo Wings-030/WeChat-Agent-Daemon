@@ -421,6 +421,14 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	cfg := e.cfgFn()
 	ids := []int64{ev.ReceiptID}
 	admin := runtime.IsAdmin(cfg.Admins, ev.Channel, ev.SenderID, ev.IsGroup)
+	// Do not let ignored group commands enter chat history, learning or AI.
+	cmd, isCommand := parseLocalCommand(ev, cfg.Pipeline.Commands)
+	if ev.IsGroup {
+		if text, _ := commandText(ev); strings.HasPrefix(text, "/") && (!admin || !isCommand) {
+			e.finish(ctx, ids)
+			return
+		}
+	}
 	binding := e.binding(ev.Channel)
 	allowed := func() bool {
 		current := e.cfgFn()
@@ -430,8 +438,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		if !e.IsPaused() {
 			return true
 		}
-		cmd, ok := parseLocalCommand(ev)
-		return ok && admin && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
+		return isCommand && admin && (cmd.Name == "/resume" || cmd.Name == "/status" || cmd.Name == "/pause")
 	}
 	reportSkip := func(reason string) {
 		if e.store != nil && !ev.IsFromSelf && reason != "" {
@@ -509,7 +516,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		return
 	}
 	// Local direct commands bypass CLI, debounce, and (for admin /resume & /status) pause.
-	if cmd, ok := parseLocalCommand(ev, cfg.Pipeline.Commands); ok {
+	if isCommand {
 		if _, custom := cfg.Pipeline.Commands[cmd.Name]; custom && !ev.Admitted && !e.acl.CheckRateLimit(cfg, ev, admin) {
 			e.finish(ctx, ids)
 			return
