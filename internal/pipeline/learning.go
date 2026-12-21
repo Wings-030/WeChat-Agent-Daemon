@@ -192,10 +192,10 @@ func (e *Engine) recordFact(ctx context.Context, batch []store.Sample, valid fun
 // exchange, so derived facts can rely on the full context.
 func learningText(r store.Sample) string {
 	if strings.HasSuffix(r.Chat, "@chatroom") {
-		return "群友说: " + r.Body
+		return "Member: " + r.Body
 	}
 	if r.Reply != "" {
-		return "对方说: " + r.Body + "\n我回复: " + r.Reply
+		return "User: " + r.Body + "\nAssistant: " + r.Reply
 	}
-	return "对方说: " + r.Body
+	return "User: " + r.Body
 }

@@ -49,9 +49,9 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 			return
 		}
 		used[i] = true
-		mark := "【本轮触发】"
+		mark := ">"
 		if batch.Items[i].FollowUp {
-			mark = "【同一人补充】"
+			mark = "+"
 		}
 		lines = append(lines, chatLine(at, batch.SenderName, batch.SenderID, mark, bodies[i]))
 	}
@@ -96,12 +96,10 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 		out.WriteString(prompts.Text("history"))
 	} else {
 		if batch.Admin {
-			out.WriteString(prompts.Text("group_admin") + "\n")
+			out.WriteString(prompts.Text("group_admin"))
 		} else {
-			out.WriteString(prompts.Text("group_public") + "\n")
+			out.WriteString(prompts.Text("group_public"))
 		}
-		out.WriteString(prompts.Text("identity") + "\n")
-		out.WriteString(prompts.Text("timeline"))
 	}
 	for _, l := range lines {
 		if l.text == "" {
@@ -148,7 +146,7 @@ func recoveryText(batch DebouncedBatch, bodies []string, recent []store.ChatLog,
 				return groupTimeline(batch, nil, merged, p) + "\n\n" + request
 			}
 		} else if history := runtime.FormatColdStartHistory(merged); history != "" {
-			return "[恢复会话历史]\n" + history + "\n\n" + request
+			return "[History]\n" + history + "\n\n" + request
 		}
 		return request
 	}

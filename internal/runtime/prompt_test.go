@@ -10,17 +10,7 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 	for _, admin := range []bool{false, true} {
 		prompt := BuildSystemPrompt("persona", admin)
 		for _, want := range []string{
-			"[Tool use]",
-			"wechat_send_image",
-			"wechat_send_file",
-			"wechat_send_video or wechat_send_media_batch",
-			"Never output local paths, file:// URLs, or Markdown links to local files.",
-			"Inbound voice messages include their audio; listen to the audio directly.",
-			"output only [SKIP]",
-			"schedule_* for reminders",
-			"memory_* for memory",
-			"Never resend after an unconfirmed send.",
-			"admin write tool",
+			"auto-sends", "[SKIP]", "wechat_send_voice", "memory_*", "retry uncertain sends", "local paths",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Fatalf("admin=%v prompt missing %q:\n%s", admin, want, prompt)
@@ -32,13 +22,13 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 			}
 		}
 	}
-	if got := BuildSystemPrompt("persona", true); !strings.Contains(got, "[Session mode: admin]") {
+	if got := BuildSystemPrompt("persona", true); !strings.Contains(got, "Admin:") {
 		t.Fatalf("missing admin mode block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", false); !strings.Contains(got, "[Session mode: public]") {
+	if got := BuildSystemPrompt("persona", false); !strings.Contains(got, "Public:") {
 		t.Fatalf("missing public mode block: %s", got)
 	}
-	if got := BuildSystemPrompt("persona", true); strings.Contains(got, "[Admin profile]") || strings.Contains(got, "[Turn notes]") {
+	if got := BuildSystemPrompt("persona", true); strings.Contains(got, "[Profile]") || strings.Contains(got, "[Notes]") {
 		t.Fatalf("dynamic per-turn context leaked into stable system prompt: %s", got)
 	}
 }
@@ -51,9 +41,9 @@ func TestBuildTurnPromptIncludesPerTurnContext(t *testing.T) {
 		Text:          "hello",
 	})
 	wantOrder := []string{
-		"[Relevant long-term memory]\n- [global/fact] likes tea",
-		"[Admin profile]\nprefers brief replies",
-		"[Turn notes]\nsticker tools are enabled",
+		"[Memory]\n- [global/fact] likes tea",
+		"[Profile]\nprefers brief replies",
+		"sticker tools are enabled",
 		"hello",
 	}
 	last := -1

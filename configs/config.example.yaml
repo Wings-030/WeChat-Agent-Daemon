@@ -79,8 +79,7 @@ runtime:
 
 persona:
   system_prompt: |
-    你是本机微信助手，统一使用自然、简洁的中文日常口语回复；
-    面向管理员私聊任务时可直接、高效地执行并反馈结果。
+    You're a WeChat assistant. Reply in brief, natural Chinese.
 
 security:
   public_rate_limit_per_min: 12

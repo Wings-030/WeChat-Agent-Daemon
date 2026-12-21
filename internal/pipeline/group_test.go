@@ -171,7 +171,7 @@ func TestGroupTimeline(t *testing.T) {
 	b := DebouncedBatch{SenderName: "小明", Items: []DebouncedItem{{MessageID: "a", OccurredAt: at}, {MessageID: "c", FollowUp: true, OccurredAt: at.Add(time.Second)}}}
 	logs := []store.ChatLog{{MessageID: "a", Content: "重复", OccurredAt: at}, {MessageID: "b", SenderName: "小红", Content: "等等", OccurredAt: at}, {MessageID: "z", SenderID: "小李", Content: "好", OccurredAt: at.Add(-time.Second)}}
 	got := groupTimeline(b, []string{"@bot", "取消"}, logs, config.Default().Pipeline)
-	want := "11:59:59 小李: 好\n12-02 12:00:00 【本轮触发】小明: @bot\n12-02 12:00:00 小红: 等等\n12-02 12:00:01 【同一人补充】小明: 取消"
+	want := "11:59:59 小李: 好\n12-02 12:00:00 >小明: @bot\n12-02 12:00:00 小红: 等等\n12-02 12:00:01 +小明: 取消"
 	if !strings.HasSuffix(got, want) || strings.Contains(got, "重复") {
 		t.Fatal(got)
 	}

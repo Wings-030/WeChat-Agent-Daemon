@@ -135,7 +135,7 @@ func TestGroupAdminTurnContext(t *testing.T) {
 	defer e.Close()
 	b := DebouncedBatch{Channel: "native", AccountID: "bot", ChatID: "g@chatroom", IsGroup: true, SenderID: "owner", Admin: true, Items: []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}}}
 	rt.replyFn = func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error) {
-		if spec.Audience.Admin || !spec.Audience.Group || !spec.Admin || !strings.Contains(input.Text, "已验证的微信管理员") {
+		if spec.Audience.Admin || !spec.Audience.Group || !spec.Admin || !strings.Contains(input.Text, "Admin group.") {
 			t.Fatal(spec, input)
 		}
 		if !b.passive {

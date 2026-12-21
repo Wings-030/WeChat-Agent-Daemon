@@ -17,26 +17,30 @@ func Text(name string) string {
 	return strings.TrimSuffix(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 }
 
-// BuildSystemPrompt assembles the stable persona prompt, memory isolation
-// boundary, tool rules, and active profile note. Per-turn context is added by
-// BuildTurnPrompt so unchanged sessions never invalidate the prompt hash.
-func BuildSystemPrompt(personaPrompt string, admin bool) string {
-	var parts []string
-
-	if p := strings.TrimSpace(personaPrompt); p != "" {
-		parts = append(parts, p)
-	}
-
-	parts = append(parts, Text("memory"))
-
-	parts = append(parts, Text("voice"))
-	parts = append(parts, Text("progress"))
-	parts = append(parts, Text("tools"))
+// BuildSystemPrompt includes the full capability set for standalone turns.
+func BuildSystemPrompt(persona string, admin bool) string {
+	return System(persona, admin, true, true)
+}
+func System(persona string, admin, voice, media bool) string {
+	role := "public"
 	if admin {
-		parts = append(parts, Text("admin"))
-	} else {
-		parts = append(parts, Text("public"))
+		role = "admin"
 	}
-
-	return strings.Join(parts, "\n\n")
+	var capabilities []string
+	if voice {
+		capabilities = append(capabilities, Text("voice"))
+	}
+	if media {
+		capabilities = append(capabilities, Text("media"))
+	}
+	return Join(persona, Text("core")+"\n"+Text("memory"), strings.Join(capabilities, " "), Text(role))
+}
+func Join(parts ...string) string {
+	var result []string
+	for _, part := range parts {
+		if s := strings.TrimSpace(part); s != "" {
+			result = append(result, s)
+		}
+	}
+	return strings.Join(result, "\n\n")
 }

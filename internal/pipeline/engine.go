@@ -321,9 +321,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
-	prefix := prompts.Text("proactive") + "\n"
+	prefix := prompts.Text("proactive") + "\n[Task]\n"
 	if req.scheduled != nil {
-		prefix = prompts.Text("scheduled") + "\n"
+		prefix = prompts.Text("scheduled") + "\n[Scheduled]\n"
 	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:          prefix + prompt,
@@ -496,7 +496,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 				content = fmt.Sprintf("[%s]", ev.Attachments[0].Kind)
 			}
 			if content == "" && ev.Kind == channel.KindSticker {
-				content = "[表情包]"
+				content = "[Sticker]"
 			}
 			payload, err := json.Marshal(ev)
 			if err == nil {
@@ -636,9 +636,9 @@ func ensureVoicePlaceholder(ev channel.InboundEvent) channel.InboundEvent {
 		}
 	}
 	if durSec > 0 {
-		ev.Text = fmt.Sprintf("[语音消息（%d秒）]", durSec)
+		ev.Text = fmt.Sprintf("[Voice %ds]", durSec)
 	} else {
-		ev.Text = "[语音消息]"
+		ev.Text = "[Voice]"
 	}
 	return ev
 }
@@ -879,14 +879,14 @@ func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, [
 	for i, it := range batch.Items {
 		var parts []string
 		if it.Kind == channel.KindSticker {
-			parts = append(parts, "[表情包]")
+			parts = append(parts, "[Sticker]")
 		}
 		if q := it.Quote; q != nil && !q.Recalled && q.ImagePath != "" {
 			if data, err := os.ReadFile(q.ImagePath); err == nil && len(data) > 0 {
 				images = append(images, runtime.ImageInput{MimeType: http.DetectContentType(data), Data: data})
-				parts = append(parts, "[引用图片]")
+				parts = append(parts, "[Quoted image]")
 			} else {
-				parts = append(parts, "[引用图片下载失败]")
+				parts = append(parts, "[Quoted image unavailable]")
 			}
 		}
 		if it.Quote != nil && !it.Quote.Recalled && strings.TrimSpace(it.Quote.Text) != "" {
@@ -895,9 +895,9 @@ func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, [
 				qSender = it.Quote.SenderID
 			}
 			if qSender != "" {
-				parts = append(parts, fmt.Sprintf("[引用 %s：%s]", qSender, it.Quote.Text))
+				parts = append(parts, fmt.Sprintf("[Quote %s: %s]", qSender, it.Quote.Text))
 			} else {
-				parts = append(parts, fmt.Sprintf("[引用：%s]", it.Quote.Text))
+				parts = append(parts, fmt.Sprintf("[Quote: %s]", it.Quote.Text))
 			}
 		}
 		if txt := strings.TrimSpace(it.Text); txt != "" {
@@ -911,27 +911,27 @@ func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, [
 							MimeType: att.MimeType,
 							Data:     data,
 						})
-						parts = append(parts, fmt.Sprintf("[图片：%s]", att.LocalPath))
+						parts = append(parts, fmt.Sprintf("[Image: %s]", att.LocalPath))
 					}
 				} else if att.DownloadErr != "" {
-					parts = append(parts, "[图片下载失败]")
+					parts = append(parts, "[Image unavailable]")
 				}
 			} else if att.Kind == channel.KindFile {
 				if att.LocalPath != "" {
-					parts = append(parts, fmt.Sprintf("[文件：%s]", att.LocalPath))
+					parts = append(parts, fmt.Sprintf("[File: %s]", att.LocalPath))
 				} else {
-					parts = append(parts, "[文件下载失败]")
+					parts = append(parts, "[File unavailable]")
 				}
 			} else if att.Kind == channel.KindVoice {
 				switch {
 				case att.LocalPath == "":
-					parts = append(parts, "[语音消息下载失败]")
+					parts = append(parts, "[Voice unavailable]")
 				default:
 					data, err := os.ReadFile(att.LocalPath)
 					if err != nil || len(data) == 0 {
-						parts = append(parts, "[语音消息读取失败]")
+						parts = append(parts, "[Voice unreadable]")
 					} else if contentType := audioContentType(att.MimeType, data); contentType == "" {
-						parts = append(parts, "[语音消息格式不受支持]")
+						parts = append(parts, "[Voice unsupported]")
 					} else {
 						audio = append(audio, runtime.AudioInput{MimeType: contentType, Data: data})
 					}

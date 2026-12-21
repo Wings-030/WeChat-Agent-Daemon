@@ -177,9 +177,9 @@ func (a *Adapter) RunTurn(
 			promptText = runtime.BuildTurnPrompt(input)
 		} else if hist := runtime.FormatColdStartHistory(coldLogs); hist != "" {
 			if promptText != "" {
-				promptText = "[Recovered chat history]\n" + hist + "\n\n" + promptText
+				promptText = "[History]\n" + hist + "\n\n" + promptText
 			} else {
-				promptText = "[Recovered chat history]\n" + hist
+				promptText = "[History]\n" + hist
 			}
 		}
 	}
@@ -192,7 +192,7 @@ func (a *Adapter) RunTurn(
 	// ACP session/load has no systemPromptAppend parameter. Refresh the
 	// instructions on load and on the first turn after a persona change.
 	if mp.systemPrompt != spec.SystemPrompt {
-		promptText = "[Updated system prompt]\n" + spec.SystemPrompt + "\n[User message]\n" + promptText
+		promptText = "[System update]\n" + spec.SystemPrompt + "\n[Message]\n" + promptText
 	}
 	if spec.Valid != nil && !spec.Valid() {
 		return runtime.TurnResult{}, context.Canceled

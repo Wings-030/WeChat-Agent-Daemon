@@ -102,7 +102,7 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	}
 	r := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "x"}
 	d := start()
-	if lastSpec.SystemPrompt != "stable system prompt" || !strings.Contains(d.turnNotes, "sticker tools") {
+	if lastSpec.SystemPrompt != "stable system prompt" || !strings.Contains(d.turnNotes, "Stickers:") {
 		t.Fatalf("sticker policy must use per-turn notes, got prompt=%q notes=%q", lastSpec.SystemPrompt, d.turnNotes)
 	}
 	if err = h.React(ctx, mcp.Reaction{}); err != nil {
