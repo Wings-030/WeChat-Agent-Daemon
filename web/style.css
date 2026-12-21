@@ -117,6 +117,12 @@ aside nav { margin: 54px 0 auto; }
   font-weight: 650;
   box-shadow: inset 3px 0 var(--ink);
 }
+#login-form .language { width: auto; }
+html:lang(en) .tab, html:lang(en) .categories button { text-align: left; gap: 10px; }
+html:lang(en) :is(.section-title, .actions, .footer, .heading) { flex-wrap: wrap; }
+html:lang(en) :is(label, button, h1, h2, h3) { overflow-wrap: anywhere; }
+html:lang(en) button, #owner-pairs button { white-space: normal; overflow-wrap: anywhere; }
+.tools button, .bar button { flex-shrink: 0; }
 .tools { display: grid; gap: 8px; padding-top: 20px; }
 .tools > * { background: transparent; }
 .workspace { width: min(100%, 1460px); margin: 0 auto; padding: 0 var(--gutter) 54px; min-width: 0; }
@@ -233,7 +239,7 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 }
 
 .memory-summary { grid-template-columns: 1.35fr 1fr 1fr; border-top: 2px solid; padding-bottom: 14px; }
-.memory-summary .badge { font: 15px/1.5 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.memory-summary .badge { white-space: normal; font: 15px/1.5 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; }
 #memory-owner { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .memory-toolbar { align-items: center; flex-wrap: wrap; }
 #memory-form { display: flex; gap: 8px; width: min(100%, 360px); scroll-margin-top: 94px; }
@@ -673,6 +679,9 @@ input[type=search] + select { margin-top: 6px; }
   .tab-panel:not(#tab-memory) :is(form,fieldset,label,.stack,.actions,.native-row > *) { min-width:0; max-width:100%; }
 }
 @media (max-width:540px) {
+  aside .tools select { width: auto; }
+  #menu-toggle { max-width: 100%; font-size: 13px; }
+  #menu-title { white-space: normal; }
   #backup-form, #backup-list .ops-row { display:grid; grid-template-columns:1fr; gap:8px; }
   #backup-form label { justify-content:space-between; }
   #backup-list .ops-row code { max-width:none; }
