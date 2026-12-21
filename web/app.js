@@ -1823,6 +1823,7 @@
   };
   function updateForm() {
     const changed = dirty();
+    for (const id of ["cfg-tts-api-key", "cfg-emb-key"]) validate($(id));
     const locked = saving || reading || !baseline.size;
     for (const radio of mailMethods) {
       radio.checked = radio.value === mailProvider.value;
@@ -1913,6 +1914,16 @@
     }
     field.setCustomValidity("");
     if (field.hasAttribute("data-pairs")) { try { readPairs(field); } catch (err) { field.setCustomValidity(err.message); } }
+    if (field.dataset.savedKey === "true" && !field.value.trim()) {
+      const address = $(field.id === "cfg-tts-api-key" ? "cfg-tts-base-url" : "cfg-emb-url");
+      if (address.validity.valid && address.value && baseline.has(address)) {
+        const origin = raw => {
+          try { return new URL(raw).origin; } catch { return null; }
+        };
+        if (origin(address.value) !== origin(baseline.get(address)))
+          field.setCustomValidity("服务地址已更改，请重新输入 API Key。原密钥不会转移到新服务。");
+      }
+    }
     if (field.type === "url" && field.value) {
       try {
         const url = new URL(field.value);
@@ -2055,6 +2066,8 @@
       const v = field.dataset.path.split(".").reduce((obj, key) => obj?.[key], config);
       if (field.type === "password") {
         const key = field.dataset.secret || field.dataset.path.split(".")[1] + "_api_key";
+        if (["cfg-tts-api-key", "cfg-emb-key"].includes(field.id))
+          field.dataset.savedKey = String(Boolean(secrets?.[key]));
         field.placeholder = secrets?.[key] ? "已配置，留空保持不变" : "未配置";
         field.value = "";
       } else assign(field, v ?? field.dataset.default);

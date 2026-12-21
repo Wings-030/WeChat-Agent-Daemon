@@ -72,6 +72,11 @@ def exercise(browser, url, width, height):
     page.click("#discard")
     expect(resend).to_be_checked()
     page.click('[data-group="5"]')
+    page.fill("#cfg-tts-base-url", "https://new.example.invalid")
+    expect(loc("#cfg-tts-api-key-hint")).to_contain_text("请重新输入")
+    page.fill("#cfg-tts-api-key", "preview-only")
+    expect(loc("#cfg-tts-api-key-hint")).not_to_contain_text("请重新输入")
+    page.click("#discard")
     family = loc("#cfg-agy-model-family")
     with page.expect_response("**/api/models") as refreshed:
         page.click("#refresh-models")
