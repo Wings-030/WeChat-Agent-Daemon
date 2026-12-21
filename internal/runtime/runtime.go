@@ -66,6 +66,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 // SessionSpec identifies the WeChat chat, the verified sender's live
 // administrator status, and session setup.
 type SessionSpec struct {
+	Purpose          string
 	PreviewTools     func(string)
 	DraftOnly        bool
 	Audience         *memory.Audience
@@ -115,9 +116,10 @@ type ToolCallSummary struct {
 
 // UsageInfo reports token usage for a turn when provided by the CLI runtime.
 type UsageInfo struct {
-	InputTokens  int64 `json:"inputTokens,omitempty"`
-	OutputTokens int64 `json:"outputTokens,omitempty"`
-	TotalTokens  int64 `json:"totalTokens,omitempty"`
+	CachedReadTokens *int64 `json:"cachedReadTokens,omitempty"`
+	InputTokens      int64  `json:"inputTokens,omitempty"`
+	OutputTokens     int64  `json:"outputTokens,omitempty"`
+	TotalTokens      int64  `json:"totalTokens,omitempty"`
 }
 
 // TurnEvent represents a single streaming notification from AgentRuntime.RunTurn.

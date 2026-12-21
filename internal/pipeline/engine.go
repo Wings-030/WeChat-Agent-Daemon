@@ -330,6 +330,10 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SystemPrompt:    e.chatSystem(cfg, chName, admin),
 		MediaSandboxDir: sandboxDir,
 	}
+	spec.Purpose = "proactive"
+	if req.scheduled != nil {
+		spec.Purpose = "scheduled"
+	}
 	hooks := mcp.TurnHooks{}
 	delivery := e.newDelivery(ctx, &spec, account, valid, &hooks)
 	defer delivery.seal()

@@ -28,6 +28,7 @@ type Options struct {
 }
 
 type managedProc struct {
+	reused       bool
 	cursor       promptCursor
 	systemPrompt string
 	mcpKey       string
@@ -96,21 +97,15 @@ func (a *Adapter) RunTurn(
 	onEvent func(runtime.TurnEvent),
 ) (result runtime.TurnResult, turnErr error) {
 	start := time.Now()
-	a.stats.Lock()
-	a.stats.data.Active++
-	a.stats.Unlock()
-	defer func() {
-		a.stats.Lock()
-		defer a.stats.Unlock()
-		d := &a.stats.data
-		d.Active--
-		d.Calls++
-		d.ElapsedMS += time.Since(start).Milliseconds()
-		if turnErr != nil {
-			d.Failures++
+	purpose := spec.Purpose
+	if purpose == "" {
+		purpose = "dm"
+		if spec.Audience != nil && spec.Audience.Group {
+			purpose = "group"
 		}
-		d.Tokens += result.Usage.TotalTokens
-	}()
+	}
+	call := a.begin(purpose, spec.ModelID)
+	defer func() { a.finish(call, turnErr) }()
 	cfg := a.cfgFn()
 
 	lock := a.lockForChat(spec.Channel, spec.ChatID)
@@ -162,6 +157,7 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	call.reused, call.model = mp.reused, mp.modelID
 	if spec.SetOutputDir != nil && isSafeSessionID(mp.sessionID) {
 		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", mp.sessionID))
 	}
@@ -233,6 +229,7 @@ func (a *Adapter) RunTurn(
 		}
 	})
 
+	call.usage = usage
 	if promptErr != nil {
 		if turnCtx.Err() != nil {
 			cancelCtx, cancelTimeout := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -432,6 +429,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 		desiredModel = strings.TrimSpace(cfg.Runtime.Agy.DefaultModel)
 	}
 
+	mp.reused = mp.sessionID != ""
 	if mp.sessionID != "" {
 		if desiredModel != "" && desiredModel != mp.modelID {
 			if setErr := mp.client.SessionSetModel(ctx, mp.sessionID, desiredModel); setErr != nil {
@@ -447,6 +445,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 			if cs.Engine == a.Name() && strings.TrimSpace(cs.AgentSessionID) != "" {
 				loadErr := mp.client.SessionLoad(ctx, cs.AgentSessionID, cwd, spec.MCPServers)
 				if loadErr == nil {
+					mp.reused = true
 					mp.sessionID = cs.AgentSessionID
 					mp.modelID = cs.ModelID
 					if cs.PromptHash == promptDigest(spec.SystemPrompt) {

@@ -21,6 +21,7 @@ func (a *Adapter) Monitor() runtime.Monitor {
 	a.stats.Lock()
 	defer a.stats.Unlock()
 	v := a.stats.data
+	v.Usage = append([]runtime.UsageBucket(nil), v.Usage...)
 	v.Stale = v.Stale || time.Since(time.UnixMilli(v.Sampled)) > 10*time.Minute
 	return v
 }
@@ -148,4 +149,64 @@ func (a *Adapter) RefreshModels(ctx context.Context) error {
 	a.stats.data.ModelOptions = options
 	a.stats.Unlock()
 	return nil
+}
+
+type measurement struct {
+	start          time.Time
+	purpose, model string
+	reused         bool
+	usage          runtime.UsageInfo
+}
+
+func (a *Adapter) begin(purpose, model string) *measurement {
+	a.stats.Lock()
+	a.stats.data.Active++
+	a.stats.Unlock()
+	return &measurement{start: time.Now(), purpose: purpose, model: model}
+}
+func (a *Adapter) finish(m *measurement, err error) {
+	a.stats.Lock()
+	defer a.stats.Unlock()
+	d := &a.stats.data
+	elapsed := time.Since(m.start).Milliseconds()
+	d.Active--
+	d.Calls++
+	d.ElapsedMS += elapsed
+	if err != nil {
+		d.Failures++
+	}
+	var row *runtime.UsageBucket
+	for i := range d.Usage {
+		if d.Usage[i].Purpose == m.purpose && d.Usage[i].Model == m.model {
+			row = &d.Usage[i]
+			break
+		}
+	}
+	if row == nil {
+		d.Usage = append(d.Usage, runtime.UsageBucket{Purpose: m.purpose, Model: m.model})
+		row = &d.Usage[len(d.Usage)-1]
+	}
+	row.Calls++
+	row.ElapsedMS += elapsed
+	if err != nil {
+		row.Failures++
+	}
+	if m.reused {
+		row.Reused++
+	}
+	u := m.usage
+	if u.CachedReadTokens != nil {
+		row.CacheReports++
+		row.Cached += *u.CachedReadTokens
+	}
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.InputTokens + u.OutputTokens
+	}
+	if u.TotalTokens > 0 {
+		row.Reported++
+		row.Input += u.InputTokens
+		row.Output += u.OutputTokens
+		row.Total += u.TotalTokens
+		d.Tokens += u.TotalTokens
+	}
 }

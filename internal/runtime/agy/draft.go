@@ -9,7 +9,9 @@ import (
 )
 
 // Draft uses an isolated session with a short-lived read-only binding.
-func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt string) (string, error) {
+func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt string) (result string, callErr error) {
+	call := a.begin("draft", spec.ModelID)
+	defer func() { a.finish(call, callErr) }()
 	if !spec.DraftOnly || spec.Admin {
 		return "", errors.New("invalid draft binding")
 	}
@@ -52,7 +54,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 	}
 
 	var text strings.Builder
-	_, _, e = client.SessionPrompt(ctx, sid, prompt, nil, nil, func(u SessionUpdate) {
+	_, call.usage, e = client.SessionPrompt(ctx, sid, prompt, nil, nil, func(u SessionUpdate) {
 		if u.Type == "agent_message_chunk" && text.Len() <= 16384 {
 			text.WriteString(u.Text)
 		}

@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"context"
 	"os"
 	"testing"
 	"wechat-agent-daemon/internal/config"
@@ -57,5 +58,27 @@ func TestRefreshModelsKeepsLastCatalog(t *testing.T) {
 		if (err == nil) != (mode == "success") || len(options) != 1 || options[0].Name != "New Model (Adaptive)" {
 			t.Fatal(mode, err, options)
 		}
+	}
+}
+
+func TestUsageAggregation(t *testing.T) {
+	a := &Adapter{}
+	first := a.begin("dm", "one")
+	zero := int64(0)
+	first.usage.InputTokens = 12
+	first.usage.OutputTokens = 8
+	first.usage.CachedReadTokens = &zero
+	first.reused = true
+	a.finish(first, nil)
+	before := a.Monitor()
+	a.finish(a.begin("dm", "one"), context.Canceled)
+	a.finish(a.begin("draft", "one"), nil)
+	after := a.Monitor()
+	if len(after.Usage) != 2 || before.Usage[0].Calls != 1 || after.Calls != 3 || after.Tokens != 20 || after.Active != 0 || after.Failures != 1 {
+		t.Fatal(after)
+	}
+	row := after.Usage[0]
+	if row.Calls != 2 || row.Reported != 1 || row.Reused != 1 || row.CacheReports != 1 || after.Usage[1].CacheReports != 0 {
+		t.Fatal(after)
 	}
 }
