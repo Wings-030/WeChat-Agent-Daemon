@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
 )
@@ -39,7 +40,7 @@ func TestGroupTurnFirstTextOnly(t *testing.T) {
 
 func TestGroupToolPreservesExplicitDestination(t *testing.T) {
 	ch := &targetedChannel{}
-	e := Engine{channels: channel.NewRegistry()}
+	e := Engine{channels: channel.NewRegistry(), cfgFn: config.Default}
 	e.channels.Register(ch)
 	batch := DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "owner", ChatID: "g@chatroom"}
 	valid := func() bool { return true }
