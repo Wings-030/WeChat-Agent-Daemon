@@ -27,11 +27,25 @@ const mcpProtocolVersion = "2025-03-26"
 
 type TextSender func(context.Context, string) (SendResult, error)
 type TurnHooks struct {
-	React    func(context.Context, Reaction) error
-	SendText func(context.Context, SendTextRequest) (SendResult, error)
-	Queue    func(context.Context, SendStickerRequest) error
-	Text     TextSender
-	Admin    *AdminTurn
+	// Report sends for this chat outside the pipeline's text and sticker paths.
+	OnDelivery func(error)
+	React      func(context.Context, Reaction) error
+	SendText   func(context.Context, SendTextRequest) (SendResult, error)
+	Queue      func(context.Context, SendStickerRequest) error
+	Text       TextSender
+	Admin      *AdminTurn
+}
+
+// checkDelivery counts only actual sends to the turn's recipient. A queued
+// sticker, a suppressed sentinel or a send to another chat is not a reply.
+func (b SessionBinding) checkDelivery(chat string, res SendResult, err error) error {
+	if err == nil {
+		err = res.Check()
+	}
+	if chat == b.ChatID && b.Hooks.OnDelivery != nil && res.Status != "skipped" {
+		b.Hooks.OnDelivery(err)
+	}
+	return err
 }
 
 func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTextRequest) (SendResult, error) {
@@ -41,7 +55,8 @@ func (s *Server) sendTurnText(ctx context.Context, b SessionBinding, req SendTex
 	if b.Hooks.SendText != nil {
 		return b.Hooks.SendText(ctx, req)
 	}
-	return s.gateway.SendText(ctx, b.Channel, req)
+	res, err := s.gateway.SendText(ctx, b.Channel, req)
+	return res, b.checkDelivery(req.ChatID, res, err)
 }
 
 func isSkipSentinel(s string) bool {
@@ -736,10 +751,7 @@ func (s *Server) callSendImage(ctx context.Context, b SessionBinding, args map[s
 		Path:    resolved,
 		Caption: strArg(args, "caption"),
 	})
-	if sendErr != nil {
-		return nil, mapGatewayErrCode(sendErr), sendErr
-	}
-	if err := res.Check(); err != nil {
+	if err := b.checkDelivery(chatID, res, sendErr); err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
 	if original != nil {
@@ -770,8 +782,8 @@ func (s *Server) callSendFile(ctx context.Context, b SessionBinding, args map[st
 		Path:     resolved,
 		Filename: strArg(args, "filename"),
 	})
-	if sendErr != nil {
-		return nil, mapGatewayErrCode(sendErr), sendErr
+	if err := b.checkDelivery(chatID, res, sendErr); err != nil {
+		return nil, mapGatewayErrCode(err), err
 	}
 	return res, "", nil
 }

@@ -134,6 +134,9 @@ func (s *Server) callNative(ctx context.Context, b SessionBinding, name string, 
 		return nil, "permission_denied", context.Canceled
 	}
 	result, err := gw.NativeAction(ctx, req)
+	if sent, ok := result.(SendResult); ok {
+		err = b.checkDelivery(req.Chat, sent, err)
+	}
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}

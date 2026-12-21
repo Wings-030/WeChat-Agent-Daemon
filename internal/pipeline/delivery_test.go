@@ -185,3 +185,39 @@ func TestStickerStopsAfterToolFailureOrPause(t *testing.T) {
 		}
 	}
 }
+
+func TestToolDeliveryWithSkip(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		skip, fail bool
+	}{
+		{"text", false, false}, {"media", false, false}, {"silent", true, false}, {"unknown", false, true}, {"other", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := &stubChannel{name: "native"}
+			e := Engine{channels: channel.NewRegistry()}
+			e.channels.Register(ch)
+			h := mcp.TurnHooks{}
+			d := e.newDelivery(t.Context(), &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "bot", func() bool { return true }, &h)
+			switch tc.name {
+			case "text", "other":
+				target := "chat"
+				if tc.name == "other" {
+					target = "other"
+				}
+				if _, err := h.SendText(t.Context(), mcp.SendTextRequest{ChatID: target, Text: "done"}); err != nil {
+					t.Fatal(err)
+				}
+			case "unknown":
+				h.OnDelivery(mcp.SendResult{Status: "unknown"}.Check())
+				h.OnDelivery(nil)
+			case "media":
+				h.OnDelivery(nil)
+			}
+			out, err := d.finish(t.Context(), runtime.TurnResult{Text: "[SKIP]"}, config.PipelineConfig{}, false)
+			if (err != nil) != tc.fail || err == nil && out.Skipped != tc.skip || len(out.Bubbles) > 0 {
+				t.Fatal(out, err)
+			}
+		})
+	}
+}
