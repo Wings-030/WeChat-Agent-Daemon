@@ -409,7 +409,16 @@
                     <textarea id="pref-memory_analysis" data-path="prompts.memory_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
                   <div class="row field"><label for="pref-sticker_analysis">表情包分析</label>
                     <textarea id="pref-sticker_analysis" data-path="prompts.sticker_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <details><summary>查看内置模板（只读）</summary><pre id="prompt-defaults"></pre></details>
+                  <details id="prompt-catalog">
+                    <summary>查看内置提示词（只读）</summary>
+                    <details><summary>系统与行为指令</summary><pre id="prompt-defaults"></pre></details>
+                    <details><summary>消息与上下文格式</summary><pre id="prompt-formats"></pre></details>
+                    <details id="prompt-tool-panel">
+                      <summary>MCP 工具说明</summary>
+                      <p class="hint">这里列出全部内置工具。每轮可用的工具和参数取决于渠道、发送者权限和会话状态。</p>
+                      <div id="prompt-tools"></div>
+                    </details>
+                  </details>
                 </details>
                 <div id="builtin-panel">
                   <h3>默认指令</h3>

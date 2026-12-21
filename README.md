@@ -16,7 +16,7 @@ This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) 
 | Group replies | Choose whether to quote the message, @ the sender or reply directly, globally or per group. After a pat, the assistant always replies without quoting or mentioning anyone and can pat back. |
 | Private and group chats | Choose which friends and groups get replies. Group members can wake the assistant with a mention, a wake phrase or a WeChat pat directed at it. Pats between other members never trigger replies. Optional random replies are available. |
 | Administrator access | The assistant checks the sender’s WeChat ID on every turn. Administrators can manage the server in allowed groups. Other members get a limited set of tools. |
-| Personality and models | Set the tone, choose a model and reasoning level available in `agy`, or select different models for individual chats. |
+| Personality and models | Set the tone, choose a model and reasoning level available in `agy`, or select different models for individual chats. Under Prompt Management, inspect built-in templates, context formats and MCP tool descriptions. |
 | Chat commands | Use six built-in commands or add shortcuts for common replies, such as `/hours` for opening times. |
 | Long-term memory | Search, inspect and export memories. Open the star map in full screen, select a person to focus or zoom in to see memory labels. Correct or forget records you can manage. Group chats retrieve only memories allowed for that audience. |
 | Messages and reminders | Review and edit drafts before sending. Schedule a one-time reminder or a recurring one, such as a meeting reminder every Monday at 9 a.m. server time. |

@@ -2228,8 +2228,20 @@
     if (channel.value === "weixinoc") updateRecipient();
   }
 
-  function populate({config, secrets, builtinCommands = [], promptDefaults = {}}) {
-    $("prompt-defaults").textContent = Object.entries(promptDefaults).map(([key,text])=>`[${key}]\n${text}`).join("\n\n");
+  function showPromptCatalog(templates, formats, tools) {
+    const blocks = entries => Object.entries(entries).map(([key, text]) => '[' + key + ']\n' + text).join("\n\n");
+    $("prompt-defaults").textContent = blocks(templates);
+    $("prompt-formats").textContent = blocks(formats);
+    $("prompt-tools").replaceChildren(...Object.entries(tools).map(([name, tool]) => {
+      const item = node("details");
+      item.append(node("summary", name), node("p", tool.description));
+      if (tool.parameters) item.append(node("pre", blocks(tool.parameters)));
+      return item;
+    }));
+  }
+
+  function populate({config, secrets, builtinCommands = [], promptDefaults = {}, promptFormats = {}, promptTools = {}}) {
+    showPromptCatalog(promptDefaults, promptFormats, promptTools);
     $("cfg-persona-prompt").dataset.default = promptDefaults.persona || "";
     builtinNames.clear();
     $("builtin-commands").replaceChildren(...builtinCommands.map(command => {
