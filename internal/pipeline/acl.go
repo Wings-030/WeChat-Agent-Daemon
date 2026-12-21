@@ -105,6 +105,10 @@ func (a *ACL) CheckAdmission(cfg *config.Config, ev channel.InboundEvent, admin 
 	if !access.Allowed || !ev.IsGroup {
 		return access
 	}
+	// Check the target before chase rules, wake prefixes and random replies.
+	if ev.Kind == channel.KindPat && (!ev.MentionsSelf || ev.SenderID == "") {
+		return TriggerResult{Reason: "group_pat_other"}
+	}
 	text := access.CleanText
 	a.mu.Lock()
 	now, randFn := a.now(), a.randFloat

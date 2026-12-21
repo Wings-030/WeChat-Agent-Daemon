@@ -234,8 +234,13 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		return PermissionDecision{Allowed: true, Reason: "admin_allow"}
 	}
 
-	// 3. Everyone else enforces strict default-deny.
+	// agy reports MCP calls as execute. Allow only wxagd's exact pat tool;
+	// its handler still binds the destination to the active conversation.
 	kind := strings.ToLower(strings.TrimSpace(req.ToolKind))
+	if req.Channel == "native" && req.Engine == "agy" && kind != "edit" && kind != "delete" && isPatRequest(req) {
+		return PermissionDecision{Allowed: true, Reason: "public_allow_wechat_pat"}
+	}
+	// 3. Everyone else enforces strict default-deny.
 	switch kind {
 	case "execute", "edit", "delete":
 		return PermissionDecision{Allowed: false, Reason: "public_forbidden_kind"}
@@ -291,6 +296,21 @@ func (p *PolicyEngine) recordDecision(ctx context.Context, req PermissionRequest
 		Reason:      d.Reason,
 		ArgsSummary: sanitizeArgsSummary(req.Args),
 	})
+}
+
+func isPatRequest(req PermissionRequest) bool {
+	if req.ToolName == "mcp__wxagd__wechat_pat" || req.ToolName == "wechat_pat" {
+		return true
+	}
+	if req.ToolName != "call_mcp_tool" {
+		return false
+	}
+	// Depending on the ACP version string values may still be JSON-quoted.
+	matches := func(key, want string) bool {
+		v, ok := req.Args[key].(string)
+		return ok && (v == want || v == fmt.Sprintf("%q", want))
+	}
+	return matches("ServerName", "wxagd") && matches("ToolName", "wechat_pat")
 }
 
 func normalizeToolNames(toolName string) (full string, base string) {

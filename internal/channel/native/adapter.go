@@ -866,12 +866,18 @@ type nativeMessage struct {
 	SenderName     string    `json:"senderName"`
 	Type           int       `json:"type"`
 	AppMessageType int       `json:"appMessageType"`
-	Text           string    `json:"text"`
-	Content        string    `json:"content"`
-	DurationSec    int       `json:"durationSeconds"`
-	CreatedAt      string    `json:"createdAt"`
-	TimestampMS    int64     `json:"timestampMs"`
-	Mentions       *struct {
+	Summary        *struct {
+		Kind        string `json:"kind"`
+		FromID      string `json:"fromId"`
+		PattedID    string `json:"pattedId"`
+		TargetsSelf bool   `json:"targetsSelf"`
+	} `json:"summary"`
+	Text        string `json:"text"`
+	Content     string `json:"content"`
+	DurationSec int    `json:"durationSeconds"`
+	CreatedAt   string `json:"createdAt"`
+	TimestampMS int64  `json:"timestampMs"`
+	Mentions    *struct {
 		State   string   `json:"state"`
 		UserIDs []string `json:"userIds"`
 		Self    *bool    `json:"self"`
@@ -932,12 +938,24 @@ func (m nativeMessage) kind() channel.MessageKind {
 			return channel.KindFile
 		case 57:
 			return channel.KindText
+		case 62:
+			return channel.KindPat
 		default:
 			return channel.KindOther
 		}
 	default:
 		return channel.KindOther
 	}
+}
+
+// Group pats can have no top-level sender. Never infer identities from
+// display names, rendered sentences or a member's customizable pat suffix.
+func (m nativeMessage) patSender() string {
+	s := m.Summary
+	if m.Type != 49 || m.AppMessageType != 62 || s == nil || s.Kind != "pat" || !safeID(s.FromID) || !safeID(s.PattedID) || strings.HasSuffix(s.FromID, "@chatroom") || (m.SenderID != "" && m.SenderID != s.FromID) {
+		return ""
+	}
+	return s.FromID
 }
 
 func (m nativeMessage) toSummary() mcp.MessageSummary {
@@ -985,6 +1003,20 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 		}
 		if m.Mentions.All != nil {
 			out.MentionsAll = *m.Mentions.All
+		}
+	}
+
+	if kind == channel.KindPat && out.IsGroup {
+		sender := m.patSender()
+		out.MentionsSelf = sender != "" && m.Summary.TargetsSelf && !out.IsFromSelf && sender != m.Summary.PattedID
+		out.MentionsAll = false
+		if sender != "" {
+			out.SenderID = sender
+		}
+		if out.MentionsSelf {
+			out.Text = fmt.Sprintf("[拍一拍] 群成员 %s 拍了拍你。", sender)
+		} else {
+			out.Text = "[拍一拍] " + out.Text
 		}
 	}
 
