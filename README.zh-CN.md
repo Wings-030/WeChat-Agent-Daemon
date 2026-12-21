@@ -2,38 +2,53 @@
 
 [English](README.md) · 简体中文
 
-WeChat Agent Daemon 是一款可在 Linux 上自行部署的微信 AI 助手，也是 [Agent WeChat](https://github.com/thisnick/agent-wechat) 的下游项目。Agent WeChat 负责连接微信和收发消息，本项目通过 Antigravity CLI（`agy`）生成回复，并提供网页控制台来管理助手。
+在自己的 Linux 服务器上运行一个微信 AI 助手。你可以让它回复好友和群聊、记住聊天中的偏好、定时发送提醒。日常设置都可以在网页控制台里完成。
+
+本项目基于 [Agent WeChat](https://github.com/thisnick/agent-wechat) 开发。Agent WeChat 负责收发微信消息，Antigravity CLI（`agy`）负责生成 AI 回复。
+
+[快速安装](#快速安装) · [首次使用](#首次使用) · [常用指令](#常用指令) · [更新与卸载](#更新与卸载) · [故障排查与备份](#故障排查与备份)
 
 ## 主要功能
 
-| 功能 | 使用方式 |
+| 功能 | 功能说明 |
 | --- | --- |
-| 微信登录 | 在控制台复用本机 Agent WeChat 已登录的账号，或扫码登录。选好账号即可启用渠道，无需编辑配置文件。 |
-| 私聊与群聊 | 指定哪些好友和群聊可以收到回复。群里可以只在有人 @ 助手或使用唤醒词时回复，也可以允许助手偶尔主动接话。 |
-| 群聊权限 | 在允许接入的 Native 群聊中，助手每轮都会核对发送者的微信 ID。管理员 ID 在任何聊天里都保留完整工具权限，其他成员仍为受限的普通身份。 |
-| 助手设置 | 调整回复语气，从 `agy` 实际提供的模型和推理档位中选择，也可以为常见问题设置快捷回复。 |
-| 聊天指令 | 在控制台查看六条内置指令和自定义快捷回复。在微信中发送 `/help`，即可查看自己有权使用的指令。 |
-| 长期记忆 | 搜索已保存的信息，在交互式星图中查看关联，也可以更正、遗忘或导出记忆。群聊回复只使用允许群成员查看的记忆。 |
-| 主动发言与提醒 | 发送前可以预览和修改助手起草的消息。提醒可以只发一次，也可以定期发送，例如每周一上午 9 点按服务器时间提醒。 |
-| 微信管理 | 通过 Native 渠道管理联系人、好友申请、标签和表情，并查看操作记录。 |
-| 语音消息与回复 | 收到的语音会直接作为音频交给 `agy` 理解，也可以选用语音回复。 |
-| Linux 服务管理 | 使用配套脚本安装、更新或卸载服务。更新后如果启动检查失败，脚本会自动恢复上一版。 |
-| 运行与备份 | 查看渠道状态、AI 剩余额度和消息记录，随时暂停自动回复，设置自动备份。 |
+| 微信登录 | 复用 Agent WeChat 已登录的账号，或在控制台扫码登录。有多个账号时可以选择使用哪一个。 |
+| 私聊与群聊 | 指定哪些好友和群可以使用助手。群里可以通过 @ 或唤醒词叫它，也可以让它偶尔主动接话。 |
+| 管理员权限 | 按发言者的微信 ID 逐条判断权限。管理员在允许接入的群里也能管理服务器，普通群成员只能使用受限工具。 |
+| 人格与模型 | 调整回复风格，从 `agy` 提供的模型和推理档位中选择，也能给不同聊天指定模型。 |
+| 聊天指令 | 使用六条内置指令，或为常见问题设置固定回复，例如用 `/hours` 回复营业时间。 |
+| 长期记忆 | 搜索、查看和导出记忆，在星图中浏览关联，按权限更正或遗忘记录。群聊只检索允许在群里使用的记忆。 |
+| 主动消息与提醒 | 先看草稿，修改后再发送。可以设置一次性或重复提醒，例如每周一上午 9 点提醒开会，时间以服务器为准。 |
+| 微信管理 | 管理联系人、好友申请、标签和表情，查看操作记录。 |
+| 语音消息 | 让 `agy` 直接听取微信语音。配置语音合成服务后，助手也能用语音回复。 |
+| 运行状态与备份 | 查看消息记录、渠道状态和 AI 剩余额度，暂停自动回复，设置自动备份和微信掉线邮件。 |
+| 服务维护 | 用脚本安装、更新和卸载。更新时会先备份，启动检查失败时会尝试恢复上一版。 |
 
-在控制台修改 TTS 或向量服务的协议、主机或端口时，须重新输入 API Key。仅修改路径时可以留空沿用原密钥。
+### 数据存储与隐私
 
-**数据与隐私。** 聊天记录、记忆和任务保存在本机的 SQLite 数据库中。提问和相关上下文会发送给 AI 服务。启用语音回复或向量服务后，相应内容也会发送给所选服务商。
+聊天记录、记忆和任务保存在服务器本地的 SQLite 数据库中。生成回复时，问题和相关上下文会发给 AI 服务。启用语音合成或向量服务后，相应内容也会发送给你选择的服务商。
 
-## 环境要求
+## 快速安装
 
-请先自行安装以下两个工具，并使用同一个普通 Linux 用户运行它们和本项目。
+以下步骤适用于已安装 Go 的 Linux 服务器。服务器未安装 Go 时，请按[手动部署指南](docs/deployment.zh-CN.md)在其他电脑上编译后上传。
 
-- **Antigravity CLI**（`agy`）负责运行 AI 助手。请确认可以在终端直接运行 `agy`。
-- **Agent WeChat**（`wx`）通过 Native 渠道接入微信好友和群聊。请按照[上游安装指南](https://thisnick.github.io/agent-wechat/start/install/)安装。如果服务已经运行，保持现状即可。首次使用可执行 `wx daemon install` 启动服务。
+### 1. 准备服务器
 
-还需要 Git、Go 1.27.4 或更高版本（只在编译机器上需要）、`flock` 和 systemd 用户服务。
+用同一个普通 Linux 用户完成安装和登录。服务器需要支持 systemd 用户服务，并装有 Git、Go 1.27.4 或更高版本、`flock` 和 Antigravity CLI（终端中能运行 `agy`）。
 
-## 在 Linux 上安装
+要接入微信好友和群聊，请先按 [Agent WeChat 安装指南](https://thisnick.github.io/agent-wechat/start/install/)安装 `wx`。首次使用可运行 `wx daemon install`。服务已经运行就跳过这一步。
+
+### 2. 登录 AI 账号
+
+在服务器上执行。所有聊天共用一个 `agy` 账号，**已用当前用户在默认目录登录过就跳过**。
+
+```bash
+agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
+```
+
+### 3. 安装并启动助手
+
+在服务器上执行，无需 `sudo`。
 
 ```bash
 git clone https://github.com/Wings-030/WeChat-Agent-Daemon.git
@@ -41,163 +56,75 @@ cd WeChat-Agent-Daemon
 ./install.sh
 ```
 
-安装脚本会编译程序、根据[配置模板](configs/config.example.yaml)生成配置，并启动用户服务。脚本会为当前用户启用 linger，让服务随系统启动，退出终端后也能继续运行。首次安装时两个微信渠道均关闭。
+看到 `wxagd running` 表示启动检查通过。脚本已完成编译、生成配置、注册服务和设置开机自启。首次安装时两个微信渠道都处于关闭状态。
 
-如果服务器没有 Go 工具链，或者你想在别的机器上编译好再上传，请改用[手动部署预编译二进制](#手动部署预编译二进制)。
+### 4. 打开控制台
 
-## 手动部署预编译二进制
-
-如果服务器没有 Go 工具链，或者你想在别的机器上编译一次再复制过去，可以按下面的步骤操作。示例以 x86-64 Linux 服务器和普通部署用户为例，请把 `user@SERVER` 和 `/home/user` 换成实际值。
-
-### 1. 编译二进制
-
-在有 Go 1.27.4 或更高版本的机器上，于仓库根目录执行：
+如果服务器在远端，在**自己的电脑**上执行下面的命令。把 `user` 和 `SERVER` 换成服务器用户名和地址，使用控制台期间保持这个终端开启。
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-  -ldflags "-s -w -X main.version=prebuilt -X main.commit=$(git rev-parse --short HEAD) -X main.buildTime=$(date -u +%FT%TZ)" \
-  -o dist/wxagd-linux-amd64 ./cmd/wxagd
+ssh -N -L 8765:127.0.0.1:8765 user@SERVER
 ```
 
-在 Windows PowerShell 中可以直接使用仓库里的脚本，它会设置目标平台和构建信息：
-
-```powershell
-./scripts/build-linux.ps1 -Output dist/wxagd-linux-amd64
-```
-
-产物是关闭 CGO 的静态二进制。记录它的 SHA-256，上传后核对：`sha256sum dist/wxagd-linux-amd64`（PowerShell：`Get-FileHash dist/wxagd-linux-amd64 -Algorithm SHA256`）。
-
-### 2. 上传文件
-
-先在服务器上创建安装目录：
-
-```bash
-ssh user@SERVER 'mkdir -p ~/.local/share/wxagd/current/data ~/.config/systemd/user'
-```
-
-从编译机上传二进制、配置模板和用户服务单元：
-
-```bash
-scp dist/wxagd-linux-amd64 user@SERVER:/home/user/.local/share/wxagd/current/wxagd
-scp configs/config.example.yaml user@SERVER:/home/user/.local/share/wxagd/current/config.yaml
-scp scripts/wxagd.service user@SERVER:/home/user/.config/systemd/user/wxagd.service
-```
-
-然后在服务器上设置权限：
-
-```bash
-chmod 755 ~/.local/share/wxagd/current/wxagd
-chmod 600 ~/.local/share/wxagd/current/config.yaml ~/.config/systemd/user/wxagd.service
-```
-
-安装目录是 `~/.local/share/wxagd/current`，SQLite 数据库和媒体文件放在其中的 `data/`。运行服务不需要仓库源码，仓库只在编译和更新时使用。
-
-### 3. 配置
-
-编辑 `~/.local/share/wxagd/current/config.yaml`（模板见 [configs/config.example.yaml](configs/config.example.yaml)）。至少确认以下项目：
-
-- `runtime.agy.binary_path`：部署用户能执行的 `agy` 绝对路径（例如 `/home/user/.local/bin/agy`）；同时设置 `runtime.agy.default_model`。`runtime.agy.gemini_dir`、`runtime.agy.app_data_dir` 和 `runtime.agy.cwd` 指向所有会话共用的同一份 agy 登录与工作目录；工具权限由管理员 ID 决定，不靠分开登录。
-- `webui.listen_addr`：默认 `127.0.0.1:8765`。保持只监听本机，通过 SSH 隧道访问。
-- `channels.native.enabled` 与 `channels.native.account_id`：Agent WeChat 已登录时可以启用并填写账号；也可以先保持关闭，首次连接时在控制台启用。`base_url` 默认 `http://127.0.0.1:6174`。
-- `admins.native_ids`：管理员本人的微信 ID；`access.dm_whitelist`、`access.group_whitelist` 和 `access.group_mode` 控制哪些私聊和群聊会收到回复。
-
-Native 凭据：当 `channels.native.token` 为空且 `base_url` 是 `http://127.0.0.1:6174` 时，wxagd 会读取部署用户的 `<data dir>/api-token`：设置了 `$AGENT_WECHAT_DATA_DIR` 就用 `$AGENT_WECHAT_DATA_DIR/api-token`，否则用 `$XDG_DATA_HOME/agent-wechat/api-token`（默认 `~/.local/share/agent-wechat/api-token`）。如果 Agent WeChat 使用了自定义数据目录或 token 位置（例如容器把 token 挂载到了别处），可以把 token 填到 `channels.native.token`，或者在用户服务单元里加一行环境变量：
-
-```ini
-[Service]
-Environment="AGENT_WECHAT_DATA_DIR=/absolute/path/to/agent-wechat-data"
-```
-
-这个目录里需要有名为 `api-token` 的文件；如果 token 文件叫别的名字或放在别处，请改用 `channels.native.token`。配置文件和单元文件只应让部署用户可读。
-
-### 4. 校验并启动
-
-在服务器上以部署用户执行：
-
-```bash
-cd ~/.local/share/wxagd/current
-./wxagd -version
-./wxagd -check-config -config config.yaml
-loginctl enable-linger "$USER"   # 可能需要 sudo；让用户服务随系统启动
-systemctl --user daemon-reload
-systemctl --user enable --now wxagd.service
-systemctl --user status wxagd.service --no-pager
-journalctl --user -u wxagd.service -n 50 --no-pager
-```
-
-看到 `config OK` 后再启动服务。服务默认监听 `127.0.0.1:8765`（WebUI）和 `127.0.0.1:8766`（MCP）。在本机检查控制台：`curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/` 应输出 `200`。之后按[首次使用](#首次使用)登录 agy、接入微信并设置管理员。
-
-### 5. 更新与回滚
-
-有新版本时重新编译，只替换二进制，保留 `config.yaml` 和 `data/`：
-
-```bash
-systemctl --user stop wxagd.service
-cp ~/.local/share/wxagd/current/wxagd ~/.local/share/wxagd/current/wxagd.previous
-# 把新的二进制上传到 ~/.local/share/wxagd/current/wxagd
-cd ~/.local/share/wxagd/current && ./wxagd -check-config -config config.yaml
-systemctl --user start wxagd.service
-systemctl --user is-active wxagd.service
-```
-
-如果启动或健康检查失败，用 `wxagd.previous` 恢复后重新启动。升级前请备份 `current/`（至少 `current/data` 和 `config.yaml`）。如果服务器上有仓库源码，也可以直接运行 `./update.sh`，它会自动编译、备份、执行启动检查并在失败时回滚。
-
-### 无桌面环境的 agy 登录注意
-
-所有会话共用同一个 agy 账号与 app-data 目录（见[首次使用](#首次使用)），只需登录一次。`agy` 检测到 SSH 会话时会把 token 存在文件里；systemd 用户服务既没有 SSH 会话，也没有桌面 keyring。登录后请确认 `runtime.agy.app_data_dir` 配置的 app-data 目录里有当前格式的 `antigravity-oauth-token`。如果只在服务里出现模型刷新或额度显示“未登录”，而 SSH 里 `agy models` 正常，请重新执行登录命令。
+用浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。初始账号为 `admin`，密码为 `wx123456`。如果浏览器就在服务器上，直接打开链接即可。请勿将控制台直接暴露到公网。
 
 ## 首次使用
 
-1. **登录 agy。** 所有会话共用同一个 agy 账号与 app-data 目录，登录一次即可：
+1. **修改控制台密码。** 打开「Agent 设置 → 管理员」。改完密码后，所有设备都需要用新密码重新登录控制台，无需重新登录 `agy`。
+2. **指定微信管理员。** 在同一页面填入你本人发消息时使用的微信 ID。管理员可以用运行服务的 Linux 用户权限执行服务器命令，只填写可信的 ID。
+3. **选模型和回复范围。** 在「模型与服务」刷新并选择可用模型。在「回复范围」先选「仅管理员」和「关闭群聊回复」，保存设置。如果不改默认设置，启用微信后，账号所在的所有群都能通过 @ 唤醒助手。
+4. **接入微信。** 在「系统总览 → 微信 · 好友和群聊」（Native）选择已登录账号，或扫码并在手机上确认。如果有其他客户端正在轮询同一账号，请先停止轮询。最后点击「启用渠道」。启用后会真实收发消息。
+5. **试发两条消息。** 用管理员微信私聊助手，先发 `/help` 检查微信收发，再发「你好」检查 AI 回复。确认正常后，再按需开放给好友或指定群。
 
-   ```bash
-   agy acp --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli --login
-   ```
-
-2. **打开控制台** [http://127.0.0.1:8765](http://127.0.0.1:8765)。如果 Linux 服务器在远端，请在自己的电脑上执行下面的命令，将用户名和服务器地址换成实际值，并保持终端开启。
-
-   ```bash
-   ssh -N -L 8765:127.0.0.1:8765 user@SERVER_IP
-   ```
-
-3. **设置助手。** 使用 `admin` / `wx123456` 登录，在 **Agent 设置 → 管理员** 中修改密码并填入你本人的微信 ID。请勿将控制台直接暴露在公网。在 **模型与服务** 中选择当前账号可用的模型和推理档位，再到 **回复范围** 将回复限制到测试会话。
-4. **在总览接入微信。** 如果其他机器人正在轮询同一账号，请先停止轮询。
-
-   - **Native** 会检测本机 `http://127.0.0.1:6174` 上的 Agent WeChat 服务并复用本机授权。使用 Linux 默认安装方式时，无需手填 API 密钥。已登录时直接核对识别出的账号。未登录时点击 **扫码登录** 或 **创建账号并扫码**，在手机微信上确认。有多个账号时，选择要使用的账号。点击 **启用渠道** 后才会开始收发消息。
-   - **Weixin OC** 是可选的管理员私聊渠道，扫描它自己的二维码即可绑定账号。
-
-5. **发送 `/help`** 检查收发是否正常。群聊中仅限管理员先 @ 助手再发送指令。再问一个问题，确认 AI 能正常回复。**接入后会真实发送微信消息。** 管理员能以服务账号的权限执行服务器命令，只应授权可信的微信 ID。群内回复对所有群成员可见。
-
-## Native 微信掉线邮件
-
-进入 **Agent 设置 → 通知中心**，先保持提醒关闭。选择 SMTP（SSL/TLS 或 STARTTLS，使用 PLAIN 认证）或 [Resend API](https://resend.com/docs/api-reference/emails/send-email)，填写发件信息和收件邮箱，多个地址用逗号分隔。收件人能看到彼此的地址。可选填控制台地址，在邮件中附上登录链接。保存更改，点击「发送测试邮件」，确认收件后再开启提醒并保存。切换方式会保留两套配置，密钥留空保留原值。请保护好含密钥的配置文件及备份。
-
-只检查已启用的 Native 渠道，WeixinOC 不触发邮件。约每 10 秒检查一次，明确需要重新登录时立即提醒，普通断线默认持续 3 分钟后提醒。重复间隔为 0 时每次掉线只发一次，恢复邮件默认开启。停用渠道或停止服务不发告警，重启后重新计时。服务停止或服务器无法访问邮件服务时，内置通知无法送达。
+只想用管理员私聊时，也可以选 **Weixin OC**。它需要单独扫码绑定管理员并启用。只用 Native 的用户可以跳过。
 
 ## 常用指令
 
-下表列出私聊权限。群聊中的内置指令和自定义快捷指令仅限管理员使用，须直接 @ 助手后输入指令，例如 `@助手 /help`。其他群聊指令会被静默忽略。
+下表列出私聊权限。**群聊中仅管理员能使用指令**，并且要先直接 @ 助手，例如 `@助手 /help`。自定义指令也遵守这条规则。群内回复对所有成员可见。
 
-| 指令 | 用途 | 谁能用 |
+| 指令 | 用途 | 私聊中谁能用 |
 | --- | --- | --- |
-| `/help` | 查看可用指令 | 已准入用户 |
-| `/reset` | 在当前聊天中重新开始对话 | 已准入用户 |
-| `/forget <ID>` | 删除本人指定的记忆及同来源记录 | 已准入用户 |
+| `/help` | 查看自己可用的指令 | 已获准聊天的用户 |
+| `/reset` | 重新开始当前对话，保留长期记忆 | 已获准聊天的用户 |
+| `/forget <记忆ID>` | 遗忘本人的指定记忆及同来源记录 | 已获准聊天的用户 |
 | `/status` | 查看服务和渠道状态 | 管理员 |
 | `/pause` | 暂停自动回复 | 管理员 |
 | `/resume` | 恢复自动回复 | 管理员 |
 
-## 日常维护
+## 更新与卸载
 
-请使用安装时的 Linux 账号，在克隆的仓库目录中运行脚本。
+使用安装时的 Linux 用户，在克隆的仓库目录中执行脚本。手动部署的用户请看[手动更新与回滚](docs/deployment.zh-CN.md#手动更新与回滚)。
 
 | 操作 | 命令 |
 | --- | --- |
 | 查看状态 | `systemctl --user status wxagd` |
+| 查看实时日志 | `journalctl --user -u wxagd -f` |
 | 重启服务 | `systemctl --user restart wxagd` |
-| 实时查看日志 | `journalctl --user -u wxagd -f` |
-| 更新到 main 最新版本 | `./update.sh` |
-| 卸载并保留数据 | `./uninstall.sh` |
-| 确认后删除安装目录中的程序、数据和更新备份 | `./uninstall.sh --purge` |
+| 更新到最新版，要求在 `main` 分支且没有未提交的改动 | `./update.sh` |
+| 卸载程序，保留配置、数据和备份 | `./uninstall.sh` |
+| 确认后同时删除安装目录中的配置、数据和更新备份 | `./uninstall.sh --purge` |
 
-更新脚本先编译并检查配置，再停服备份。上一版程序和数据保存在 `~/.local/share/wxagd/previous/current`。如果新服务未通过启动检查，脚本会自动恢复上一版。放在 `current` 以外的数据请单独备份。卸载会保留源码、个人 agy 登录目录和用户的 linger 设置。
+## 故障排查与备份
+
+### `/help` 正常，但 AI 不回复
+
+内置指令不调用 AI。先确认没有暂停回复，再到「模型与服务」刷新模型。如果刷新失败，在服务器上用安装时的用户运行 `agy models`，并查看[登录排查](docs/deployment.zh-CN.md#登录排查)。
+
+### 控制台未显示微信账号
+
+确认 Agent WeChat 正在运行，并与助手使用同一个 Linux 用户。默认安装无需手填密钥。自定义目录见 [Native 连接设置](docs/deployment.zh-CN.md#native-连接设置)。
+
+### 数据备份与存储位置
+
+打开「数据与备份」，可立即备份或设置自动备份。默认安装目录为 `~/.local/share/wxagd/current`，配置在 `config.yaml`，数据库和媒体在 `data/`，快照在 `data/backups/`。
+
+<details>
+<summary>开启微信掉线邮件提醒</summary>
+
+在「Agent 设置 → 通知中心」选择 SMTP 或 [Resend](https://resend.com/docs/api-reference/emails/send-email)，填写发件信息和收件邮箱。多个地址用逗号分隔，收件人可以看到彼此的地址。先保存并发送测试邮件，确认收到后再开启提醒并保存。
+
+仅监控已启用的 Native 渠道。需要重新登录时立即提醒，普通断线默认持续 3 分钟后提醒，恢复时默认发邮件。重复间隔为 0 时每次掉线只提醒一次。服务停止后无法发信，重启后重新计时。
+
+</details>
+
+[手动部署与高级设置](docs/deployment.zh-CN.md) · [配置模板](configs/config.example.yaml) · [协议说明](docs/contracts.md) · [记忆设计](docs/memory-architecture.md)
