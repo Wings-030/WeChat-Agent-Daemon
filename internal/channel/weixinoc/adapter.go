@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -692,7 +693,7 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 				att := a.downloadCDNMedia(ctx, out.ChatID, channel.KindImage, img.Media, img.AESKey, ".jpg", 0)
 				q.ImagePath = att.LocalPath
 				if q.ImagePath == "" {
-					q.Text += "[引用图片下载失败]"
+					q.Text += prompt.QuotedImageUnavailable
 				}
 			}
 			out.Quote = q

@@ -29,7 +29,6 @@ func System(persona string, admin, voice, media bool) string {
 	capabilities := []string{Text("listen")}
 	if voice {
 		capabilities = append(capabilities, Text("voice"))
-
 	}
 	if media {
 		capabilities = append(capabilities, Text("media"))

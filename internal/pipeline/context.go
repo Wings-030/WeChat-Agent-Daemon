@@ -40,9 +40,9 @@ func (e *Engine) composeInput(ctx context.Context, cfg *config.Config, a memory.
 			return in, err
 		}
 	}
-	task := "[Task]\n" + req.Prompt
+	task := prompt.Task(req.Prompt)
 	if req.scheduled != nil {
-		task = prompt.Join(cfg.Prompts.Scheduled, prompt.Text("scheduled")) + "\n[Scheduled]\n" + req.Prompt
+		task = prompt.Join(cfg.Prompts.Scheduled, prompt.Text("scheduled")) + "\n" + prompt.Scheduled(req.Prompt)
 	} else if req.Mode != "draft" {
 		task = prompt.Join(prompt.Text("proactive"), cfg.Prompts.Proactive) + "\n" + task
 	}

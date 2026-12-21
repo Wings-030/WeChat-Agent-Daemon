@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"fmt"
 	"strings"
 	"wechat-agent-daemon/internal/prompt"
 
@@ -30,32 +29,17 @@ func FormatColdStartHistory(logs []store.ChatLog) string {
 		}
 		if sender == "" {
 			if item.Direction == "outgoing" {
-				sender = "Assistant"
+				sender = prompt.Assistant
 			} else {
-				sender = "User"
+				sender = prompt.User
 			}
 		}
-		lines = append(lines, fmt.Sprintf("%s: %s", sender, content))
+		lines = append(lines, prompt.HistoryLine(sender, content))
 	}
 	return strings.Join(lines, "\n")
 }
 
 // BuildTurnPrompt constructs the per-turn prompt text, omitting empty context blocks.
 func BuildTurnPrompt(input PromptInput) string {
-	var sections []string
-
-	if mem := strings.TrimSpace(input.MemoryContext); mem != "" {
-		sections = append(sections, "[Memory]\n"+mem)
-	}
-	if prof := strings.TrimSpace(input.AdminProfile); prof != "" {
-		sections = append(sections, "[Profile]\n"+prof)
-	}
-	if notes := strings.TrimSpace(input.TurnNotes); notes != "" {
-		sections = append(sections, notes)
-	}
-	if txt := strings.TrimSpace(input.Text); txt != "" {
-		sections = append(sections, txt)
-	}
-
-	return strings.Join(sections, "\n\n")
+	return prompt.Turn(input.MemoryContext, input.AdminProfile, input.TurnNotes, input.Text)
 }

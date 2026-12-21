@@ -1097,7 +1097,7 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 		}
 	}
 	if (pending.EmbeddedImage || pending.IsImage) && q.ImagePath == "" {
-		q.Text += "[引用图片下载失败]"
+		q.Text += prompt.QuotedImageUnavailable
 	}
 }
 

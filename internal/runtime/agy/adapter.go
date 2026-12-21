@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/runtime"
@@ -193,11 +194,7 @@ func (a *Adapter) RunTurn(
 			input.Text = input.RecoverText(coldLogs)
 			promptText = runtime.BuildTurnPrompt(input)
 		} else if hist := runtime.FormatColdStartHistory(coldLogs); hist != "" {
-			if promptText != "" {
-				promptText = "[History]\n" + hist + "\n\n" + promptText
-			} else {
-				promptText = "[History]\n" + hist
-			}
+			promptText = prompt.History(hist, promptText)
 		}
 	}
 
@@ -209,7 +206,7 @@ func (a *Adapter) RunTurn(
 	// ACP session/load has no systemPromptAppend parameter. Refresh the
 	// instructions on load and on the first turn after a persona change.
 	if mp.systemPrompt != spec.SystemPrompt {
-		promptText = "[System update]\n" + spec.SystemPrompt + "\n[Message]\n" + promptText
+		promptText = prompt.SystemUpdate(spec.SystemPrompt, promptText)
 	}
 	if spec.Valid != nil && !spec.Valid() {
 		return runtime.TurnResult{}, context.Canceled

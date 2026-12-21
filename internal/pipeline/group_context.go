@@ -21,23 +21,8 @@ type groupLine struct {
 }
 
 func chatLine(at time.Time, name, id, mark, body string) groupLine {
-	if strings.TrimSpace(name) == "" {
-		name = id
-	}
-	stamp := ""
-	if !at.IsZero() {
-		stamp = at.Local().Format("01-02 15:04:05 ")
-		if at.Local().Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
-			stamp = at.Local().Format("15:04 ")
-		}
-	}
-	name = strings.Join(strings.Fields(name), " ")
-	if strings.HasPrefix(name, ">") || strings.HasPrefix(name, "+") || strings.HasPrefix(name, "[") {
-		name = "\\" + name
-	}
-	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
-	prefix := stamp + mark + name + ": "
-	return groupLine{at: at.UnixMilli(), current: mark != "", prefixSize: utf8.RuneCountInString(prefix), text: prefix + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n  ")}
+	prefix, content := prompts.ChatLine(at, name, id, mark, body)
+	return groupLine{at: at.UnixMilli(), current: mark != "", prefixSize: utf8.RuneCountInString(prefix), text: prefix + content}
 }
 
 // Replace logged placeholders with the actual input, including quotes and media.
@@ -56,9 +41,9 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 			return
 		}
 		used[i] = true
-		mark := ">"
+		mark := prompts.Current
 		if batch.Items[i].FollowUp {
-			mark = "+"
+			mark = prompts.FollowUp
 		}
 		lines = append(lines, chatLine(at, batch.SenderName, batch.SenderID, mark, bodies[i]))
 	}
@@ -153,7 +138,7 @@ func recoveryText(batch DebouncedBatch, bodies []string, recent []store.ChatLog,
 				return groupTimeline(batch, nil, merged, p) + "\n\n" + request
 			}
 		} else if history := runtime.FormatColdStartHistory(merged); history != "" {
-			return "[History]\n" + history + "\n\n" + request
+			return prompts.History(history, request)
 		}
 		return request
 	}

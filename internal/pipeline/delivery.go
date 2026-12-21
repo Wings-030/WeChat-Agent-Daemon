@@ -86,11 +86,11 @@ func (e *Engine) rememberOutgoing(account, ch, chat, id, kind, body string) {
 		return
 	}
 	if body == "" {
-		body = "[" + kind + "]"
+		body = prompts.Attachment(kind)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: ch, ChatID: chat, MessageID: id, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: kind, Content: body})
+	_, err := e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: ch, ChatID: chat, MessageID: id, SenderID: "assistant", SenderName: prompts.Assistant, Direction: "outgoing", MsgType: kind, Content: body})
 	if err != nil {
 		e.store.RecordIncident(store.Incident{Feature: "pipeline", Category: "pipeline", Stage: "history", Reason: "outgoing_history_failed", Source: "wxagd", Outcome: "sent"})
 	}
@@ -246,7 +246,7 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 		audit.Decision, audit.Reason = "allowed", "skipped"
 		return nil
 	}
-	d.rememberToolSend(d.chat, "sticker", "[Sticker]", res)
+	d.rememberToolSend(d.chat, "sticker", prompts.Sticker, res)
 	audit.Decision, audit.Reason = "allowed", "accepted"
 	d.wrote = true
 	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, d.chat, stickerKey(r))
