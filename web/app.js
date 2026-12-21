@@ -1066,6 +1066,41 @@
     el.textContent = text || "";
     return el;
   }
+  const errorFilters = {feature:"全部功能", category:"全部错误类型", model:"全部模型"};
+  const errorLabels = {
+    draft:"AI 草稿", dm:"私聊回复", group:"群聊回复", proactive:"主动发言", scheduled:"定时任务",
+    raw:"原文发送", confirm:"确认发送", learning:"记忆学习", sticker:"表情包分析", models:"模型列表",
+    quota:"额度与限流", permission:"工具与权限", response:"响应异常", runtime:"模型运行",
+    pipeline:"消息处理", http:"接口错误", tool:"工具执行", auth:"登录认证", WARN:"警告", ERROR:"错误",
+    backups:"数据备份", tasks:"任务管理", channels:"渠道设置", mail:"邮件", config:"配置", native:"微信管理",
+    overview:"系统总览", activity:"活动记录", control:"自动回复开关", chats:"会话列表",
+    public_default_deny:"不在普通会话工具白名单", public_forbidden_kind:"普通会话禁止此类工具",
+    hard_denylist_forbidden_tool:"工具命中禁止列表", hard_denylist_credential_path:"禁止访问凭证路径",
+    tool_failed:"工具执行失败", tool_call:"工具调用", tool_not_permitted_for_profile_or_capabilities:"会话权限或渠道能力不足", rpc_error:"ACP 接口异常",
+    process_start:"启动 agy", mcp_bind:"绑定工具", session_new:"创建会话", set_model:"选择模型", refresh:"刷新",
+    daemon:"系统服务", memory:"记忆", webui:"管理界面", "channel.native":"原生微信", "channel.weixinoc":"微信 OC",
+    draft_not_allowed:"草稿模式不允许此工具", tool_name_missing:"授权请求缺少工具名",
+    tool_name_missing_title_only:"工具名缺失，仅显示标题匹配只读工具", mcp_unbound:"未绑定 MCP 服务",
+    channel_or_permission_unavailable:"渠道不可用或无发言权限", channel_disabled:"渠道未启用", binding_expired:"会话或发言权限已失效", tools_disabled:"本任务禁用工具", task_denied:"定时任务未获授权",
+    quota_paused:"额度熔断中", quota_exceeded:"额度不足", rate_limit:"触发限流", auth_required:"需要重新登录",
+    timeout:"超时", incomplete_turn:"模型未正常结束", empty_response:"模型未返回正文", model_skipped:"模型选择跳过",
+    invalid_response:"响应格式异常", response_too_large:"响应超出长度上限", cancelled:"已取消",
+    operation_failed:"操作失败", permission_denied:"权限不足", process_exited:"模型进程退出",
+    not_sent:"未发送", unconfirmed:"发送结果待确认", request_permission:"工具授权", delivery:"消息投递",
+    prompt:"模型生成", validate:"结果校验", quota_check:"额度检查", network_error:"网络错误"
+  };
+  const errorLabel = key => Object.hasOwn(errorLabels,key) ? errorLabels[key] : key;
+  function showIncident(row) {
+    const item=node("article","","ops-row"), info=node("div"), detail=node("details");
+    const fields=[row.Source,errorLabel(row.Stage),row.Model,row.Tool,row.Kind,row.Stop,
+      row.Code && String(row.Code),row.DurationMS && row.DurationMS+" ms",errorLabel(row.Outcome)].filter(Boolean);
+    detail.append(node("summary","技术详情"),node("code",[
+      row.Feature,row.Category,row.Stage,row.Reason,row.Trace && "调用编号 "+row.Trace
+    ].filter(Boolean).join(" · ")));
+    info.append(node("h3",errorLabel(row.Feature)+" · "+errorLabel(row.Reason)),node("p",fields.join(" · ")),detail);
+    item.append(node("time",new Date(row.When).toLocaleString("zh-CN")),info,node("span",errorLabel(row.Category),"error"));
+    return item;
+  }
   let activityRequest = 0;
   function clearActivity() {
     activityRequest++;
@@ -1080,6 +1115,7 @@
     const view = $("activity-view").value, chat = $("activity-chat");
     const hint = $("activity-hint"), list = $("activity-rows");
     chat.hidden = view !== "messages";
+    for (const key in errorFilters) $("error-"+key).hidden = view !== "errors";
     if (chat.filterInput) chat.filterInput.hidden=chat.hidden;
     list.replaceChildren();
     hint.textContent = "正在读取…";
@@ -1101,7 +1137,21 @@
         params.set("channel", channel);
         params.set("chat", target);
       }
+      if (view==="errors") {
+        params.set("hours",$("activity-period").value);
+        for (const key in errorFilters) params.set(key,$("error-"+key).value);
+      }
       const data = await api("/api/activity?" + params);
+      if (id !== activityRequest) return;
+      if (view==="errors") {
+        for (const [key,label] of Object.entries(errorFilters)) {
+          const select=$("error-"+key), selected=select.value;
+          select.replaceChildren(new Option(label,""),...(data.filters[key]||[]).map(v=>new Option(key==="model"?v:errorLabel(v),v,false,v===selected)));
+        }
+        list.replaceChildren(...(data.rows||[]).map(showIncident));
+        hint.textContent=(list.children.length ? "最近 "+list.children.length+" 条" : "暂无错误记录")+" · 保留 30 天，最多 10,000 条 · 每小时清理";
+        return;
+      }
       const {account,preview}=data;
       const hours=Number($("activity-period").value);
       const rows=(data.rows||[]).filter(r=>!hours||Date.now()-Date.parse(r.When)<=hours*3600000);
@@ -1132,6 +1182,7 @@
     } catch (err) { if (id === activityRequest) hint.textContent = err.message; }
   }
   $("activity-period").onchange = $("activity-view").onchange = $("activity-chat").onchange = () => loadActivity();
+  for (const key in errorFilters) $("error-"+key).onchange=()=>loadActivity();
   $("activity-refresh").onclick = () => loadActivity(true);
   function adminPost(path, data) {
     return api("/api/" + path, {method: "POST", headers: {"Content-Type":"application/json","X-Wxagd-Action":"admin"}, body: JSON.stringify(data)});

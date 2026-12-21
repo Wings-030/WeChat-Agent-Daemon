@@ -3,7 +3,6 @@ package agy
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -13,7 +12,7 @@ import (
 )
 
 func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []byte) (result store.Sticker, callErr error) {
-	if err := a.checkQuota(ctx, model); err != nil {
+	if err := a.preflight(ctx, "sticker", model, ""); err != nil {
 		return store.Sticker{}, err
 	}
 	call := a.begin("sticker", model)
@@ -25,11 +24,13 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return item, e
 	}
 	defer os.RemoveAll(cwd)
-	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	call.stage = "process_start"
+	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, a.denyAll(call), a.logger)
 	if e != nil {
 		return item, e
 	}
 	defer client.Close()
+	call.stage = "session_new"
 	sid, e := client.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.StickerAnalysis, prompts.Text("sticker")))
 	if e != nil {
 		return item, e
@@ -38,6 +39,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		defer a.cleanSessionCache(cfg, sid)
 	}
 	defer client.SessionClose(ctx, sid)
+	call.stage = "set_model"
 	if model != "" {
 		if e = client.SessionSetModel(ctx, sid, model); e != nil {
 			return item, e
@@ -48,16 +50,25 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	if a.QuotaBlocked(model) {
 		return store.Sticker{}, errQuotaPaused
 	}
-	_, call.usage, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, nil, func(u SessionUpdate) {
+	call.stage = "prompt"
+	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, "Analyze this sticker.", images, nil, func(u SessionUpdate) {
+		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
 		}
 	})
-	if errors.Is(e, runtime.ErrQuotaExceeded) {
+	if e != nil {
 		return store.Sticker{}, e
 	}
-	if e != nil || text.Len() > 6000 || json.Unmarshal([]byte(text.String()), &item) != nil || strings.TrimSpace(item.Description) == "" {
-		return store.Sticker{}, errors.New("sticker classification failed")
+	if err := call.checkStop(); err != nil {
+		return item, err
+	}
+	call.stage = "validate"
+	if text.Len() > 6000 {
+		return item, errLarge
+	}
+	if json.Unmarshal([]byte(text.String()), &item) != nil || strings.TrimSpace(item.Description) == "" {
+		return store.Sticker{}, errInvalid
 	}
 	return item, nil
 }

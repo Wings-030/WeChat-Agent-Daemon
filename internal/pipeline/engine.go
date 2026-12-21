@@ -182,7 +182,32 @@ func (e *Engine) adminProfileContext(ctx context.Context, admin bool) string {
 	return strings.TrimSpace(prof.Content)
 }
 
-func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (ProactiveResult, error) {
+func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (result ProactiveResult, failure error) {
+	trace := rand.Text()[:12]
+	started := time.Now()
+	feature := "proactive"
+	switch req.Mode {
+	case "draft", "raw", "confirm":
+		feature = req.Mode
+	}
+	if req.scheduled != nil {
+		feature = "scheduled"
+	}
+	stage, model := "prepare", ""
+	reason := ""
+	defer func() {
+		if failure == nil || stage == "runtime" {
+			return
+		}
+		i := store.Incident{Feature: feature, Model: model, Trace: trace, Source: "wxagd", Stage: stage, Category: "pipeline", Reason: store.ErrorClass(failure), DurationMS: time.Since(started).Milliseconds(), Outcome: "not_sent"}
+		if stage == "delivery" {
+			i.Outcome = "unconfirmed"
+		}
+		if reason != "" {
+			i.Reason = reason
+		}
+		e.store.RecordIncident(i)
+	}()
 	if req.Mode == "cancel" {
 		e.drafts.Delete(req.Ticket)
 		return ProactiveResult{}, nil
@@ -203,6 +228,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	stop := context.AfterFunc(binding, cancel)
 	defer func() { stop(); cancel() }()
 	cfg := e.cfgFn()
+	model = cfg.Runtime.Agy.ModelFor(chName, chatID)
 	isGroup := strings.HasSuffix(chatID, "@chatroom")
 	admin := runtime.IsAdmin(cfg.Admins, chName, chatID, isGroup)
 	account, enabled := channelAccount(cfg, chName)
@@ -219,10 +245,12 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			runtime.IsAdmin(current.Admins, chName, chatID, isGroup) == admin && (chName != "weixinoc" || admin)
 	}
 	if e.channels == nil || !valid() {
+		reason = "channel_or_permission_unavailable"
 		return ProactiveResult{}, errors.New("渠道不可用或没有发言权限")
 	}
 	_, ok := e.channels.Get(chName)
 	if !ok {
+		reason = "channel_disabled"
 		return ProactiveResult{}, errors.New("渠道未启用")
 	}
 	chatLock := e.lockForChat(chName, chatID)
@@ -277,14 +305,26 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			}
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
-			spec := runtime.SessionSpec{DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: draftSystem(cfg)}
+			stage = "runtime"
+			spec := runtime.SessionSpec{TraceID: trace, DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: draftSystem(cfg)}
 			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
 			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
 			if errors.Is(err, runtime.ErrQuotaExceeded) {
 				return ProactiveResult{}, errors.New("模型额度不足或限流，草稿生成已暂停")
 			}
-			if err != nil || !valid() || strings.TrimSpace(text) == "" || isSkipSignal(text) {
-				return ProactiveResult{}, errors.New("草稿生成失败，没有发送消息")
+			if err == nil {
+				stage = "validate"
+				switch {
+				case !valid():
+					reason = "binding_expired"
+				case strings.TrimSpace(text) == "":
+					reason = "empty_response"
+				case isSkipSignal(text):
+					reason = "model_skipped"
+				}
+			}
+			if err != nil || reason != "" {
+				return ProactiveResult{}, fmt.Errorf("草稿生成失败，没有发送消息。请查看活动记录 → 错误日志（%s）", trace)
 			}
 			ticket := rand.Text()
 			e.drafts.Store(ticket, dest)
@@ -304,6 +344,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			if !enabled || !valid() || e.IsPaused() {
 				return ProactiveResult{}, errors.New("收件人变化或草稿已失效，请重新生成")
 			}
+			stage = "delivery"
 			if err := sendText(ctx, ch, mcp.SendTextRequest{ChatID: chatID, Text: req.Prompt}); err != nil {
 				return ProactiveResult{}, errors.New("发送结果待确认，请先查看微信")
 			}
@@ -333,6 +374,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SystemPrompt:    e.chatSystem(cfg, chName, admin),
 		MediaSandboxDir: sandboxDir,
 	}
+	spec.TraceID = trace
 	spec.Purpose = "proactive"
 	if req.scheduled != nil {
 		spec.Purpose = "scheduled"
@@ -346,12 +388,14 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
 	input.TurnNotes = delivery.turnNotes
+	stage = "runtime"
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {
 		return ProactiveResult{}, err
 	}
 
 	latencyMS := time.Since(start).Milliseconds()
+	stage = "delivery"
 	humanized, err := delivery.finish(ctx, res, cfg.Pipeline, admin)
 	if delivery.wrote && e.store != nil {
 		if recordErr := e.store.RecordReply(ctx, chName, chatID, 0); recordErr != nil {
@@ -748,7 +792,12 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			}
 		}
 	}
+	purpose := "dm"
+	if batch.IsGroup {
+		purpose = "group"
+	}
 	if e.quotaBlocked(cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID)) {
+		e.store.RecordIncident(store.Incident{Feature: purpose, Model: cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID), Category: "quota", Stage: "quota_check", Reason: "quota_paused", Source: "wxagd", Outcome: "not_sent"})
 		// Finalize the receipt without typing or sending a late reply.
 		e.finish(ctx, ids)
 		return
@@ -811,6 +860,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	if turnAdmin {
 		hooks.Admin = e.adminTurn(cfg, *batch, valid)
 	}
+	spec.TraceID = rand.Text()[:12]
 	delivery := e.newDelivery(ctx, &spec, batch.AccountID, valid, &hooks)
 	defer delivery.seal()
 	e.bindTools(ctx, &spec, valid, hooks)
@@ -872,7 +922,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 
 	output, err := delivery.finish(ctx, res, cfg.Pipeline, turnAdmin)
 	if err != nil {
+		e.store.RecordIncident(store.Incident{Feature: purpose, Model: spec.ModelID, Trace: spec.TraceID, Stage: "delivery", Category: "pipeline", Reason: store.ErrorClass(err), Source: "wxagd", Outcome: "unconfirmed", Stop: res.StopReason})
 		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)
+	}
+	if err == nil && output.Empty && !delivery.wrote {
+		e.store.RecordIncident(store.Incident{Feature: purpose, Model: spec.ModelID, Trace: spec.TraceID, Stage: "validate", Category: "response", Reason: "empty_response", Source: "wxagd", Outcome: "not_sent", Stop: res.StopReason})
 	}
 	if delivery.wrote && e.store != nil {
 		if !batch.IsGroup && batch.Items[len(batch.Items)-1].Kind != channel.KindSticker && len(output.Bubbles) > 0 {

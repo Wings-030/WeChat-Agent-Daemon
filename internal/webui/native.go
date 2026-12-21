@@ -20,7 +20,7 @@ func nativeOrigin(r *http.Request) bool {
 
 func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	reject := func(code int, reason string) {
+	reject := func(code int, reason incidentLabel) {
 		if s.store != nil {
 			s.logAdmin(r, "native_management", false)
 		}
@@ -116,7 +116,7 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		msg := "操作失败，请检查目标和权限"
+		var msg incidentLabel = "操作失败，请检查目标和权限"
 		switch err.Error() {
 		case "native result unknown":
 			msg = "结果未知，请查询操作记录，勿重复提交"

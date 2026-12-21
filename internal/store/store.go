@@ -13,7 +13,8 @@ import (
 
 // Store manages core operational persistence in SQLite.
 type Store struct {
-	db *sql.DB
+	db             *sql.DB
+	redactIncident func(string) string
 }
 
 // Open initializes the SQLite database at dbPath, configures WAL/pragmas, and

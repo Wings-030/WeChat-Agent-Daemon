@@ -10,6 +10,7 @@ import (
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
+	"wechat-agent-daemon/internal/store"
 )
 
 func (e *Engine) taskAllowed(c *config.Config, t scheduler.Target) bool {
@@ -22,6 +23,7 @@ func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 	cfg := e.cfgFn()
 	if e.taskAllowed(cfg, t.Target) {
 		if e.quotaBlocked(cfg.Runtime.Agy.ModelFor(t.Channel, t.Chat)) {
+			e.store.RecordIncident(store.Incident{Feature: "scheduled", Model: cfg.Runtime.Agy.ModelFor(t.Channel, t.Chat), Category: "quota", Stage: "quota_check", Reason: "quota_paused", Source: "wxagd", Outcome: "not_sent"})
 			return e.store.FinishTask(ctx, t.ID, "skipped")
 		}
 		turn, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -34,6 +36,9 @@ func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 				status = "skipped"
 			}
 		}
+	}
+	if status == "denied" {
+		e.store.RecordIncident(store.Incident{Feature: "scheduled", Category: "permission", Stage: "prepare", Reason: "task_denied", Source: "wxagd", Outcome: "not_sent"})
 	}
 	return e.store.FinishTask(ctx, t.ID, status)
 }

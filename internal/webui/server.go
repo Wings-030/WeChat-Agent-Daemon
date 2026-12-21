@@ -243,8 +243,32 @@ func (s *Server) routes() http.Handler {
 		fileSrv.ServeHTTP(w, r)
 	}))
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.store == nil || !strings.HasPrefix(r.URL.Path, "/api/") {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		rw := &statusWriter{ResponseWriter: w}
+		started := time.Now()
+		mux.ServeHTTP(rw, r)
+		if rw.status >= 400 && r.Pattern != "/" && r.Pattern != "" && !(rw.status == 401 && r.Pattern != "/api/auth/login") {
+			feature, _, _ := strings.Cut(strings.TrimPrefix(r.Pattern, "/api/"), "/")
+			if rw.reason == "" {
+				rw.reason = http.StatusText(rw.status)
+			}
+			s.store.RecordIncident(store.Incident{Feature: feature, Category: "http", Stage: r.Pattern, Code: rw.status, Reason: rw.reason, Source: "wxagd", DurationMS: time.Since(started).Milliseconds()})
+		}
+	})
 }
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	reason string
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *statusWriter) WriteHeader(code int)        { w.status = code; w.ResponseWriter.WriteHeader(code) }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -417,7 +441,7 @@ func (s *Server) handleMailTest(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.cfgMgr.Get().Mail
 	if err := c.ValidateDelivery(); err != nil {
-		writeJSONError(w, 400, err.Error())
+		writeDynamicError(w, 400, "邮件配置校验失败", err.Error())
 		return
 	}
 	if s.previewNative != nil {
@@ -427,7 +451,7 @@ func (s *Server) handleMailTest(w http.ResponseWriter, r *http.Request) {
 	err := ops.TestMail(r.Context(), c)
 	s.logAdmin(r, "mail_test", err == nil)
 	if err != nil {
-		writeJSONError(w, 502, err.Error())
+		writeDynamicError(w, 502, "测试邮件发送失败", err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"accepted": true})
@@ -440,12 +464,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		masked, flags := maskConfigSecrets(cfg)
 		yamlBytes, err := yaml.Marshal(masked)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeDynamicError(w, http.StatusInternalServerError, "读取配置序列化失败", err.Error())
 			return
 		}
 		var generic map[string]any
 		if err := yaml.Unmarshal(yamlBytes, &generic); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeDynamicError(w, http.StatusInternalServerError, "读取配置解析失败", err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -465,7 +489,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		yamlBytes, err := yaml.Marshal(body.Config)
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置序列化失败: %v", err))
+			writeDynamicError(w, http.StatusBadRequest, "配置序列化失败", fmt.Sprintf("配置序列化失败: %v", err))
 			return
 		}
 
@@ -473,7 +497,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		dec := yaml.NewDecoder(bytes.NewReader(yamlBytes))
 		dec.KnownFields(true)
 		if err := dec.Decode(next); err != nil && !errors.Is(err, io.EOF) {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置字段解析失败: %v", err))
+			writeDynamicError(w, http.StatusBadRequest, "配置字段解析失败", fmt.Sprintf("配置字段解析失败: %v", err))
 			return
 		}
 
@@ -509,11 +533,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := restoreBlankSecrets(next, current); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
+			writeDynamicError(w, http.StatusBadRequest, "恢复配置凭证失败", err.Error())
 			return
 		}
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
+			writeDynamicError(w, http.StatusBadRequest, "配置校验或保存失败", fmt.Sprintf("配置校验或保存失败: %v", err))
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"saved": true})
@@ -589,7 +613,7 @@ func (s *Server) handleProactiveSend(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/proactive/preview" {
 		v, err := s.pipeline.PreviewPrompt(r.Context(), req)
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
+			writeDynamicError(w, http.StatusBadRequest, "提示词预览失败", err.Error())
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -598,7 +622,7 @@ func (s *Server) handleProactiveSend(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.pipeline.TriggerProactive(r.Context(), req)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeDynamicError(w, http.StatusBadRequest, "发言处理失败", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -615,7 +639,7 @@ func (s *Server) handleNativeConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := na.Connect(r.Context()); err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
+		writeDynamicError(w, http.StatusBadGateway, "微信连接失败", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -664,7 +688,7 @@ func (s *Server) handleWeixinOCQRStart(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := oc.GetLoginQRCode(r.Context())
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
+		writeDynamicError(w, http.StatusBadGateway, "获取登录二维码失败", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, sess)
@@ -686,7 +710,7 @@ func (s *Server) handleWeixinOCQRPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	st, botTok, botID, userID, baseURL, err := oc.PollQRCodeStatus(r.Context(), qrCode)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
+		writeDynamicError(w, http.StatusBadGateway, "查询扫码状态失败", err.Error())
 		return
 	}
 	// If confirmed, persist new credentials safely via SaveAndReload without exposing token back to browser.
@@ -735,7 +759,7 @@ func (s *Server) handleWeixinOCToggle(w http.ResponseWriter, r *http.Request) {
 		next := cloneConfig(s.cfgMgr.Get())
 		next.Channels.WeixinOC.Enabled = req.Enabled
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
+			writeDynamicError(w, http.StatusBadRequest, "保存渠道配置失败", err.Error())
 			return
 		}
 	}
@@ -851,7 +875,16 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
+// Keep the diagnostic label separate from responses containing dynamic data.
+type incidentLabel string
+
+func writeJSONError(w http.ResponseWriter, status int, msg incidentLabel) {
+	writeDynamicError(w, status, msg, string(msg))
+}
+func writeDynamicError(w http.ResponseWriter, status int, label incidentLabel, msg string) {
+	if rw, ok := w.(*statusWriter); ok {
+		rw.reason = string(label)
+	}
 	writeJSON(w, status, map[string]any{"error": msg})
 }
 

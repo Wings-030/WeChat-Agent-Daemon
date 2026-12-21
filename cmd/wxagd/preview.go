@@ -505,6 +505,7 @@ mcp:
 }
 
 func seedPreviewData(ctx context.Context, env *previewEnv) error {
+	env.Store.RecordIncident(store.Incident{Feature: "draft", Model: "preview-model", Category: "permission", Stage: "request_permission", Reason: "draft_not_allowed", Source: "wxagd", Tool: "run_command", Kind: "execute", Trace: "preview-01", Outcome: "not_sent"})
 	now := time.Now().UTC()
 	cfg := env.CfgMgr.Get()
 

@@ -113,11 +113,20 @@ func (a *Adapter) RunTurn(
 	if model == "" {
 		model = strings.TrimSpace(cfg.Runtime.Agy.DefaultModel)
 	}
-	if err := a.checkQuota(ctx, model); err != nil {
+	if err := a.preflight(ctx, purpose, model, spec.TraceID); err != nil {
 		return runtime.TurnResult{}, err
 	}
 	call := a.begin(purpose, model)
-	defer func() { a.finish(call, turnErr) }()
+	if spec.TraceID != "" {
+		call.trace = spec.TraceID
+	}
+	defer func() {
+		if turnErr == nil {
+			a.finish(call, call.checkStop())
+		} else {
+			a.finish(call, turnErr)
+		}
+	}()
 	if a.isClosed() {
 		return runtime.TurnResult{}, runtime.ErrSessionClosed
 	}
@@ -132,11 +141,13 @@ func (a *Adapter) RunTurn(
 	// One ACP session per chat. Tool permissions come from the live permission
 	// callback, which only elevates the configured administrator ID.
 	turn := spec
+	turn.TraceID, turn.Purpose, turn.ModelID = call.trace, purpose, model
 	cwd := a.resolveCWD(cfg)
 	if err := os.MkdirAll(cwd, 0o750); err != nil {
 		return runtime.TurnResult{}, fmt.Errorf("agy: ensure cwd %q: %w", cwd, err)
 	}
 
+	call.stage = "process_start"
 	mp, err := a.ensureProcess(turnCtx, cfg, spec, cwd)
 	if err != nil {
 		return runtime.TurnResult{}, err
@@ -144,6 +155,7 @@ func (a *Adapter) RunTurn(
 
 	defer a.setBusy(mp, false)
 	if spec.BindMCP != nil {
+		call.stage = "mcp_bind"
 		key, server, release, bindErr := spec.BindMCP(mp.mcpKey)
 		if bindErr != nil {
 			return runtime.TurnResult{}, fmt.Errorf("agy: activate MCP: %w", bindErr)
@@ -155,6 +167,7 @@ func (a *Adapter) RunTurn(
 	mp.active.Store(&turn)
 	defer mp.active.Store(nil)
 
+	call.stage = "session"
 	recovered, err := a.ensureSession(turnCtx, cfg, spec, mp, cwd)
 	if err != nil {
 		if errors.Is(err, runtime.ErrProcessExited) {
@@ -204,7 +217,9 @@ func (a *Adapter) RunTurn(
 	if a.QuotaBlocked(mp.modelID) {
 		return runtime.TurnResult{}, errQuotaPaused
 	}
+	call.stage = "prompt"
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, input.Audio, func(u SessionUpdate) {
+		a.observeTool(call, u)
 		switch u.Type {
 		case "agent_thought_chunk":
 			if onEvent != nil && u.Text != "" {
@@ -238,6 +253,7 @@ func (a *Adapter) RunTurn(
 		}
 	})
 
+	call.stop = stopReason
 	call.usage = usage
 	if promptErr != nil {
 		if turnCtx.Err() != nil {
@@ -399,11 +415,15 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 	mp := &managedProc{cwd: cwd, lastUsed: time.Now().UTC(), busy: true}
 	permCallback := func(permCtx context.Context, params PermissionParams) bool {
 		spec := mp.active.Load()
-		if spec == nil || (spec.Valid != nil && !spec.Valid()) {
-			return false
+		if spec == nil {
+			return a.denied("agy", "", "", params, "no_active_turn")
+		}
+		deny := func(reason string) bool { return a.denied(spec.Purpose, spec.ModelID, spec.TraceID, params, reason) }
+		if spec.Valid != nil && !spec.Valid() {
+			return deny("binding_expired")
 		}
 		if a.policy == nil {
-			return spec.Admin
+			return spec.Admin || deny("no_policy")
 		}
 		dec := a.policy.Evaluate(permCtx, runtime.PermissionRequest{
 			Channel:         spec.Channel,
@@ -416,7 +436,7 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 			Args:            params.ToolCall.Args,
 			MediaSandboxDir: spec.MediaSandboxDir,
 		})
-		return dec.Allowed
+		return dec.Allowed || deny(dec.Reason)
 	}
 
 	client, err := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, args, cwd, permCallback, a.logger)

@@ -28,6 +28,36 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	var rows []activityRow
 	fail := func() { writeJSONError(w, 503, "记录暂不可用") }
 	switch q.Get("view") {
+	case "errors":
+		var since int64
+		switch q.Get("hours") {
+		case "1", "24", "168":
+			period, _ := time.ParseDuration(q.Get("hours") + "h")
+			since = time.Now().Add(-period).UnixMilli()
+		}
+		entries, err := s.store.Incidents(ctx, since, q.Get("feature"), q.Get("model"), q.Get("category"))
+		if err != nil {
+			fail()
+			return
+		}
+		filters, err := s.store.IncidentFilters(ctx)
+		if err != nil || s.cfgMgr.Get() != cfg {
+			fail()
+			return
+		}
+		for j := range entries {
+			i := &entries[j]
+			i.Tool = filter.Redact(i.Tool)
+			i.Model = filter.Redact(i.Model)
+			i.Reason = filter.Redact(i.Reason)
+		}
+		for k, values := range filters {
+			for j, v := range values {
+				filters[k][j] = filter.Redact(v)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"rows": entries, "filters": filters})
+		return
 	case "messages":
 		ch, chat := q.Get("channel"), q.Get("chat")
 		_, err := s.store.GetChatSession(ctx, ch, chat)

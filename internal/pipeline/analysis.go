@@ -171,6 +171,6 @@ func (e *Engine) finishAnalysis(jobCtx context.Context, account string, job stor
 		return
 	}
 	if !ok && e.ctx.Err() == nil && e.logger != nil {
-		e.logger.Warn("sticker analysis failed", "kind", job.Kind, "sticker", job.ID, "reason", reason)
+		e.logger.With("component", "sticker").Warn("sticker analysis failed", "kind", job.Kind, "sticker", job.ID, "reason", reason)
 	}
 }

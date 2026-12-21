@@ -125,6 +125,9 @@ func run() error {
 		}
 	}()
 
+	coreStore.SetIncidentRedactor(secretRegistry.Redact)
+	logger, flushIncidents := incidentLogger(logger, coreStore)
+	defer flushIncidents()
 	memStore, err := memory.Open(ctx, cfg.Daemon.MemoryDBPath, memory.Options{
 		Embedder: buildEmbedder(cfg),
 		Logger:   logger.With("component", "memory"),
@@ -306,7 +309,7 @@ func run() error {
 		defer timer.Stop()
 		for {
 			if err := backups.Due(backupCtx, time.Duration(cfgMgr.Get().Daemon.BackupInterval)); err != nil && backupCtx.Err() == nil {
-				logger.Error("scheduled snapshot failed")
+				logger.With("component", "backups").Error("scheduled snapshot failed")
 			}
 			select {
 			case <-backupCtx.Done():
@@ -370,6 +373,9 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			now := time.Now()
+			if err := coreStore.PruneIncidents(ctx, now); err != nil && ctx.Err() == nil {
+				logger.Warn("prune incidents", "error", err)
+			}
 			if err := coreStore.PruneInbox(ctx, now); err != nil && ctx.Err() == nil {
 				logger.Warn("prune inbox", "error", err)
 			}

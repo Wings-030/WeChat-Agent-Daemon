@@ -22,7 +22,7 @@ func (s *Server) nativeAccounts(w http.ResponseWriter, r *http.Request, c config
 	defer cancel()
 	items, err := native.New(native.Options{Config: c}).Accounts(ctx)
 	if err != nil {
-		writeJSONError(w, 502, err.Error())
+		writeDynamicError(w, 502, "获取微信账号失败", err.Error())
 		return nil, false
 	}
 	return items, true
@@ -104,7 +104,7 @@ func (s *Server) handleNativeQRStart(w http.ResponseWriter, r *http.Request) {
 	if len(items) == 0 && id == "" && r.URL.Query().Get("create") == "1" {
 		created, err := native.New(native.Options{Config: c}).CreateLoginAccount(r.Context())
 		if err != nil {
-			writeJSONError(w, 502, err.Error())
+			writeDynamicError(w, 502, "切换微信账号失败", err.Error())
 			return
 		}
 		account.ID = created

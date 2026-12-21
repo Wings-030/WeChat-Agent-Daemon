@@ -112,6 +112,7 @@ ssh -N -L 8765:127.0.0.1:8765 user@SERVER
 | 操作 | 命令 |
 | --- | --- |
 | 查看状态 | `systemctl --user status wxagd` |
+| 排查错误 | 活动记录 → 错误日志。按时间、功能、模型或错误类型筛选，在技术详情中核对调用编号。每小时清理一次，保留最近 30 天内的最新 1 万条记录。 |
 | 查看实时日志 | `journalctl --user -u wxagd -f` |
 | 重启服务 | `systemctl --user restart wxagd` |
 | 更新到最新版，要求在 `main` 分支且没有未提交的改动 | `./update.sh` |

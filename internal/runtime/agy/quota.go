@@ -151,6 +151,7 @@ func (a *Adapter) RefreshQuota(ctx context.Context) error {
 	ok := err == nil && parseErr == nil
 	a.stats.applyQuota(buckets, ok, time.Now())
 	if !ok || a.Monitor().Stale {
+		a.cliFailure("quota", ctx, err)
 		return errors.New("quota unavailable")
 	}
 	return nil
