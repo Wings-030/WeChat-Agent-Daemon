@@ -695,5 +695,10 @@ input[type=search] + select { margin-top: 6px; }
 #prompt-prefs summary, #prompt-preview summary { cursor: pointer; font-weight: 600; }
 #prompt-prefs .hint, #prompt-preview .hint { margin: 10px 0; }
 #sections #prompt-prefs textarea:not([hidden]) { min-height: 72px; }
-#prompt-defaults, #preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 monospace; max-height: 26rem; overflow: auto; }
+#prompt-catalog details { padding: 8px 0 0 12px; }
+#prompt-tools { max-height: 26rem; overflow: auto; overflow-wrap: anywhere; }
+#prompt-tools details { border-top: 1px solid var(--line); padding: 8px 0; }
+#prompt-tools summary { font: 13px/1.6 monospace; }
+#prompt-tools p { margin: 6px 0; }
+#prompt-catalog pre, #preview-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.6 monospace; max-height: 26rem; overflow: auto; }
 #prompt-preview .actions { flex-wrap: wrap; }

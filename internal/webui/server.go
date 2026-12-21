@@ -477,6 +477,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"secrets":         flags,
 			"builtinCommands": config.BuiltinCommands(),
 			"promptDefaults":  prompt.Defaults(),
+			"promptFormats":   prompt.ContextFormats(),
+			"promptTools":     prompt.ToolDefaults(),
 		})
 
 	case http.MethodPut:

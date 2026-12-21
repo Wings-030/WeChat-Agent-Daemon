@@ -333,9 +333,17 @@ webui:
 
 	// 5. PUT /api/config preserves blank secrets and hot-reloads persona.
 	var cfgResp struct {
+		PromptFormats map[string]string
+		PromptTools   map[string]struct{ Description string }
+
 		Config map[string]any `json:"config"`
 	}
-	_ = json.Unmarshal(cfgBody, &cfgResp)
+	if err := json.Unmarshal(cfgBody, &cfgResp); err != nil {
+		t.Fatal(err)
+	}
+	if cfgResp.PromptFormats["quote"] == "" || cfgResp.PromptTools["wechat_pat"].Description == "" {
+		t.Fatal("missing built-in prompt catalog")
+	}
 	runtimeCfg, ok := cfgResp.Config["runtime"].(map[string]any)
 	if !ok || runtimeCfg["idle_process_ttl"] != "15m0s" {
 		t.Fatalf("GET /api/config missing idle_process_ttl: %v", cfgResp.Config["runtime"])
