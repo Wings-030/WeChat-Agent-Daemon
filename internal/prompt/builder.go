@@ -26,17 +26,20 @@ func System(persona string, admin, voice, media bool) string {
 	if admin {
 		role = "admin"
 	}
-	var capabilities []string
+	capabilities := []string{Text("listen")}
 	if voice {
 		capabilities = append(capabilities, Text("voice"))
-	} else {
-		capabilities = append(capabilities, "Listen to voice directly.")
+
 	}
 	if media {
 		capabilities = append(capabilities, Text("media"))
 	}
 	return Join(persona, Text("core")+"\n"+Text("memory"), strings.Join(capabilities, " "), Text(role))
 }
+func StickerAnalysis() string {
+	return Text("sticker_request") + " " + Text("sticker")
+}
+
 func Join(parts ...string) string {
 	var result []string
 	for _, part := range parts {
