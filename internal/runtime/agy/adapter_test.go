@@ -134,6 +134,10 @@ func TestHelperACPServer(t *testing.T) {
 			})
 
 		case "session/prompt":
+			if mode == "quota" {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "quota exhausted: private upstream detail"}})
+				continue
+			}
 			if mode == "hang_prompt" {
 				// Sleep longer than test turn timeout to verify cancellation & kill.
 				time.Sleep(10 * time.Second)

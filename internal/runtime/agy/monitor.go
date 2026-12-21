@@ -12,6 +12,7 @@ import (
 )
 
 type monitor struct {
+	quotaState
 	sync.Mutex
 	data   runtime.Monitor
 	models sync.Mutex
@@ -21,6 +22,11 @@ func (a *Adapter) Monitor() runtime.Monitor {
 	a.stats.Lock()
 	defer a.stats.Unlock()
 	v := a.stats.data
+	for _, h := range a.stats.cooldowns {
+		if h.Until > time.Now().UnixMilli() {
+			v.Holds = append(v.Holds, h)
+		}
+	}
 	v.Usage = append([]runtime.UsageBucket(nil), v.Usage...)
 	v.Stale = v.Stale || time.Since(time.UnixMilli(v.Sampled)) > 10*time.Minute
 	return v
@@ -95,35 +101,36 @@ func parseModels(raw []byte) ([]string, []runtime.ModelOption) {
 func (a *Adapter) StartMonitor(parent context.Context) func() {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
+	ready := make(chan struct{})
+	wake := make(chan struct{}, 1)
+	a.stats.Lock()
+	a.stats.ready = ready
+	a.stats.wake = wake
+	a.stats.Unlock()
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for {
-			path := a.cfgFn().Runtime.Agy.BinaryPath
-			run := func(args ...string) ([]byte, error) {
-				c, stop := context.WithTimeout(ctx, 20*time.Second)
-				defer stop()
-				cmd := exec.CommandContext(c, path, args...)
-				cmd.WaitDelay = time.Second
-				return cmd.Output()
+		a.sampleQuota(ctx)
+		close(ready)
+		nextCatalog := time.Time{}
+		for ctx.Err() == nil {
+			if !time.Now().Before(nextCatalog) {
+				_ = a.RefreshModels(ctx)
+				nextCatalog = time.Now().Add(5 * time.Minute)
 			}
-			raw, err := run("usage", "--json")
-			buckets, parseErr := parseQuota(raw)
-			a.stats.Lock()
-			d := &a.stats.data
-			d.Stale = err != nil || parseErr != nil
-			if !d.Stale {
-				d.Buckets = buckets
-				d.Sampled = time.Now().UnixMilli()
+			delay := 5 * time.Minute
+			for _, b := range a.Monitor().Buckets {
+				if b.Remaining == 0 {
+					delay = time.Minute
+					break
+				}
 			}
-			a.stats.Unlock()
-			_ = a.RefreshModels(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-wake:
+			case <-time.After(delay):
 			}
+			a.sampleQuota(ctx)
 		}
 	}()
 	return func() { cancel(); <-done }
@@ -174,6 +181,9 @@ func (a *Adapter) finish(m *measurement, err error) {
 	d.ElapsedMS += elapsed
 	if err != nil {
 		d.Failures++
+		if errors.Is(err, runtime.ErrQuotaExceeded) && !errors.Is(err, errQuotaPaused) {
+			a.stats.reject(m.model, err, time.Now())
+		}
 	}
 	var row *runtime.UsageBucket
 	for i := range d.Usage {

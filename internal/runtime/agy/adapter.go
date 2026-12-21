@@ -104,14 +104,20 @@ func (a *Adapter) RunTurn(
 			purpose = "group"
 		}
 	}
-	call := a.begin(purpose, spec.ModelID)
-	defer func() { a.finish(call, turnErr) }()
-	cfg := a.cfgFn()
-
 	lock := a.lockForChat(spec.Channel, spec.ChatID)
 	lock.Lock()
 	defer lock.Unlock()
 
+	cfg := a.cfgFn()
+	model := strings.TrimSpace(spec.ModelID)
+	if model == "" {
+		model = strings.TrimSpace(cfg.Runtime.Agy.DefaultModel)
+	}
+	if err := a.checkQuota(ctx, model); err != nil {
+		return runtime.TurnResult{}, err
+	}
+	call := a.begin(purpose, model)
+	defer func() { a.finish(call, turnErr) }()
 	if a.isClosed() {
 		return runtime.TurnResult{}, runtime.ErrSessionClosed
 	}
@@ -194,6 +200,9 @@ func (a *Adapter) RunTurn(
 	}
 	if spec.Valid != nil && !spec.Valid() {
 		return runtime.TurnResult{}, context.Canceled
+	}
+	if a.QuotaBlocked(mp.modelID) {
+		return runtime.TurnResult{}, errQuotaPaused
 	}
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, input.Audio, func(u SessionUpdate) {
 		switch u.Type {
@@ -459,7 +468,7 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 					}
 					return false, nil
 				}
-				if errors.Is(loadErr, runtime.ErrAuthRequired) || ctx.Err() != nil {
+				if errors.Is(loadErr, runtime.ErrQuotaExceeded) || errors.Is(loadErr, runtime.ErrAuthRequired) || ctx.Err() != nil {
 					return false, loadErr
 				}
 				a.logger.Warn("agy session/load failed; recovering with fresh session and cold-start history",

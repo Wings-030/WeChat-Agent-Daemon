@@ -19,7 +19,11 @@ func (e *Engine) taskAllowed(c *config.Config, t scheduler.Target) bool {
 }
 func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 	status := "denied"
-	if e.taskAllowed(e.cfgFn(), t.Target) {
+	cfg := e.cfgFn()
+	if e.taskAllowed(cfg, t.Target) {
+		if e.quotaBlocked(cfg.Runtime.Agy.ModelFor(t.Channel, t.Chat)) {
+			return e.store.FinishTask(ctx, t.ID, "skipped")
+		}
 		turn, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		result, err := e.TriggerProactive(turn, ProactiveRequest{Channel: t.Channel, ChatID: t.Chat, Prompt: t.Prompt, scheduled: t})

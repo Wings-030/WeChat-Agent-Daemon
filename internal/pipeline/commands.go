@@ -187,6 +187,13 @@ func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 		}
 	}
 	m := e.Monitor()
+	for _, h := range m.Holds {
+		name := h.Group
+		if name == "" {
+			name = "部分模型"
+		}
+		fmt.Fprintf(&b, "\n- %s 额度不足或限流，已暂停 AI 调用", name)
+	}
 	if m.Sampled == 0 {
 		b.WriteString("\n- 额度暂不可用")
 	} else {
@@ -195,6 +202,9 @@ func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 		}
 		for _, q := range m.Buckets {
 			fmt.Fprintf(&b, "\n- %s %s 剩余 %.1f%%", q.Group, q.Window, 100*q.Remaining)
+			if q.Remaining == 0 {
+				b.WriteString("（已暂停）")
+			}
 		}
 	}
 	return strings.TrimSpace(b.String())
@@ -202,7 +212,9 @@ func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 
 func (e *Engine) Monitor() runtime.Monitor {
 	if m, ok := e.rt.(runtime.Monitored); ok {
-		return m.Monitor()
+		snapshot := m.Monitor()
+		snapshot.DefaultBlocked = e.quotaBlocked(e.cfgFn().Runtime.Agy.DefaultModel)
+		return snapshot
 	}
 	return runtime.Monitor{Stale: true}
 }

@@ -2,11 +2,13 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 	"wechat-agent-daemon/internal/channel/native"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -47,7 +49,7 @@ func (e *Engine) analysisLoop() {
 		var wg sync.WaitGroup
 		started := 0
 		for _, job := range jobs {
-			if job.State != "waiting" {
+			if job.State != "waiting" || (job.Kind != "embed" && e.quotaBlocked(settings.Model)) {
 				continue
 			}
 			wg.Add(1)
@@ -128,6 +130,9 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 			return true, false, "analysis superseded"
 		}
 		found, err := describerRuntime.DescribeSticker(ctx, settings.Model, original.Image)
+		if errors.Is(err, runtime.ErrQuotaExceeded) {
+			return false, false, ""
+		}
 		if err != nil {
 			return true, false, "describe: " + err.Error()
 		}
