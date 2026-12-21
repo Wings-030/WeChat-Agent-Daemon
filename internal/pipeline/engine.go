@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	prompts "wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -242,6 +241,16 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
+	req.Channel, req.ChatID = chName, chatID
+	aud := audience(cfg, chName, account, chatID, chatID, isGroup, admin)
+	var input runtime.PromptInput
+	if req.Mode == "" || req.Mode == "draft" {
+		var err error
+		input, err = e.composeInput(ctx, cfg, aud, account, req)
+		if err != nil {
+			return ProactiveResult{}, err
+		}
+	}
 	if req.Mode != "" {
 		type recipient struct {
 			binding       context.Context
@@ -260,7 +269,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			}
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
-			text, err := writer.Draft(draftCtx, cfg.Runtime.Agy.ModelFor(chName, chatID), cfg.Persona.SystemPrompt, prompt)
+			text, err := writer.Draft(draftCtx, cfg.Runtime.Agy.ModelFor(chName, chatID), cfg.Persona.SystemPrompt, runtime.BuildTurnPrompt(input))
 			if err != nil || !valid() || strings.TrimSpace(text) == "" {
 				return ProactiveResult{}, errors.New("草稿生成失败，没有发送消息")
 			}
@@ -286,16 +295,6 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 			return ProactiveResult{}, errors.New("无效的发消息操作")
 		}
 	}
-	aud := audience(cfg, chName, account, chatID, chatID, isGroup, admin)
-	var memCtx string
-	if e.memory != nil {
-		access := aud.Access()
-		if resp, err := e.memory.Search(ctx, access, memory.SearchRequest{Query: prompt, Limit: 5}); err == nil {
-			memCtx = memory.FormatContextBlock(resp.Hits)
-		}
-	}
-	adminProfile := e.adminProfileContext(ctx, admin)
-
 	sandboxDir := ""
 	if e.sandbox != nil {
 		if d, err := e.sandbox.ChatDir(chName, chatID); err == nil {
@@ -321,17 +320,8 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
-	prefix := prompts.Text("proactive") + "\n[Task]\n"
-	if req.scheduled != nil {
-		prefix = prompts.Text("scheduled") + "\n[Scheduled]\n"
-	}
-	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
-		Text:          prefix + prompt,
-		RecoverText:   recoveryText(DebouncedBatch{AccountID: account, IsGroup: isGroup}, nil, nil, cfg.Pipeline, prefix+prompt),
-		MemoryContext: memCtx,
-		AdminProfile:  adminProfile,
-		TurnNotes:     delivery.turnNotes,
-	}, nil)
+	input.TurnNotes = delivery.turnNotes
+	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {
 		return ProactiveResult{}, err
 	}
@@ -755,18 +745,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Admin)
 	aud.Text = batch.Items[len(batch.Items)-1].Text
 	aud.Source = batch.Items[len(batch.Items)-1].MessageID
-	var memCtx string
-	if e.memory != nil {
-		access := aud.Access()
-		if resp, err := e.memory.Search(ctx, access, memory.SearchRequest{
-			Query: userText,
-			Limit: 5,
-		}); err == nil {
-			memCtx = memory.FormatContextBlock(resp.Hits)
-		}
-	}
-	adminProfile := e.adminProfileContext(ctx, turnAdmin)
-
+	input := e.scopedInput(ctx, aud, userText)
 	// Prepare per-chat media sandbox and ephemeral MCP session binding.
 	sandboxDir := ""
 	if e.sandbox != nil {
@@ -839,15 +818,10 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		e.finish(ctx, ids)
 		return
 	}
-	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
-		Text:          promptText,
-		RecoverText:   recoveryText(*batch, lines, logs, cfg.Pipeline, userText),
-		Images:        images,
-		Audio:         audio,
-		MemoryContext: memCtx,
-		AdminProfile:  adminProfile,
-		TurnNotes:     delivery.turnNotes,
-	}, nil)
+	input.Text = promptText
+	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
+	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
+	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {
 		e.logger.Error("agent turn failed",
 			"channel", batch.Channel, "chat_id", batch.ChatID, "error", err)

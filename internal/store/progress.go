@@ -93,3 +93,20 @@ func (s *Store) FinishRecallReset(ctx context.Context, ch, chat, token string) e
 	_, err := s.db.ExecContext(ctx, "DELETE FROM recall_resets WHERE channel=? AND chat=? AND token=?", ch, chat, token)
 	return err
 }
+
+// TargetHistory includes both directions regardless of the live session cursor.
+func (s *Store) TargetHistory(ctx context.Context, ch, account, chat string, since time.Time, limit int) ([]ChatLog, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
+ SELECT l.account_id,l.id,l.channel,l.chat_id,l.message_id,l.sender_id,l.sender_name,l.direction,
+ l.msg_type,l.content,l.recalled,l.occurred_at_ms,l.created_at_ms
+ FROM chat_logs l LEFT JOIN chat_progress p USING(channel,chat_id)
+ WHERE l.channel=? AND l.account_id=? AND l.chat_id=? AND l.recalled=0
+ AND l.id>COALESCE(p.reset_id,0)
+ AND l.occurred_at_ms>=?
+ ORDER BY l.id DESC LIMIT ?) ORDER BY id`, ch, account, chat, since.UnixMilli(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanChatLogs(rows)
+}
