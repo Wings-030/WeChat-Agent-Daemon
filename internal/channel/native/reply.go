@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/mcp"
 )
 
@@ -28,7 +29,18 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 			continue
 		}
 		m, e := a.fetchMessage(ctx, ids[i])
-		if e != nil || m.ID != ids[i] || m.ThreadID != chat || m.Direction != "incoming" || m.SenderID != sender || m.Recall != nil {
+		if e != nil || m.ID != ids[i] || m.ThreadID != chat || m.Direction != "incoming" || m.Deleted || m.Recall != nil {
+			continue
+		}
+		// A pat is a system line, not a quotable chat bubble.
+		if m.kind() == channel.KindPat {
+			if m.patSender() != sender || !m.Summary.TargetsSelf || sender == m.Summary.PattedID {
+				continue
+			}
+			req.MentionUserIDs = []string{sender}
+			return req, nil
+		}
+		if m.SenderID != sender {
 			continue
 		}
 		if mode == "quote" && m.ServerID != "" && m.ServerID != "0" {

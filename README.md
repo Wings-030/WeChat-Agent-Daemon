@@ -13,7 +13,7 @@ This project builds on [Agent WeChat](https://github.com/thisnick/agent-wechat) 
 | Feature | Description |
 | --- | --- |
 | WeChat sign-in | Reuse an existing Agent WeChat login or scan a QR code in the console. Choose which account to use. |
-| Private and group chats | Choose which friends and groups get replies. Let people mention the assistant or use a wake phrase, or let it occasionally join a conversation. |
+| Private and group chats | Choose which friends and groups get replies. Group members can wake the assistant with a mention, a wake phrase or a WeChat pat directed at it. Pats between other members never trigger replies. Optional random replies are available. |
 | Administrator access | The assistant checks the sender’s WeChat ID on every turn. Administrators can manage the server in allowed groups. Other members get a limited set of tools. |
 | Personality and models | Set the tone, choose a model and reasoning level available in `agy`, or select different models for individual chats. |
 | Chat commands | Use six built-in commands or add shortcuts for common replies, such as `/hours` for opening times. |

@@ -221,3 +221,66 @@ func TestRecoveryKeepsLiveInputAndRespectsGroupBudget(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPatWake(t *testing.T) {
+	c := config.Default()
+	c.Access.ProbabilityReply.Enabled = true
+	c.Access.ProbabilityReply.Probability = 1
+	c.Access.ChaseBot = map[string][]string{"g@chatroom": {"u"}}
+	c.Access.WakePrefixes = []string{"Gemini"}
+	a := NewACL()
+	a.SetTestHooks(nil, func() float64 { t.Fatal("pat entered random draw"); return 0 })
+	ev := channel.InboundEvent{Channel: "native", Kind: channel.KindPat, IsGroup: true, ChatID: "g@chatroom", SenderID: "u", Text: "Gemini 拍了拍你"}
+	if a.CheckAdmission(c, ev, false).Allowed {
+		t.Fatal("peer pat triggered")
+	}
+	c.Access.ChaseBot = nil
+	c.Access.ProbabilityReply.Enabled = false
+	ev.MentionsSelf = true
+	if r := a.CheckAdmission(c, ev, false); !r.Allowed || r.Reason != "group_mention" {
+		t.Fatal(r)
+	}
+	c.Access.GroupMode = "disabled"
+	if a.CheckAdmission(c, ev, false).Allowed {
+		t.Fatal("disabled group")
+	}
+	ev.IsGroup = false
+	ev.ChatID = "u"
+	ev.MentionsSelf = false
+	if !a.CheckAdmission(c, ev, true).Allowed {
+		t.Fatal("admin DM")
+	}
+}
+
+func TestGroupPatTurn(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "a"
+	cfg.Pipeline.DebounceWindow = 0
+	cfg.Access.ProbabilityReply.Enabled = true
+	cfg.Access.ProbabilityReply.Probability = 1
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Channels: reg, Runtime: rt})
+	defer e.Close()
+	ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "a", ChatID: "g@chatroom", IsGroup: true, SenderID: "peer", SenderName: "Pat", Kind: channel.KindPat, EventID: "p1", MessageID: "p1", Text: "[拍一拍] 群友互拍", OccurredAt: time.Now()}
+	e.HandleEvent(ctx, ev)
+	ev.EventID, ev.MessageID, ev.MentionsSelf, ev.Text = "p2", "p2", true, "[拍一拍] 群成员 peer 拍了拍你。"
+	e.HandleEvent(ctx, ev)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(ch.Sent()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	turns := rt.Turns()
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "拍了拍你") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "wechat_pat") || len(ch.Sent()) != 1 {
+		t.Fatalf("unexpected turns: %+v, sends: %d", turns, len(ch.Sent()))
+	}
+}

@@ -232,3 +232,28 @@ func TestAuditNeverIncludesNestedSecrets(t *testing.T) {
 		t.Fatal(summary)
 	}
 }
+
+func TestPatPermission(t *testing.T) {
+	p := NewPolicyEngine(config.Default().Security, nil)
+	req := PermissionRequest{Channel: "native", Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool"}
+	for _, tc := range []struct {
+		server, tool string
+		allow        bool
+	}{
+		{"wxagd", "wechat_pat", true}, {`"wxagd"`, `"wechat_pat"`, true}, {"other", "wechat_pat", false}, {"wxagd", "wechat_send_text", false}, {"", "", false},
+	} {
+		req.Args = map[string]any{"ServerName": tc.server, "ToolName": tc.tool, "Arguments": "{}"}
+		if d := p.Evaluate(t.Context(), req); d.Allowed != tc.allow {
+			t.Fatal(tc, d)
+		}
+	}
+	req.ToolName = "mcp__wxagd__wechat_pat"
+	if !p.Evaluate(t.Context(), req).Allowed {
+		t.Fatal("direct pat denied")
+	}
+	req.ToolName = "run_command"
+	req.Args = map[string]any{"ServerName": "wxagd", "ToolName": "wechat_pat"}
+	if p.Evaluate(t.Context(), req).Allowed {
+		t.Fatal("command allowed")
+	}
+}

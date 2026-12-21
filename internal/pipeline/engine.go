@@ -623,7 +623,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		}
 	}
 	// Admission & trigger rules (DM whitelist / group wake / probability).
-	if ev.IsGroup {
+	if ev.IsGroup && ev.Kind != channel.KindPat {
 		e.sample(ctx, ev, "")
 	}
 	// Keep the receipt pending until the batch reaches the Agent.
@@ -660,7 +660,9 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	}
 	trig := e.acl.CheckAdmission(cfg, ev, admin)
 	if !trig.Allowed {
-		reportSkip(trig.Reason)
+		if trig.Reason != "group_pat_other" {
+			reportSkip(trig.Reason)
+		}
 		e.finish(ctx, ids)
 		return
 	}
@@ -914,6 +916,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	attachHistory(&input, *batch, lines, logs, cfg.Pipeline, userText)
 	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
+	if batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention }) {
+		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n本轮有人拍了拍你。可自行决定是否用 wechat_pat 拍回对方。")
+	}
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {
 		if errors.Is(err, runtime.ErrQuotaExceeded) {
