@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 
 	"gopkg.in/yaml.v3"
 
@@ -213,6 +214,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/native", s.nativeManagement)
 	mux.HandleFunc("/api/native/upload", s.nativeManagement)
 	mux.HandleFunc("/api/chats", s.requireAuth(s.handleChats))
+	mux.HandleFunc("/api/proactive/preview", s.requireAuth(s.handleProactiveSend))
 	mux.HandleFunc("/api/proactive/send", s.requireAuth(s.handleProactiveSend))
 
 	// Channel login / connect / toggle
@@ -449,6 +451,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"config":          generic,
 			"secrets":         flags,
 			"builtinCommands": config.BuiltinCommands(),
+			"promptDefaults":  prompt.Defaults(),
 		})
 
 	case http.MethodPut:
@@ -580,6 +583,16 @@ func (s *Server) handleProactiveSend(w http.ResponseWriter, r *http.Request) {
 	var req pipeline.ProactiveRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "无效的请求体")
+		return
+	}
+	if r.URL.Path == "/api/proactive/preview" {
+		v, err := s.pipeline.PreviewPrompt(r.Context(), req)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, v)
 		return
 	}
 	res, err := s.pipeline.TriggerProactive(r.Context(), req)

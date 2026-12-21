@@ -219,6 +219,11 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 		},
 	}
 	spec.BindMCP = s.BindTurn(binding)
+	if spec.PreviewTools != nil {
+		for _, t := range s.listToolsForBinding(binding) {
+			spec.PreviewTools(t.Name)
+		}
+	}
 }
 
 // BindTurn keeps the endpoint stable across prompts, but grants access only

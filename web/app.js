@@ -304,6 +304,7 @@
     $("native-login-state").textContent="";
     uptimeStart = null;
     liveModels = [];
+    ticket = "";
     clearDraft();
     cachedChats = [];
     $("qr").close();
@@ -1578,8 +1579,45 @@
     return result;
   }
 
+  let previewSequence = 0;
+  function clearPromptPreview() {
+    previewSequence++;
+    $("preview-text").value = "";
+    $("preview-text").hidden = true;
+    $("preview-copy").disabled = true;
+    $("prompt-size").textContent = "";
+  }
+  async function previewPrompt(mode) {
+    clearPromptPreview();
+    const sequence = previewSequence;
+    const status = $("prompt-size");
+    status.textContent = "正在读取会话上下文…";
+    try {
+      const data = await adminPost("proactive/preview", {
+        channel: channel.value, chatId: chat.value.trim(), mode, prompt: $("proactive-prompt").value
+      });
+      if (sequence !== previewSequence) return;
+      const tools = data.tools || [];
+      const area = $("preview-text");
+      area.value = `[System]\n${data.system}\n\n[User]\n${data.user}\n\n[Tools]\n${tools.join("\n") || "—"}`;
+      area.hidden = false;
+      $("preview-copy").disabled = false;
+      const estimate = text => Math.ceil(Array.from(text).reduce((n,c) => n + (c.codePointAt(0) > 127 ? 1 : 0.25), 0));
+      status.textContent = `${mode ? "草稿" : "主动发言"} · 系统约 ${estimate(data.system)} / 本轮约 ${estimate(data.user)} tokens（按字符粗估） · ${tools.length} 个工具，未计入估算`;
+    } catch (err) {
+      if (sequence === previewSequence) status.textContent = err.message;
+    }
+  }
+  $("preview-draft").onclick = () => previewPrompt("draft");
+  $("preview-live").onclick = () => previewPrompt("");
+  $("preview-copy").onclick = async () => {
+    const area = $("preview-text");
+    try { await navigator.clipboard.writeText(area.value); showToast("已复制"); }
+    catch { area.focus(); area.select(); showToast("已选中，请手动复制"); }
+  };
   let ticket = "";
   function clearDraft() {
+    clearPromptPreview();
     if (ticket) adminPost("proactive/send", {mode:"cancel",ticket}).catch(() => {});
     ticket = "";
     $("draft-box").hidden = true;
@@ -1802,6 +1840,7 @@
         const field = row.querySelector("[data-path]");
         const matches = [name, row.closest("fieldset")?.querySelector("legend")?.textContent, row.querySelector("label").textContent, field.dataset.path].join(" ").toLowerCase().includes(query);
         row.hidden = query ? !matches : visible[field.id] === false && field.validity.valid;
+        if (!row.hidden && query && row.closest("#prompt-prefs")) $("prompt-prefs").open = true;
         if (!row.hidden) count++;
       }
       group.hidden = query ? !count : i !== selected;
@@ -2039,7 +2078,9 @@
     if (channel.value === "weixinoc") updateRecipient();
   }
 
-  function populate({config, secrets, builtinCommands = []}) {
+  function populate({config, secrets, builtinCommands = [], promptDefaults = {}}) {
+    $("prompt-defaults").textContent = Object.entries(promptDefaults).map(([key,text])=>`[${key}]\n${text}`).join("\n\n");
+    $("cfg-persona-prompt").dataset.default = promptDefaults.persona || "";
     builtinNames.clear();
     $("builtin-commands").replaceChildren(...builtinCommands.map(command => {
       builtinNames.add(command.name);
@@ -2140,6 +2181,7 @@
       }
       await api("/api/config", { method: "PUT", body: JSON.stringify({ config: data.config }) });
       populate(data);
+      clearPromptPreview();
       showToast("配置已保存");
       await loadOverview();
     } catch (err) {

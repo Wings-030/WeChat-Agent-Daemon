@@ -39,6 +39,10 @@ def exercise(browser, url, width, height):
                 page.click("#star-fit")
 
     tab("config")
+    page.click('.categories [data-group="0"]')
+    page.click("#prompt-prefs > summary")
+    page.fill("#pref-style", "Keep replies concise.")
+    page.click("#prompt-prefs > summary")
     for button in loc(".categories button").all():
         button.click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -105,6 +109,9 @@ def exercise(browser, url, width, height):
     expect(loc("#group-0 .kv-editor")).to_be_hidden()
     page.fill("#search", "")
     page.fill("#cfg-persona-prompt", f"隔离测试人格{width}")
+    if not loc("#pref-style").is_visible():
+        page.click("#prompt-prefs > summary")
+    page.fill("#pref-style", "Keep replies concise.")
     with page.expect_response(lambda r: r.url.endswith("/api/config") and r.request.method=="PUT") as saved:
         page.click("#save")
     assert saved.value.ok
@@ -117,6 +124,15 @@ def exercise(browser, url, width, height):
     owner = "native|wxid_owner_demo"
     page.select_option("#proactive-chat-select", owner)
     page.fill("#proactive-prompt", "问个好")
+    page.click("#prompt-preview > summary")
+    page.click("#preview-draft")
+    expect(loc("#preview-text")).to_be_visible()
+    assert "Draft only." in loc("#preview-text").input_value()
+    assert "Keep replies concise." in loc("#preview-text").input_value()
+    page.click("#preview-live")
+    expect(loc("#prompt-size")).to_contain_text("主动发言")
+    assert "Draft only." not in loc("#preview-text").input_value()
+    page.click("#prompt-preview > summary")
     page.click("#draft-create")
     expect(loc("#draft-box")).to_be_visible()
     page.select_option("#proactive-chat-select", "native|wxid_friend_alice")

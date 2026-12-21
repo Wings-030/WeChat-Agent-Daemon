@@ -59,7 +59,10 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 				if p.Mode != "exact" {
 					hooks.React = d.react
 				}
-				d.turnNotes = fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit)
+				if e.cfgFn != nil {
+					d.turnNotes = e.cfgFn().Prompts.Sticker
+				}
+				d.turnNotes = prompts.Join(d.turnNotes, fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit))
 			}
 		}
 	}

@@ -13,10 +13,10 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-func (e *Engine) scopedInput(ctx context.Context, a memory.Audience, query string) runtime.PromptInput {
+func (e *Engine) scopedInput(ctx context.Context, a memory.Audience, query string, preview bool) runtime.PromptInput {
 	in := runtime.PromptInput{AdminProfile: e.adminProfileContext(ctx, a.Admin && !a.Group)}
 	if e.memory != nil {
-		if resp, err := e.memory.Search(ctx, a.Access(), memory.SearchRequest{Query: query, Limit: 5}); err == nil {
+		if resp, err := e.memory.Search(ctx, a.Access(), memory.SearchRequest{Preview: preview, Query: query, Limit: 5}); err == nil {
 			in.MemoryItems, in.MemoryContext = memoryBudget(resp.Hits, 1600)
 		}
 	}
@@ -25,7 +25,7 @@ func (e *Engine) scopedInput(ctx context.Context, a memory.Audience, query strin
 
 // composeInput keeps the operator's task separate from the destination's history.
 func (e *Engine) composeInput(ctx context.Context, cfg *config.Config, a memory.Audience, account string, req ProactiveRequest) (runtime.PromptInput, error) {
-	in := e.scopedInput(ctx, a, req.Prompt)
+	in := e.scopedInput(ctx, a, req.Prompt, req.preview)
 	p := cfg.Pipeline
 	batch := DebouncedBatch{AccountID: account, IsGroup: a.Group}
 	var logs []store.ChatLog
@@ -42,9 +42,9 @@ func (e *Engine) composeInput(ctx context.Context, cfg *config.Config, a memory.
 	}
 	task := "[Task]\n" + req.Prompt
 	if req.scheduled != nil {
-		task = prompt.Text("scheduled") + "\n[Scheduled]\n" + req.Prompt
+		task = prompt.Join(cfg.Prompts.Scheduled, prompt.Text("scheduled")) + "\n[Scheduled]\n" + req.Prompt
 	} else if req.Mode != "draft" {
-		task = prompt.Text("proactive") + "\n" + task
+		task = prompt.Join(prompt.Text("proactive"), cfg.Prompts.Proactive) + "\n" + task
 	}
 	attachHistory(&in, batch, nil, logs, p, task)
 	in.RecoverText = recoveryText(batch, nil, logs, p, task)
@@ -99,8 +99,13 @@ func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, lo
 
 func (e *Engine) chatSystem(cfg *config.Config, ch string, admin bool) string {
 	if e.channels == nil {
-		return prompt.System(cfg.Persona.SystemPrompt, admin, false, false)
+		return prompt.System(prompt.Join(cfg.Persona.SystemPrompt, cfg.Prompts.Style), admin, false, false)
 	}
 	caps := e.channels.Capabilities(ch)
-	return prompt.System(cfg.Persona.SystemPrompt, admin, caps.SendVoice && caps.SendText && cfg.Peripherals.TTS.Enabled, caps.SendImage || caps.SendFile)
+	return prompt.System(prompt.Join(cfg.Persona.SystemPrompt, cfg.Prompts.Style), admin, caps.SendVoice && caps.SendText && cfg.Peripherals.TTS.Enabled, caps.SendImage || caps.SendFile)
+}
+
+func draftSystem(cfg *config.Config) string {
+	p := cfg.Prompts
+	return prompt.Join(cfg.Persona.SystemPrompt, p.Style, prompt.Text("memory"), prompt.Text("proactive"), p.Proactive, p.Draft, prompt.Text("draft"))
 }

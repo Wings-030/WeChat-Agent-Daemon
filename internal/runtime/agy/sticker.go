@@ -25,7 +25,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return item, e
 	}
 	defer client.Close()
-	sid, e := client.SessionNew(ctx, cwd, nil, prompts.Text("sticker"))
+	sid, e := client.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.StickerAnalysis, prompts.Text("sticker")))
 	if e != nil {
 		return item, e
 	}

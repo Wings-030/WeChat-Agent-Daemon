@@ -81,6 +81,16 @@ persona:
   system_prompt: |
     You're a WeChat assistant. Reply in brief, natural Chinese.
 
+# Optional preferences appended to the built-in instructions.
+prompts:
+  style: ""
+  proactive: ""
+  draft: ""
+  scheduled: ""
+  sticker: ""
+  memory_analysis: ""
+  sticker_analysis: ""
+
 security:
   public_rate_limit_per_min: 12
   image_gen_rate_limit_per_hour: 6

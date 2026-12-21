@@ -417,6 +417,10 @@ webui:
 	}
 
 	req := pipeline.ProactiveRequest{Channel: "native", ChatID: "wxid_friend", Mode: "draft", Prompt: "生成问候"}
+	preview, err := eng.PreviewPrompt(ctx, req)
+	if err != nil || !strings.Contains(preview.System, "Draft only.") || !strings.Contains(preview.User, "生成问候") || len(out.sent) != 2 {
+		t.Fatal(preview, err)
+	}
 	draft, err := eng.TriggerProactive(ctx, req)
 	if err != nil || draft.Ticket == "" || len(out.sent) != 2 {
 		t.Fatal(draft, err)

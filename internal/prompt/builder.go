@@ -46,3 +46,17 @@ func Join(parts ...string) string {
 	}
 	return strings.Join(result, "\n\n")
 }
+
+// Defaults returns a fresh copy for the authenticated settings panel.
+func Defaults() map[string]string {
+	result := map[string]string{}
+	entries, err := templates.ReadDir("templates")
+	if err != nil {
+		panic(err)
+	}
+	for _, entry := range entries {
+		key := strings.TrimSuffix(entry.Name(), ".tmpl")
+		result[key] = Text(key)
+	}
+	return result
+}

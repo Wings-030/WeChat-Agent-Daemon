@@ -24,7 +24,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) ([]runtime.Me
 		return nil, err
 	}
 	defer c.Close()
-	sid, err := c.SessionNew(ctx, cwd, nil, prompts.Text("learning"))
+	sid, err := c.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.MemoryAnalysis, prompts.Text("learning")))
 	if err != nil {
 		return nil, err
 	}

@@ -46,3 +46,13 @@ func (c promptCursor) prepare(spec runtime.SessionSpec, in runtime.PromptInput, 
 	}
 	return in, next
 }
+
+// PreviewInput uses a copy of the current cursor without starting a process.
+func (a *Adapter) PreviewInput(spec runtime.SessionSpec, in runtime.PromptInput) runtime.PromptInput {
+	a.procMu.Lock()
+	defer a.procMu.Unlock()
+	if mp := a.processes[chatKey(spec.Channel, spec.ChatID)]; mp != nil {
+		in, _ = mp.cursor.prepare(spec, in, false)
+	}
+	return in
+}
