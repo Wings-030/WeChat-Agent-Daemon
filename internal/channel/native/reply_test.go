@@ -53,13 +53,11 @@ func TestPatSenderAndReply(t *testing.T) {
 	if ev.Kind != channel.KindPat || !ev.MentionsSelf || ev.SenderID != "u" || ev.Text != "[Pat] Group member u patted you." {
 		t.Fatal(ev)
 	}
-	req, err := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "quote", []string{"pat"})
-	if err != nil || req.QuoteMessageID != "" || len(req.MentionUserIDs) != 1 || req.MentionUserIDs[0] != "u" {
-		t.Fatal(req, err)
-	}
-	req, err = a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "plain", []string{"pat"})
-	if err != nil || req.ChatID != "g@chatroom" || req.QuoteMessageID != "" || len(req.MentionUserIDs) != 0 {
-		t.Fatal(req, err)
+	for _, mode := range []string{"quote", "mention", "plain"} {
+		req, err := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", mode, []string{"pat"})
+		if err != nil || req.ChatID != "g@chatroom" || req.QuoteMessageID != "" || len(req.MentionUserIDs) != 0 {
+			t.Fatalf("%s: %+v, %v", mode, req, err)
+		}
 	}
 	m.SenderID = "someone_else"
 	if convert().MentionsSelf {

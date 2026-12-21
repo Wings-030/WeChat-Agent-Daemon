@@ -260,6 +260,7 @@ func TestGroupPatTurn(t *testing.T) {
 	}
 	defer db.Close()
 	cfg := config.Default()
+	cfg.Access.GroupReplies["g@chatroom"] = "mention"
 	cfg.Channels.Native.Enabled = true
 	cfg.Channels.Native.AccountID = "a"
 	cfg.Pipeline.DebounceWindow = 0
@@ -282,5 +283,8 @@ func TestGroupPatTurn(t *testing.T) {
 	turns := rt.Turns()
 	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "Someone patted you this turn. You may use wechat_pat to pat them back.") || len(ch.Sent()) != 1 {
 		t.Fatalf("unexpected turns: %+v, sends: %d", turns, len(ch.Sent()))
+	}
+	if sent := ch.Sent()[0]; sent.QuoteMessageID != "" || len(sent.MentionUserIDs) != 0 {
+		t.Fatalf("pat reply targeted the sender: %+v", sent)
 	}
 }

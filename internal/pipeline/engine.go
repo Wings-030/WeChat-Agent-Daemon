@@ -863,6 +863,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	if override := cfg.Access.GroupReplies[batch.ChatID]; override != "" {
 		mode = override
 	}
+	patTurn := batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention })
+	if patTurn {
+		// A later text in the same batch must not reintroduce targeting.
+		mode = "plain"
+	}
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply}
 	if turnAdmin {
@@ -917,7 +922,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	attachHistory(&input, *batch, lines, logs, cfg.Pipeline, userText)
 	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
-	if batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention }) {
+	if patTurn {
 		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("pat"))
 	}
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)

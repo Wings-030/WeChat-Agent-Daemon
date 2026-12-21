@@ -33,19 +33,20 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 		if e != nil || m.ID != ids[i] || m.ThreadID != chat || m.Direction != "incoming" || m.Deleted || m.Recall != nil {
 			continue
 		}
-		// A pat is a system line, not a quotable chat bubble.
-		isPat := m.kind() == channel.KindPat
-		if isPat {
+		if m.kind() == channel.KindPat {
 			if m.patSender() != sender || !m.Summary.TargetsSelf || sender == m.Summary.PattedID {
 				continue
 			}
-		} else if m.SenderID != sender {
+			// A pat never needs a quote or a fallback mention.
+			return req, nil
+		}
+		if m.SenderID != sender {
 			continue
 		}
 		if mode == "plain" {
 			return req, nil
 		}
-		if mode == "quote" && !isPat && m.ServerID != "" && m.ServerID != "0" {
+		if mode == "quote" && m.ServerID != "" && m.ServerID != "0" {
 			req.QuoteMessageID = m.ID
 		} else {
 			req.MentionUserIDs = []string{sender}

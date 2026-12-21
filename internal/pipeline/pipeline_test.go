@@ -54,6 +54,9 @@ func (c *stubChannel) GroupTarget(_ context.Context, account, chat, sender, mode
 	if len(ids) == 0 {
 		return mcp.SendTextRequest{}, errors.New("missing group message")
 	}
+	if mode == "plain" {
+		return mcp.SendTextRequest{ChatID: chat}, nil
+	}
 	return mcp.SendTextRequest{ChatID: chat, QuoteMessageID: ids[len(ids)-1]}, nil
 }
 func (c *stubChannel) SendText(_ context.Context, req mcp.SendTextRequest) (mcp.SendResult, error) {
