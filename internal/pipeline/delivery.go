@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	prompts "wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -58,7 +59,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 				if p.Mode != "exact" {
 					hooks.React = d.react
 				}
-				d.turnNotes = fmt.Sprintf("You may decide whether to use sticker tools this turn. Tendency: %s; mode: %s; max: %d. Pass only a brief emotion or scene, never chat text. queued means sent after text. For a sticker-only reply, leave the final text empty; [SKIP] cancels stickers.", p.Tendency, p.Mode, *p.Limit)
+				d.turnNotes = fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit)
 			}
 		}
 	}

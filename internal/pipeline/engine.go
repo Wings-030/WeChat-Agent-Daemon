@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	prompts "wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -320,9 +321,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 	if !valid() {
 		return ProactiveResult{}, errors.New("发言权限已失效")
 	}
-	prefix := "[管理员手动主动发言指令]\n"
+	prefix := prompts.Text("proactive") + "\n"
 	if req.scheduled != nil {
-		prefix = "[定时任务到期，请在当前会话执行，不要重新创建任务]\n"
+		prefix = prompts.Text("scheduled") + "\n"
 	}
 	res, err := e.rt.RunTurn(ctx, spec, runtime.PromptInput{
 		Text:          prefix + prompt,
