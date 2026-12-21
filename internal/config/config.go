@@ -450,6 +450,10 @@ func (c *Config) Secrets() []string {
 	return out
 }
 
+func ValidGroupReply(mode string) bool {
+	return mode == "quote" || mode == "mention" || mode == "plain"
+}
+
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
@@ -558,12 +562,12 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("access.dm_mode %q must be one of whitelist, open, disabled", c.Access.DMMode))
 	}
-	if c.Access.GroupReply != "quote" && c.Access.GroupReply != "mention" {
-		errs = append(errs, errors.New("access.group_reply must be quote or mention"))
+	if !ValidGroupReply(c.Access.GroupReply) {
+		errs = append(errs, errors.New("access.group_reply must be quote, mention or plain"))
 	}
 	for group, mode := range c.Access.GroupReplies {
-		if !strings.HasSuffix(group, "@chatroom") || strings.TrimSpace(group) != group || mode != "quote" && mode != "mention" {
-			errs = append(errs, errors.New("access.group_replies requires group IDs and quote or mention"))
+		if !strings.HasSuffix(group, "@chatroom") || strings.TrimSpace(group) != group || !ValidGroupReply(mode) {
+			errs = append(errs, errors.New("access.group_replies requires group IDs and quote, mention or plain"))
 		}
 	}
 	switch c.Access.GroupScope {

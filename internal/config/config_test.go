@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+func TestGroupReplyModes(t *testing.T) {
+	for _, key := range []string{"group_reply: ", "group_replies:\n    g@chatroom: "} {
+		for _, mode := range []string{"quote", "mention", "plain", "invalid"} {
+			_, err := Parse([]byte("access:\n  " + key + mode + "\n"))
+			if (err != nil) != (mode == "invalid") {
+				t.Fatalf("%s%s: %v", key, mode, err)
+			}
+		}
+	}
+}
+
 func TestParseMinimalAppliesDefaultsAndExampleCheck(t *testing.T) {
 	cfg, err := Parse(nil)
 	if err != nil {

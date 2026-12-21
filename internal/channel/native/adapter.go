@@ -26,6 +26,7 @@ import (
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/media"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -1014,9 +1015,9 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 			out.SenderID = sender
 		}
 		if out.MentionsSelf {
-			out.Text = fmt.Sprintf("[拍一拍] 群成员 %s 拍了拍你。", sender)
+			out.Text = fmt.Sprintf(prompt.Text("pat_event"), sender)
 		} else {
-			out.Text = "[拍一拍] " + out.Text
+			out.Text = fmt.Sprintf(prompt.Text("pat_context"), out.Text)
 		}
 	}
 

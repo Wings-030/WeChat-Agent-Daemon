@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 )
 
 // GroupTarget resolves only identities from the current inbound batch, newest first.
 func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode string, ids []string) (mcp.SendTextRequest, error) {
 	req := mcp.SendTextRequest{ChatID: chat}
-	if !a.cfg.Enabled || account != a.cfg.AccountID || !safeID(chat) || !strings.HasSuffix(chat, "@chatroom") || !safeID(sender) || mode != "quote" && mode != "mention" {
+	if !a.cfg.Enabled || account != a.cfg.AccountID || !safeID(chat) || !strings.HasSuffix(chat, "@chatroom") || !safeID(sender) || !config.ValidGroupReply(mode) {
 		return req, denied
 	}
 	raw, e := a.doJSON(ctx, "GET", a.root()+"groups/"+url.PathEscape(chat)+"/members/"+url.PathEscape(sender), nil, "")
@@ -33,17 +34,18 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 			continue
 		}
 		// A pat is a system line, not a quotable chat bubble.
-		if m.kind() == channel.KindPat {
+		isPat := m.kind() == channel.KindPat
+		if isPat {
 			if m.patSender() != sender || !m.Summary.TargetsSelf || sender == m.Summary.PattedID {
 				continue
 			}
-			req.MentionUserIDs = []string{sender}
-			return req, nil
-		}
-		if m.SenderID != sender {
+		} else if m.SenderID != sender {
 			continue
 		}
-		if mode == "quote" && m.ServerID != "" && m.ServerID != "0" {
+		if mode == "plain" {
+			return req, nil
+		}
+		if mode == "quote" && !isPat && m.ServerID != "" && m.ServerID != "0" {
 			req.QuoteMessageID = m.ID
 		} else {
 			req.MentionUserIDs = []string{sender}
