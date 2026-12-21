@@ -5,6 +5,7 @@ import (
 	"testing"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/runtime"
 )
 
 type targetedChannel struct {
@@ -32,6 +33,30 @@ func TestGroupTurnFirstTextOnly(t *testing.T) {
 		_, _ = send(t.Context(), text)
 	}
 	if len(ch.sent) != 3 || ch.sent[0].MentionUserIDs[0] != "speaker" || len(ch.sent[1].MentionUserIDs) != 0 {
+		t.Fatal(ch.sent)
+	}
+}
+
+func TestGroupToolPreservesExplicitDestination(t *testing.T) {
+	ch := &targetedChannel{}
+	e := Engine{channels: channel.NewRegistry()}
+	e.channels.Register(ch)
+	batch := DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "owner", ChatID: "g@chatroom"}
+	valid := func() bool { return true }
+	h := mcp.TurnHooks{Text: e.groupReply(batch, "mention", valid)}
+	d := e.newDelivery(t.Context(), &runtime.SessionSpec{Channel: "native", ChatID: batch.ChatID, Admin: true}, "bot", valid, &h)
+	for _, target := range []string{"friend", "other@chatroom", batch.ChatID} {
+		_, err := h.SendText(t.Context(), mcp.SendTextRequest{ChatID: target, Text: "hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := ch.sent[len(ch.sent)-1]
+		local := target == batch.ChatID
+		if last.ChatID != target || (len(last.MentionUserIDs) > 0) != local || d.wrote != local {
+			t.Fatal(ch.sent, d.wrote)
+		}
+	}
+	if len(ch.sent) != 3 {
 		t.Fatal(ch.sent)
 	}
 }
