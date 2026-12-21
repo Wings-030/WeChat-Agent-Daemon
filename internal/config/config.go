@@ -129,6 +129,7 @@ type RuntimeConfig struct {
 
 // AgyConfig configures Antigravity CLI process isolation and paths.
 type AgyConfig struct {
+	AutoQuota            bool              `yaml:"auto_quota"`
 	ChatModels           map[string]string `yaml:"chat_models"`
 	BinaryPath           string            `yaml:"binary_path"`
 	DefaultModel         string            `yaml:"default_model"`
@@ -304,6 +305,7 @@ func Default() *Config {
 			IdleProcessTTL:        Duration(15 * time.Minute),
 			ColdStartHistoryLimit: 20,
 			Agy: AgyConfig{
+				AutoQuota:    true,
 				BinaryPath:   "/root/.local/bin/agy",
 				DefaultModel: "gemini-4-neon-high",
 				GeminiDir:    "/root/.gemini",

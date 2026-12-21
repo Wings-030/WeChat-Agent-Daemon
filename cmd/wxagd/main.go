@@ -287,6 +287,9 @@ func run() error {
 		return err
 	}
 	cfgMgr.OnChange(func(prev, next *config.Config) {
+		if prev.Runtime.Agy.AutoQuota != next.Runtime.Agy.AutoQuota {
+			agyAdapter.QuotaConfigChanged()
+		}
 		if prev.Daemon.Paused != next.Daemon.Paused {
 			pipeEngine.SetPaused(next.Daemon.Paused)
 		}

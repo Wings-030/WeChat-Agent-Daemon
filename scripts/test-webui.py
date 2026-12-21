@@ -24,9 +24,22 @@ def exercise(browser, url, width, height):
 
     expect(loc("#usage-breakdown")).to_contain_text("会话复用")
 
+    if width == 390:
+        expect(loc("#quota-holds")).to_contain_text("周额度已用完")
+        expect(loc("#quota-holds")).to_contain_text("预计恢复")
+        with page.expect_response("**/api/quota") as released:
+            page.click("#quota-holds button")
+        assert released.value.ok
+        expect(loc("#quota-holds")).to_contain_text("已解除本次熔断")
+        with page.expect_response("**/api/quota") as refreshed:
+            page.click("#refresh-quota")
+        assert refreshed.value.ok
+        expect(loc("#quota-holds")).to_be_hidden()
+
     def exhausted(route):
         response = route.fetch()
         data = response.json()
+        data["monitor"]["Holds"] = [dict(Group="Gemini Models", Reason="exhausted", Windows=["5h"], CheckAt=2000000000000)]
         data["monitor"]["DefaultBlocked"] = True
         data["monitor"]["Buckets"][0]["Remaining"] = 0
         route.fulfill(response=response, json=data)
@@ -34,6 +47,8 @@ def exercise(browser, url, width, height):
     page.route("**/api/overview", exhausted)
     page.reload()
     expect(loc("#ai-health")).to_contain_text("默认模型已暂停调用")
+    expect(loc("#quota-holds")).to_contain_text("5 小时额度已用完")
+    expect(loc("#refresh-quota")).to_be_visible()
     expect(loc("#quota-groups")).to_contain_text("额度已用完")
     page.unroute("**/api/overview", exhausted)
     page.reload()
@@ -95,6 +110,13 @@ def exercise(browser, url, width, height):
     page.click("#discard")
     expect(resend).to_be_checked()
     page.click('[data-group="5"]')
+    expect(loc("#cfg-auto-quota")).to_be_checked()
+    page.uncheck("#cfg-auto-quota")
+    page.click("#save")
+    expect(loc("#ai-health")).to_contain_text("自动额度熔断已关闭")
+    page.check("#cfg-auto-quota")
+    page.click("#save")
+    expect(loc("#ai-health")).not_to_contain_text("自动额度熔断已关闭")
     page.fill("#cfg-tts-base-url", "https://new.example.invalid")
     expect(loc("#cfg-tts-api-key-hint")).to_contain_text("请重新输入")
     page.fill("#cfg-tts-api-key", "preview-only")

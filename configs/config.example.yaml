@@ -69,6 +69,7 @@ runtime:
     chat_models: {} # {"native:wxid_user": "gemini-4-neon-low"}
     binary_path: /root/.local/bin/agy
     default_model: gemini-4-neon-high
+    auto_quota: true
     # One shared Antigravity account for every chat. Tool permissions are
     # decided in Go by the administrator ID, never by separate logins.
     gemini_dir: /root/.gemini

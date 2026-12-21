@@ -17,6 +17,11 @@ var _ runtime.QuotaGate = (*Adapter)(nil)
 // All state here is protected by monitor.Mutex. The quota snapshot is
 // authoritative for exhaustion. RPC failures also work without a snapshot.
 type quotaState struct {
+	poll        chan struct{}
+	changed     chan struct{}
+	path        string
+	waits       map[string]quotaWait
+	nextPoll    time.Time
 	cooldowns   map[string]runtime.QuotaHold
 	wake        chan struct{}
 	ready       chan struct{}
@@ -42,14 +47,15 @@ func (m *monitor) groupFor(model string) string {
 }
 
 func (a *Adapter) QuotaBlocked(model string) bool {
+	if !a.cfgFn().Runtime.Agy.AutoQuota {
+		return false
+	}
 	m := &a.stats
 	m.Lock()
 	defer m.Unlock()
 	group := m.groupFor(model)
-	for _, b := range m.data.Buckets {
-		if b.Group == group && b.Remaining == 0 {
-			return true
-		}
+	if wait, ok := m.waits[group]; ok && !wait.Released {
+		return true
 	}
 	now := time.Now().UnixMilli()
 	return m.cooldowns["model:"+model].Until > now || m.cooldowns["group:"+group].Until > now
@@ -57,6 +63,9 @@ func (a *Adapter) QuotaBlocked(model string) bool {
 
 // Wait for the initial poll before launching ACP. Later checks use the cache.
 func (a *Adapter) checkQuota(ctx context.Context, model string) error {
+	if !a.cfgFn().Runtime.Agy.AutoQuota {
+		return nil
+	}
 	a.stats.Lock()
 	ready := a.stats.ready
 	a.stats.Unlock()
@@ -78,6 +87,10 @@ var errRateLimit = errors.New("agy: temporary rate limit")
 
 func (m *monitor) reject(model string, err error, now time.Time) {
 	group := m.groupFor(model)
+	if w, ok := m.waits[group]; ok {
+		w.Released = false
+		m.waits[group] = w
+	}
 	hold := runtime.QuotaHold{Group: group, Reason: "quota_error", Until: now.Add(5 * time.Minute).UnixMilli()}
 	key := "group:" + group
 	if group == "" {
@@ -94,6 +107,8 @@ func (m *monitor) reject(model string, err error, now time.Time) {
 	if m.cooldowns[key].Until < hold.Until {
 		m.cooldowns[key] = hold
 	}
+	m.persist()
+	m.notify()
 	if !now.Before(m.nextRefresh) {
 		m.nextRefresh = now.Add(30 * time.Second)
 		select {
@@ -103,19 +118,52 @@ func (m *monitor) reject(model string, err error, now time.Time) {
 	}
 }
 
-func (a *Adapter) sampleQuota(ctx context.Context) {
+func (a *Adapter) RefreshQuota(ctx context.Context) error {
+	// A scheduled and manual refresh can coincide. Share the same CLI query.
+	m := &a.stats
+	m.Lock()
+	if done := m.poll; done != nil {
+		m.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+			if a.Monitor().Stale {
+				return errors.New("quota unavailable")
+			}
+			return nil
+		}
+	}
+	m.poll = make(chan struct{})
+	m.Unlock()
+	defer func() {
+		m.Lock()
+		close(m.poll)
+		m.poll = nil
+		m.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.cfgFn().Runtime.Agy.BinaryPath, "usage", "--json")
 	cmd.WaitDelay = time.Second
 	raw, err := cmd.Output()
 	buckets, parseErr := parseQuota(raw)
-	a.stats.applyQuota(buckets, err == nil && parseErr == nil, time.Now())
+	ok := err == nil && parseErr == nil
+	a.stats.applyQuota(buckets, ok, time.Now())
+	if !ok || a.Monitor().Stale {
+		return errors.New("quota unavailable")
+	}
+	return nil
 }
 
 func (m *monitor) applyQuota(buckets []runtime.QuotaBucket, ok bool, now time.Time) {
 	m.Lock()
 	defer m.Unlock()
+	defer func() {
+		m.schedule(now)
+		m.persist()
+		m.notify()
+	}()
 	m.data.Stale = !ok
 	if !ok {
 		return

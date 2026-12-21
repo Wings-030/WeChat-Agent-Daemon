@@ -81,7 +81,7 @@ func TestQuotaRejectionAndBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.stats.applyQuota([]runtime.QuotaBucket{{Group: "Claude and GPT models", Window: "weekly", Remaining: 0}}, true, time.Now())
-	if len(a.Monitor().Holds) != 0 || !a.QuotaBlocked("claude-sonnet") {
+	if len(a.Monitor().Holds) != 1 || a.Monitor().Holds[0].Reason != "exhausted" || !a.QuotaBlocked("claude-sonnet") {
 		t.Fatal("exhaustion must supersede backoff")
 	}
 	a.stats.applyQuota([]runtime.QuotaBucket{{Group: "Claude and GPT models", Window: "weekly", Remaining: 1}}, true, time.Now())
@@ -129,5 +129,126 @@ func TestQuotaMonitorFirstSampleAndAutomaticRecovery(t *testing.T) {
 			t.Fatal("monitor did not release quota gate")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestQuotaSchedule(t *testing.T) {
+	now := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	short := now.Add(2 * time.Hour)
+	weekly := now.Add(3 * 24 * time.Hour)
+	for _, tc := range []struct {
+		name       string
+		five, week float64
+		want       time.Time
+	}{
+		{"normal", 1, 1, now.Add(30 * time.Minute)},
+		{"5h", 0, 1, short},
+		{"weekly", 1, 0, weekly},
+		{"both", 0, 0, weekly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m monitor
+			m.applyQuota([]runtime.QuotaBucket{
+				{Group: "Gemini Models", Window: "weekly", Remaining: tc.week, Reset: weekly.Format(time.RFC3339)},
+				{Group: "Gemini Models", Window: "5h", Remaining: tc.five, Reset: short.Format(time.RFC3339)},
+			}, true, now)
+			if got := m.due(true); !got.Equal(tc.want) {
+				t.Fatal(got, tc.want)
+			}
+			if !m.due(false).Equal(now.Add(30 * time.Minute)) {
+				t.Fatal("disabled schedule")
+			}
+		})
+	}
+	var m monitor
+	m.applyQuota([]runtime.QuotaBucket{{Group: "Gemini Models", Window: "weekly"}}, true, now)
+	if !m.due(true).Equal(now.Add(24 * time.Hour)) {
+		t.Fatal("missing reset")
+	}
+	buckets := []runtime.QuotaBucket{{Group: "Gemini Models", Window: "weekly", Reset: weekly.Format(time.RFC3339)}}
+	m.applyQuota(buckets, true, now)
+	at := weekly
+	for i, delay := range []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 2 * time.Hour} {
+		m.applyQuota(buckets, i != 1, at)
+		if !m.due(true).Equal(at.Add(delay)) {
+			t.Fatal(i, m.due(true))
+		}
+		at = at.Add(delay)
+	}
+}
+
+func TestReleaseAndRestart(t *testing.T) {
+	cfg := newTestConfig(t.TempDir())
+	a := &Adapter{cfgFn: func() *config.Config { return cfg }}
+	now := time.Now().Truncate(time.Second)
+	reset := now.Add(time.Hour)
+	data := []runtime.QuotaBucket{{Group: "Gemini Models", Window: "weekly", Reset: reset.Format(time.RFC3339)}}
+	path := filepath.Join(cfg.Daemon.DataDir, "agy-quota.json")
+	a.stats.path = path
+	a.stats.applyQuota(data, true, now)
+	b := &Adapter{cfgFn: a.cfgFn}
+	b.stats.restore(path)
+	if !b.QuotaBlocked("gemini-a") || !b.stats.due(true).Equal(reset) {
+		t.Fatal("restart lost schedule")
+	}
+	if b.ReleaseQuota("other", "") == nil || b.ReleaseQuota("Gemini Models", "") != nil {
+		t.Fatal("wrong release scope")
+	}
+	b.stats.applyQuota(data, true, now)
+	if b.QuotaBlocked("gemini-b") || len(b.Monitor().Released) != 1 {
+		t.Fatal("same snapshot reblocked")
+	}
+	b.stats.reject("gemini-b", runtime.ErrQuotaExceeded, now)
+	if !b.QuotaBlocked("gemini-a") {
+		t.Fatal("upstream rejection ignored")
+	}
+	if err := b.ReleaseQuota("Gemini Models", ""); err != nil {
+		t.Fatal(err)
+	}
+	data[0].Reset = reset.Add(time.Hour).Format(time.RFC3339)
+	b.stats.applyQuota(data, true, now)
+	if !b.QuotaBlocked("gemini-a") {
+		t.Fatal("new window bypassed")
+	}
+	cfg.Runtime.Agy.AutoQuota = false
+	b.QuotaConfigChanged()
+	if b.QuotaBlocked("gemini-a") || len(b.Monitor().Holds) > 0 {
+		t.Fatal("disabled protection")
+	}
+	cfg.Runtime.Agy.AutoQuota = true
+	b.QuotaConfigChanged()
+	if !b.QuotaBlocked("gemini-a") {
+		t.Fatal("re-enabled protection")
+	}
+}
+
+func TestMonitorWakesAtPersistedReset(t *testing.T) {
+	cfg := newTestConfig(t.TempDir())
+	cfg.Runtime.Agy.BinaryPath = os.Args[0]
+	path := filepath.Join(cfg.Daemon.DataDir, "usage.json")
+	t.Setenv("WXAGD_TEST_QUOTA", path)
+	t.Setenv("WXAGD_TEST_MODELS", "success")
+	raw := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.8}]}]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var m monitor
+	m.path = filepath.Join(cfg.Daemon.DataDir, "agy-quota.json")
+	reset := time.Now().Add(1500 * time.Millisecond)
+	m.applyQuota([]runtime.QuotaBucket{{Group: "Gemini Models", Window: "weekly", Reset: reset.Format(time.RFC3339Nano)}}, true, time.Now())
+	a := &Adapter{cfgFn: func() *config.Config { return cfg }}
+	stop := a.StartMonitor(t.Context())
+	defer stop()
+	if !errors.Is(a.checkQuota(t.Context(), "gemini-test"), errQuotaPaused) {
+		t.Fatal("restart polled before reset")
+	}
+	for a.QuotaBlocked("gemini-test") {
+		if time.Since(reset) > 5*time.Second {
+			t.Fatal("automatic wake did not refresh")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if time.Now().Before(reset) {
+		t.Fatal("early recovery")
 	}
 }

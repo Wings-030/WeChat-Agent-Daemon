@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +23,29 @@ func (a *Adapter) Monitor() runtime.Monitor {
 	a.stats.Lock()
 	defer a.stats.Unlock()
 	v := a.stats.data
-	for _, h := range a.stats.cooldowns {
-		if h.Until > time.Now().UnixMilli() {
-			v.Holds = append(v.Holds, h)
+	v.QuotaDisabled = a.cfgFn != nil && !a.cfgFn().Runtime.Agy.AutoQuota
+	if !v.QuotaDisabled {
+		for group, w := range a.stats.waits {
+			if w.Released {
+				v.Released = append(v.Released, group)
+				continue
+			}
+			hold := runtime.QuotaHold{Group: group, Reason: "exhausted", Windows: w.Windows, CheckAt: w.Check.UnixMilli()}
+			if !w.Reset.IsZero() {
+				hold.Until = w.Reset.UnixMilli()
+			}
+			v.Holds = append(v.Holds, hold)
+		}
+		for _, h := range a.stats.cooldowns {
+			if _, waiting := a.stats.waits[h.Group]; !waiting && h.Until > time.Now().UnixMilli() {
+				v.Holds = append(v.Holds, h)
+			}
 		}
 	}
 	v.Usage = append([]runtime.UsageBucket(nil), v.Usage...)
-	v.Stale = v.Stale || time.Since(time.UnixMilli(v.Sampled)) > 10*time.Minute
+	// A planned wait for a weekly reset is not a failed poll.
+	due := a.stats.due(!v.QuotaDisabled)
+	v.Stale = v.Stale || v.Sampled == 0 || (!due.IsZero() && time.Since(due) > 5*time.Minute)
 	return v
 }
 func parseQuota(raw []byte) ([]runtime.QuotaBucket, error) {
@@ -103,34 +120,40 @@ func (a *Adapter) StartMonitor(parent context.Context) func() {
 	done := make(chan struct{})
 	ready := make(chan struct{})
 	wake := make(chan struct{}, 1)
+	changed := make(chan struct{}, 1)
 	a.stats.Lock()
 	a.stats.ready = ready
 	a.stats.wake = wake
+	a.stats.changed = changed
+	a.stats.restore(filepath.Join(a.cfgFn().Daemon.DataDir, "agy-quota.json"))
+	due := func() time.Time { return a.stats.due(a.cfgFn().Runtime.Agy.AutoQuota) }
+	initial := due()
 	a.stats.Unlock()
 	go func() {
 		defer close(done)
-		a.sampleQuota(ctx)
+		if !initial.After(time.Now()) {
+			_ = a.RefreshQuota(ctx)
+		}
 		close(ready)
-		nextCatalog := time.Time{}
+		_ = a.RefreshModels(ctx)
+		catalog := time.NewTicker(30 * time.Minute)
+		defer catalog.Stop()
 		for ctx.Err() == nil {
-			if !time.Now().Before(nextCatalog) {
-				_ = a.RefreshModels(ctx)
-				nextCatalog = time.Now().Add(5 * time.Minute)
-			}
-			delay := 5 * time.Minute
-			for _, b := range a.Monitor().Buckets {
-				if b.Remaining == 0 {
-					delay = time.Minute
-					break
-				}
-			}
+			a.stats.Lock()
+			delay := time.Until(due())
+			a.stats.Unlock()
 			select {
 			case <-ctx.Done():
 				return
+			case <-changed:
+				continue
+			case <-catalog.C:
+				_ = a.RefreshModels(ctx)
+				continue
 			case <-wake:
 			case <-time.After(delay):
 			}
-			a.sampleQuota(ctx)
+			_ = a.RefreshQuota(ctx)
 		}
 	}()
 	return func() { cancel(); <-done }
@@ -181,7 +204,7 @@ func (a *Adapter) finish(m *measurement, err error) {
 	d.ElapsedMS += elapsed
 	if err != nil {
 		d.Failures++
-		if errors.Is(err, runtime.ErrQuotaExceeded) && !errors.Is(err, errQuotaPaused) {
+		if errors.Is(err, runtime.ErrQuotaExceeded) && !errors.Is(err, errQuotaPaused) && a.cfgFn().Runtime.Agy.AutoQuota {
 			a.stats.reject(m.model, err, time.Now())
 		}
 	}

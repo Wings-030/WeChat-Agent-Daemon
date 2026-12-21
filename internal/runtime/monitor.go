@@ -1,5 +1,7 @@
 package runtime
 
+import "context"
+
 type QuotaBucket struct {
 	Group, Window string
 	Remaining     float64
@@ -23,13 +25,23 @@ type QuotaGate interface {
 	QuotaBlocked(model string) bool
 }
 
-// QuotaHold describes temporary backoff after an upstream rejection.
+// QuotaControl exposes administrator actions for a runtime with quota tracking.
+type QuotaControl interface {
+	RefreshQuota(context.Context) error
+	ReleaseQuota(group, model string) error
+}
+
+// Until is the expected reset, CheckAt the scheduled verification (Unix ms).
 type QuotaHold struct {
+	Windows              []string
+	CheckAt              int64
 	Group, Model, Reason string
 	Until                int64
 }
 
 type Monitor struct {
+	QuotaDisabled                              bool
+	Released                                   []string
 	DefaultBlocked                             bool
 	Holds                                      []QuotaHold
 	Usage                                      []UsageBucket

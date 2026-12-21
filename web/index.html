@@ -95,6 +95,8 @@
         <small>紧急暂停会停止自动回复、领取定时任务和记忆整理。手动发送仍可能发往微信。</small>
         <div class="section-title"><h2>Agent 服务</h2><small id="updated"></small></div>
         <p id="ai-health"></p>
+        <div id="quota-holds" hidden></div>
+        <div id="quota-actions" class="actions" hidden></div>
         <dl class="runtime">
           <div><dt>引擎</dt><dd id="stat-engine">—</dd></div>
           <div><dt>默认模型</dt><dd id="model">—</dd></div>
@@ -106,7 +108,8 @@
           <div><dt>会话映射</dt><dd id="stat-sessions">—</dd></div>
           <div><dt>长期记忆</dt><dd id="stat-memories">—</dd></div>
         </dl>
-        <div class="section-title"><h2>Antigravity 额度</h2><small id="quota-time">等待采样</small></div>
+        <div class="section-title" id="quota-header"><h2>Antigravity 额度</h2><button type="button" id="refresh-quota">立即刷新额度</button></div>
+        <small id="quota-time">等待采样</small>
         <div id="quota-groups" aria-live="polite"></div>
         <dl class="runtime">
           <div><dt>本次启动后调用 / 失败</dt><dd id="agy-calls">—</dd></div>
@@ -587,6 +590,11 @@
                   </div>
                 </div>
                 <button type="button" id="refresh-models">刷新可用模型</button>
+                <div class="row checkbox-inline">
+                  <input id="cfg-auto-quota" type="checkbox" data-path="runtime.agy.auto_quota" data-default="true" aria-describedby="quota-policy">
+                  <label for="cfg-auto-quota">自动额度熔断</label>
+                </div>
+                <p class="hint" id="quota-policy">5 小时或周额度用完时暂停对应模型池，重置后自动复查并恢复。关闭后仍显示额度，但不拦截调用。</p>
                 <div class="row checkbox-inline">
                   <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
                   <label for="cfg-tts-enabled">使用语音回复</label>

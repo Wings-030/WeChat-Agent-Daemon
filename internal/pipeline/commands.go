@@ -187,12 +187,18 @@ func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 		}
 	}
 	m := e.Monitor()
+	if m.QuotaDisabled {
+		b.WriteString("\n- 自动额度熔断已关闭")
+	}
+	for _, name := range m.Released {
+		fmt.Fprintf(&b, "\n- %s 已手动解除本次熔断", name)
+	}
 	for _, h := range m.Holds {
 		name := h.Group
 		if name == "" {
 			name = "部分模型"
 		}
-		fmt.Fprintf(&b, "\n- %s 额度不足或限流，已暂停 AI 调用", name)
+		fmt.Fprintf(&b, "\n- %s 已熔断", name)
 	}
 	if m.Sampled == 0 {
 		b.WriteString("\n- 额度暂不可用")
@@ -202,9 +208,7 @@ func (e *Engine) formatStatusReport(ctx context.Context, group bool) string {
 		}
 		for _, q := range m.Buckets {
 			fmt.Fprintf(&b, "\n- %s %s 剩余 %.1f%%", q.Group, q.Window, 100*q.Remaining)
-			if q.Remaining == 0 {
-				b.WriteString("（已暂停）")
-			}
+
 		}
 	}
 	return strings.TrimSpace(b.String())
@@ -217,6 +221,11 @@ func (e *Engine) Monitor() runtime.Monitor {
 		return snapshot
 	}
 	return runtime.Monitor{Stale: true}
+}
+
+func (e *Engine) QuotaControl() runtime.QuotaControl {
+	control, _ := e.rt.(runtime.QuotaControl)
+	return control
 }
 
 func (e *Engine) RefreshModels(ctx context.Context) error {
