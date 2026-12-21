@@ -550,9 +550,13 @@ func TestSendTextSkipsSilenceSentinel(t *testing.T) {
 
 func TestToolReceiptScope(t *testing.T) {
 	var results []error
-	b := SessionBinding{ChatID: "chat", Hooks: TurnHooks{OnDelivery: func(err error) { results = append(results, err) }}}
+	var sent []string
+	b := SessionBinding{ChatID: "chat", Hooks: TurnHooks{OnSent: func(chat, kind, body string, _ SendResult) { sent = append(sent, chat) }, OnDelivery: func(err error) { results = append(results, err) }}}
 	for _, tc := range []struct{ chat, status string }{{"other", "sent"}, {"chat", "skipped"}, {"chat", "accepted"}, {"chat", "pending"}} {
-		_ = b.checkDelivery(tc.chat, SendResult{Status: tc.status}, nil)
+		_ = b.checkDelivery(tc.chat, "image", "", SendResult{Status: tc.status}, nil)
+	}
+	if len(sent) != 2 || sent[0] != "other" || sent[1] != "chat" {
+		t.Fatal(sent)
 	}
 	if len(results) != 2 || results[0] != nil || results[1] == nil {
 		t.Fatal(results)

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -42,6 +43,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
 	}
+	hooks.OnSent = d.rememberToolSend
 	hooks.OnDelivery = func(err error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -78,6 +80,35 @@ func (d *delivery) outboundText(chat, text string) string {
 	return text
 }
 
+// Only record confirmed sends. A history failure must never cause a resend.
+func (e *Engine) rememberOutgoing(account, ch, chat, id, kind, body string) {
+	if e.store == nil || chat == "" {
+		return
+	}
+	if body == "" {
+		body = "[" + kind + "]"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: ch, ChatID: chat, MessageID: id, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: kind, Content: body})
+	if err != nil {
+		e.store.RecordIncident(store.Incident{Feature: "pipeline", Category: "pipeline", Stage: "history", Reason: "outgoing_history_failed", Source: "wxagd", Outcome: "sent"})
+	}
+}
+
+func (d *delivery) rememberToolSend(chat, kind, body string, res mcp.SendResult) {
+	if d.ch == nil {
+		return
+	}
+	// Ordinary reply bubbles are already in the live model session. Tool
+	// deliveries, including cross-chat sends, need a replayable history entry.
+	id := res.MessageID
+	if id == "" {
+		id = "tool:" + cryptorand.Text()
+	}
+	d.e.rememberOutgoing(d.account, d.ch.Name(), chat, id, kind, body)
+}
+
 func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.SendResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -94,6 +125,9 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 	}
 	if err == nil {
 		err = res.Check()
+	}
+	if err == nil && res.Status != "skipped" {
+		d.rememberToolSend(r.ChatID, "text", r.Text, res)
 	}
 	if r.ChatID == d.chat && res.Status != "skipped" {
 		d.recordDelivery(err)
@@ -208,6 +242,11 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 		}
 		return err
 	}
+	if res.Status == "skipped" {
+		audit.Decision, audit.Reason = "allowed", "skipped"
+		return nil
+	}
+	d.rememberToolSend(d.chat, "sticker", "[Sticker]", res)
 	audit.Decision, audit.Reason = "allowed", "accepted"
 	d.wrote = true
 	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, d.chat, stickerKey(r))
@@ -239,18 +278,23 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 			return out, context.Canceled
 		}
 		var err error
+		var sent mcp.SendResult
 		if d.group != nil {
-			_, err = d.group(ctx, bubble)
+			sent, err = d.group(ctx, bubble)
 		} else {
-			err = sendText(ctx, d.ch, mcp.SendTextRequest{ChatID: d.chat, Text: bubble})
+			sent, err = d.ch.SendText(ctx, mcp.SendTextRequest{ChatID: d.chat, Text: bubble})
+			if err == nil {
+				err = sent.Check()
+			}
 		}
 		if err != nil {
 			return out, err
 		}
-		d.wrote = true
-		if d.e.store != nil {
-			_, _ = d.e.store.AppendChatLog(ctx, store.ChatLog{AccountID: d.account, Channel: d.ch.Name(), ChatID: d.chat, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: bubble, OccurredAt: time.Now().UTC()})
+		if sent.Status == "skipped" {
+			continue
 		}
+		d.wrote = true
+		d.e.rememberOutgoing(d.account, d.ch.Name(), d.chat, "", "text", bubble)
 	}
 	for i, r := range d.stickers {
 		if d.wrote {

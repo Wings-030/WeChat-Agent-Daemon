@@ -5,9 +5,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -219,5 +221,90 @@ func TestToolDeliveryWithSkip(t *testing.T) {
 				t.Fatal(out, err)
 			}
 		})
+	}
+}
+
+func TestCrossChatToolHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := config.Default()
+	e := &Engine{channels: channel.NewRegistry(), store: db, cfgFn: func() *config.Config { return cfg }}
+	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
+	e.channels.Register(ch)
+	var h mcp.TurnHooks
+	d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "owner"}, "a", func() bool { return true }, &h)
+	for _, target := range []string{"group@chatroom", "friend"} {
+		before, err := db.AppendChatLog(ctx, store.ChatLog{AccountID: "a", Channel: "native", ChatID: target, Direction: "incoming", Content: "before"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := "reply to " + target
+		ch.unknown = false
+		if _, err := h.SendText(ctx, mcp.SendTextRequest{ChatID: target, Text: body}); err != nil {
+			t.Fatal(err)
+		}
+		ch.unknown = true
+		if _, err := h.SendText(ctx, mcp.SendTextRequest{ChatID: target, Text: "not confirmed"}); err == nil {
+			t.Fatal("expected unknown outcome")
+		}
+		if d.wrote || d.failed != nil {
+			t.Fatal("cross-chat send counted as a reply to owner")
+		}
+		rows, err := db.TargetHistory(ctx, "native", "a", target, time.Time{}, 20)
+		if err != nil || len(rows) != 2 || rows[1].Content != body || rows[1].SenderID != "assistant" || !replayOutgoing(rows[1]) {
+			t.Fatal(rows, err)
+		}
+		req := ProactiveRequest{Channel: "native", ChatID: target, Mode: "draft", Prompt: "join"}
+		in, err := e.composeInput(ctx, cfg, memory.Audience{Group: strings.HasSuffix(target, "@chatroom")}, "a", req)
+		if err != nil || strings.Count(in.Text, "Assistant: "+body) != 1 || strings.Contains(in.Text, "not confirmed") {
+			t.Fatal(in.Text, err)
+		}
+		delta, cursor := in.HistoryAfter(before)
+		if !strings.Contains(delta, body) {
+			t.Fatal(delta)
+		}
+		if next, _ := in.HistoryAfter(cursor); strings.Contains(next, body) {
+			t.Fatal("duplicate", next)
+		}
+		if rows, err := db.TargetHistory(ctx, "native", "other", target, time.Time{}, 20); err != nil || len(rows) != 0 {
+			t.Fatal("account leak", err)
+		}
+	}
+	if rows, err := db.TargetHistory(ctx, "native", "a", "owner", time.Time{}, 20); err != nil || len(rows) != 0 {
+		t.Fatal("source leak", err)
+	}
+	if len(ch.events) != 4 {
+		t.Fatal("unexpected retry")
+	}
+}
+
+func TestSameChatHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := &Engine{channels: channel.NewRegistry(), store: db}
+	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
+	e.channels.Register(ch)
+	var h mcp.TurnHooks
+	d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &h)
+	if _, err = h.SendText(ctx, mcp.SendTextRequest{ChatID: "chat", Text: "tool"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Queue(ctx, mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "internal"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.finish(ctx, runtime.TurnResult{Text: "bubble"}, config.PipelineConfig{}, false); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.TargetHistory(ctx, "native", "a", "chat", time.Time{}, 10)
+	if err != nil || len(rows) != 3 || rows[0].Content != "tool" || rows[1].Content != "bubble" || replayOutgoing(rows[1]) || rows[2].Content != "[Sticker]" {
+		t.Fatal(rows, err)
 	}
 }

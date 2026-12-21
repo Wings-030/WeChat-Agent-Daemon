@@ -71,6 +71,10 @@ func memoryBudget(hits []memory.SearchHit, left int) ([]runtime.MemoryItem, stri
 	return items, strings.Join(lines, "\n")
 }
 
+// Automatic reply bubbles have no message ID and are already in the live
+// session. Manual and tool sends carry a channel ID or a synthetic ID.
+func replayOutgoing(l store.ChatLog) bool { return l.Direction == "outgoing" && l.MessageID != "" }
+
 // Keep the current trigger even if another turn already included it as background.
 func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, logs []store.ChatLog, p config.PipelineConfig, task string) {
 	in.HistoryAfter = func(after int64) (string, int64) {
@@ -81,7 +85,7 @@ func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, lo
 				continue
 			}
 			next = max(next, l.ID)
-			if after > 0 && l.Direction == "outgoing" && !strings.HasPrefix(l.MessageID, "manual:") {
+			if after > 0 && l.Direction == "outgoing" && !replayOutgoing(l) {
 				continue
 			}
 			delta = append(delta, l)
