@@ -67,7 +67,7 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 	}
 	var res mcp.SendResult
 	var err error
-	if d.group != nil {
+	if d.group != nil && r.ChatID == d.chat {
 		res, err = d.group(ctx, r.Text)
 	} else {
 		res, err = d.ch.SendText(ctx, r)
