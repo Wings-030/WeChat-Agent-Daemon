@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
@@ -470,124 +471,84 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	}
 
 	if caps.SendText {
-		tools = append(tools, toolDefinition{
-			Name:        "wechat_send_text",
-			Description: "Send text now. Supports quotes and mentions.",
-			InputSchema: objectSchema(map[string]any{
-				"text":             stringProp("Text."),
-				"chat_id":          stringProp("Current chat by default. Admin may retarget."),
-				"quote_message_id": stringProp("Message to quote."),
-				"mention_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			}, []string{"text"}),
-		})
+		tools = append(tools, defineTool("wechat_send_text", map[string]any{
+			"text":             stringProp(),
+			"chat_id":          stringProp(),
+			"quote_message_id": stringProp(),
+			"mention_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}, []string{"text"}))
 	}
 	if caps.SendText && caps.SendVoice && s.config != nil && s.state != nil && s.config().Peripherals.TTS.Enabled {
-		tools = append(tools, toolDefinition{Name: "wechat_send_voice", Description: "Speak here, with text fallback. Never repeat or retry uncertain sends.", InputSchema: objectSchema(map[string]any{"text": stringProp("Short plain spoken reply.")}, []string{"text"})})
+		tools = append(tools, defineTool("wechat_send_voice", map[string]any{"text": stringProp()}, []string{"text"}))
 	}
 	if caps.SendImage {
-		tools = append(tools, toolDefinition{
-			Name:        "wechat_send_image",
-			Description: "Send a local or generated image.",
-			InputSchema: objectSchema(map[string]any{
-				"path":    stringProp("Local image file path."),
-				"chat_id": stringProp("Defaults to this chat."),
-				"caption": stringProp("Optional caption."),
-			}, []string{"path"}),
-		})
+		tools = append(tools, defineTool("wechat_send_image", map[string]any{
+			"path":    stringProp(),
+			"chat_id": stringProp(),
+			"caption": stringProp(),
+		}, []string{"path"}))
 	}
 	if caps.SendFile {
-		tools = append(tools, toolDefinition{
-			Name:        "wechat_send_file",
-			Description: "Send a local file.",
-			InputSchema: objectSchema(map[string]any{
-				"path":     stringProp("Local file path."),
-				"chat_id":  stringProp("Defaults to this chat."),
-				"filename": stringProp("Optional display filename."),
-			}, []string{"path"}),
-		})
+		tools = append(tools, defineTool("wechat_send_file", map[string]any{
+			"path":     stringProp(),
+			"chat_id":  stringProp(),
+			"filename": stringProp(),
+		}, []string{"path"}))
 	}
 	if b.Channel == "native" && caps.SendSticker && b.Hooks.Queue != nil {
 		if b.Hooks.React != nil {
-			tools = append(tools, toolDefinition{"wechat_react_sticker", "Queue a Saved reaction for this chat. Only give brief abstract hints, never chat history or identifiers. No match means you may reply in text.", objectSchema(map[string]any{
-				"emotion": stringProp("Short emotion"), "description": stringProp("Short scene description"), "category": stringProp("Allowed category, required for category mode"),
-			}, nil)})
+			tools = append(tools, defineTool("wechat_react_sticker", map[string]any{
+				"emotion": stringProp(), "description": stringProp(), "category": stringProp(),
+			}, nil))
 		}
-		tools = append(tools, toolDefinition{
-			Name:        "wechat_send_sticker",
-			Description: "Queue an exact native sticker for this chat after all text. Empty text sends just the sticker. [SKIP] discards it. Queued does not confirm delivery.",
-			InputSchema: objectSchema(map[string]any{
-				"source_kind": stringProp("Sticker source kind: saved | pack | prepared."),
-				"sticker_id":  stringProp("Saved sticker ID or pack sticker ID."),
-				"pack_id":     stringProp("Official sticker pack ID."),
-				"prepared_id": stringProp("Prepared sticker ID."),
-			}, []string{"source_kind"}),
-		})
+		tools = append(tools, defineTool("wechat_send_sticker", map[string]any{
+			"source_kind": stringProp(),
+			"sticker_id":  stringProp(),
+			"pack_id":     stringProp(),
+			"prepared_id": stringProp(),
+		}, []string{"source_kind"}))
 	}
 	if s.historyAccount(b) != "" {
 		tools = append(tools, historyTool())
 	}
 	if caps.ReadMessages {
 		tools = append(tools,
-			toolDefinition{
-				Name:        "wechat_list_messages",
-				Description: "Recent messages. Admin may retarget.",
-				InputSchema: objectSchema(map[string]any{
-					"chat_id": stringProp("Defaults to this chat."),
-					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-				}, nil),
-			},
-			toolDefinition{
-				Name:        "wechat_get_message",
-				Description: "Fetch by ID.",
-				InputSchema: objectSchema(map[string]any{
-					"message_id": stringProp("Message ID to retrieve."),
-					"chat_id":    stringProp("Defaults to this chat."),
-				}, []string{"message_id"}),
-			},
+			defineTool("wechat_list_messages", map[string]any{
+				"chat_id": stringProp(),
+				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+			}, nil),
+			defineTool("wechat_get_message", map[string]any{
+				"message_id": stringProp(),
+				"chat_id":    stringProp(),
+			}, []string{"message_id"}),
 		)
 	}
 	if caps.ListChats && b.Admin {
-		tools = append(tools, toolDefinition{
-			Name:        "wechat_list_chats",
-			Description: "List chats (admin).",
-			InputSchema: objectSchema(map[string]any{
-				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-			}, nil),
-		})
+		tools = append(tools, defineTool("wechat_list_chats", map[string]any{
+			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		}, nil))
 	}
 
 	if s.memory != nil {
 		tools = append(tools,
-			toolDefinition{
-				Name:        "memory_search",
-				Description: "Find scoped memories.",
-				InputSchema: objectSchema(map[string]any{
-					"query":        stringProp("Search query."),
-					"history_only": map[string]any{"type": "boolean", "description": "Only for explicit questions about past facts. Returns expired versions only."},
-					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
-					"scopes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				}, []string{"query"}),
-			},
-			toolDefinition{
-				Name:        "memory_save",
-				Description: "Save one scoped fact.",
-				InputSchema: objectSchema(map[string]any{
-					"content":        stringProp("Concise factual memory statement."),
-					"derived_from":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 8, "uniqueItems": true, "description": "For summaries, list every contributing memory ID. Use only same-speaker facts from the same audience."},
-					"conflicts_with": stringProp("Current ID contradicted by an unconfirmed statement. Quote the exact claim as content. Ask for confirmation with 更正为： followed by the new statement."),
-					"replaces":       stringProp("Current memory ID. Only when the speaker confirms with 更正为： followed by the exact new content."),
-					"scope":          stringProp("Memory scope (defaults to current chat scope for public sessions)."),
-					"category":       stringProp("Optional category such as fact, preference, or schedule."),
-					"importance":     map[string]any{"type": "number", "minimum": 0, "maximum": 1},
-				}, []string{"content"}),
-			},
-			toolDefinition{
-				Name:        "memory_forget",
-				Description: "Erase all versions and same-source facts only after exact speaker confirmation 遗忘：<memory_id>. Otherwise show the ID and ask the speaker to send /forget <memory_id>.",
-				InputSchema: objectSchema(map[string]any{
-					"memory_id": stringProp("Memory ID to delete."),
-				}, []string{"memory_id"}),
-			},
+			defineTool("memory_search", map[string]any{
+				"query":        stringProp(),
+				"history_only": map[string]any{"type": "boolean"},
+				"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 20},
+				"scopes":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			}, []string{"query"}),
+			defineTool("memory_save", map[string]any{
+				"content":        stringProp(),
+				"derived_from":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 8, "uniqueItems": true},
+				"conflicts_with": stringProp(),
+				"replaces":       stringProp(),
+				"scope":          stringProp(),
+				"category":       stringProp(),
+				"importance":     map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+			}, []string{"content"}),
+			defineTool("memory_forget", map[string]any{
+				"memory_id": stringProp(),
+			}, []string{"memory_id"}),
 		)
 	}
 
@@ -626,7 +587,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	}
 	if ctx.Err() != nil || (b.Lifetime != nil && b.Lifetime.Err() != nil) || (b.Valid != nil && !b.Valid()) || !s.isToolPermitted(b, toolName) {
 		s.recordToolAudit(ctx, b, toolName, "denied", "tool_not_permitted_for_profile_or_capabilities", time.Since(start))
-		return structuredToolError("permission_denied", fmt.Sprintf("tool %q is not permitted in this session", toolName))
+		return structuredToolError("permission_denied", fmt.Sprintf(prompt.ToolDenied, toolName))
 	}
 
 	var (
@@ -670,7 +631,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		payload, errCode, err = s.callMemoryForget(ctx, b, args)
 	default:
 		s.recordToolAudit(ctx, b, toolName, "denied", "unknown_tool", time.Since(start))
-		return structuredToolError("unknown_tool", fmt.Sprintf("unknown tool %q", toolName))
+		return structuredToolError("unknown_tool", fmt.Sprintf(prompt.ToolUnknown, toolName))
 	}
 
 	if res, ok := payload.(SendResult); ok && err == nil {
@@ -684,7 +645,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 			decision = "denied"
 		}
 		s.recordToolAudit(ctx, b, toolName, decision, errCode, time.Since(start))
-		return structuredToolError(errCode, "工具调用失败，请根据错误代码检查权限和请求状态。")
+		return structuredToolError(errCode, prompt.ToolFailure)
 	}
 
 	reason := "ok"
@@ -940,7 +901,7 @@ func (s *Server) callMemorySave(ctx context.Context, b SessionBinding, args map[
 		return map[string]any{"pending_confirmation": true, "memory_id": id}, "", nil
 	}
 	if _, ok := args["replaces"]; ok {
-		if b.Audience == nil || strings.TrimSpace(b.Audience.Text) != "更正为："+content {
+		if b.Audience == nil || strings.TrimSpace(b.Audience.Text) != prompt.CorrectionPrefix+content {
 			return nil, "scope_forbidden", memory.ErrScopeForbidden
 		}
 		saved, err := s.memory.Correct(ctx, *b.Audience, strArg(args, "replaces"), content)
@@ -993,7 +954,7 @@ func (s *Server) callMemoryForget(ctx context.Context, b SessionBinding, args ma
 	if memID == "" {
 		return nil, "invalid_arguments", errors.New("memory_id is required")
 	}
-	if b.Audience == nil || b.Audience.Source == "" || strings.TrimSpace(b.Audience.Text) != "遗忘："+memID {
+	if b.Audience == nil || b.Audience.Source == "" || strings.TrimSpace(b.Audience.Text) != prompt.ForgetPrefix+memID {
 		return nil, "scope_forbidden", memory.ErrScopeForbidden
 	}
 	access := memoryAccessForBinding(b, false)
@@ -1089,7 +1050,19 @@ func generateToken() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func objectSchema(props map[string]any, required []string) map[string]any {
+// Add wording only to parameters already authorized by the binding.
+func defineTool(name string, props map[string]any, required []string) toolDefinition {
+	for key, value := range props {
+		field := value.(map[string]any)
+		if desc := prompt.ToolParameter(name, key); desc != "" {
+			field["description"] = desc
+		}
+		if item, ok := field["items"].(map[string]any); ok {
+			if desc := prompt.ToolParameter(name, key+"[]"); desc != "" {
+				item["description"] = desc
+			}
+		}
+	}
 	s := map[string]any{
 		"type":       "object",
 		"properties": props,
@@ -1097,11 +1070,11 @@ func objectSchema(props map[string]any, required []string) map[string]any {
 	if len(required) > 0 {
 		s["required"] = required
 	}
-	return s
+	return toolDefinition{Name: name, Description: prompt.Tool(name), InputSchema: s}
 }
 
-func stringProp(desc string) map[string]any {
-	return map[string]any{"type": "string", "description": desc}
+func stringProp() map[string]any {
+	return map[string]any{"type": "string"}
 }
 
 func strArg(args map[string]any, key string) string {

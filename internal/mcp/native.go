@@ -24,39 +24,39 @@ func nativeTools(b SessionBinding) []toolDefinition {
 	}
 	if b.Capabilities.SendSticker && b.Hooks.Queue != nil {
 		tools = append(tools,
-			toolDefinition{"wechat_list_stickers", "List Saved stickers or the contents of an added official pack.", objectSchema(map[string]any{"pack_id": stringProp("Optional added pack ID")}, nil)},
-			toolDefinition{"wechat_list_sticker_packs", "List added official sticker packs.", objectSchema(map[string]any{}, nil)},
-			toolDefinition{"wechat_prepare_sticker", "Prepare an image or GIF, or check a returned preparation ID. Supply exactly one field. Send only after success.", objectSchema(map[string]any{"path": stringProp("Sandbox image path"), "job_id": stringProp("Preparation job ID")}, nil)})
+			defineTool("wechat_list_stickers", map[string]any{"pack_id": stringProp()}, nil),
+			defineTool("wechat_list_sticker_packs", map[string]any{}, nil),
+			defineTool("wechat_prepare_sticker", map[string]any{"path": stringProp(), "job_id": stringProp()}, nil))
 	}
 	if b.Capabilities.SendText {
 		tools = append(tools, sendTools(b)...)
 	}
 	if b.Capabilities.ReadMessages {
 		admin := b.Admin
-		add := func(name, desc, key string) {
+		add := func(name, key string) {
 			props := map[string]any{}
 			var required []string
 			if admin && key != "contact_id" {
-				props["chat_id"] = stringProp("Optional target chat")
+				props["chat_id"] = stringProp()
 			}
 			if key != "" {
-				props[key] = stringProp(key)
+				props[key] = stringProp()
 				required = []string{key}
 			}
-			tools = append(tools, toolDefinition{"wechat_" + name, desc, objectSchema(props, required)})
+			tools = append(tools, defineTool("wechat_"+name, props, required))
 		}
-		add("search_messages", "Search messages in one chat.", "query")
-		add("get_chat", "Read chat identity.", "")
-		add("download_media", "Download one message attachment into its chat sandbox.", "message_id")
+		add("search_messages", "query")
+		add("get_chat", "")
+		add("download_media", "message_id")
 		if b.Capabilities.SendText {
-			add("recall_message", "Recall only an outgoing message belonging to this account and chat.", "message_id")
+			add("recall_message", "message_id")
 		}
 		if admin {
-			add("get_contact", "Read a contact name.", "contact_id")
+			add("get_contact", "contact_id")
 		}
 		if admin || strings.HasSuffix(b.ChatID, "@chatroom") {
-			add("get_group", "Get group identity.", "")
-			add("group_members", "Read group member names.", "")
+			add("get_group", "")
+			add("group_members", "")
 		}
 	}
 	return tools

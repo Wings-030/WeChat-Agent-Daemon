@@ -20,6 +20,7 @@ import (
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -630,5 +631,70 @@ func TestToolDescriptionsAndScopedParameters(t *testing.T) {
 				t.Errorf("missing %s", name)
 			}
 		}
+	}
+}
+
+type catalogGateway struct {
+	fakeGateway
+	NativeGateway
+}
+
+func TestToolCatalogBindings(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "account"
+	cfg.Access.DMMode = "open"
+	cfg.Peripherals.TTS.Enabled = true
+	s := &Server{gateway: &catalogGateway{}, state: &store.Store{}, memory: &memory.Store{}, config: func() *config.Config { return cfg }}
+	caps := DefaultP0Capabilities()
+	caps.SendVoice = true
+	valid := func() bool { return true }
+	hooks := TurnHooks{Admin: &AdminTurn{Write: "wechat_forward", Valid: valid}, Queue: func(context.Context, SendStickerRequest) error { return nil }, React: func(context.Context, Reaction) error { return nil }}
+	var all [][]toolDefinition
+	for _, ch := range []string{"native", "weixinoc"} {
+		for _, chat := range []string{"peer", "g@chatroom"} {
+			for _, admin := range []bool{true, false} {
+				for _, draft := range []bool{false, true} {
+					b := SessionBinding{Channel: ch, ChatID: chat, SenderID: "peer", Admin: admin, DraftOnly: draft, Capabilities: caps, Hooks: hooks, Valid: valid, Audience: &memory.Audience{Group: chat != "peer", Window: memory.Window(ch, "account", chat)}}
+					all = append(all, s.listToolsForBinding(b))
+				}
+			}
+		}
+	}
+	for _, write := range []string{"wechat_add_friend", "wechat_accept_friend"} {
+		hooks.Admin.Write = write
+		all = append(all, adminTools(SessionBinding{Admin: true, Hooks: hooks}))
+	}
+	unseen := prompt.ToolDefaults()
+	for _, list := range all {
+		for _, tool := range list {
+			if strings.TrimSpace(tool.Description) == "" {
+				t.Fatalf("missing wording for %s", tool.Name)
+			}
+			d, ok := unseen[tool.Name]
+			if !ok {
+				continue
+			}
+			props := tool.InputSchema["properties"].(map[string]any)
+			for key, want := range d.Parameters {
+				field, ok := props[strings.TrimSuffix(key, "[]")].(map[string]any)
+				if !ok {
+					continue
+				}
+				if strings.HasSuffix(key, "[]") {
+					field, _ = field["items"].(map[string]any)
+				}
+				if field["description"] != want {
+					t.Errorf("bad description: %s.%s", tool.Name, key)
+				}
+				delete(d.Parameters, key)
+			}
+			if len(d.Parameters) == 0 {
+				delete(unseen, tool.Name)
+			}
+		}
+	}
+	for name, d := range unseen {
+		t.Errorf("unregistered tool or parameter: %s %v", name, d.Parameters)
 	}
 }
