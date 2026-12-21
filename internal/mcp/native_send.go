@@ -11,18 +11,18 @@ type NativeMedia struct{ Kind, Path string }
 
 func sendTools(b SessionBinding) []toolDefinition {
 	var defs []toolDefinition
-	add := func(name, desc string, props map[string]any, required ...string) {
-		defs = append(defs, toolDefinition{"wechat_" + name, desc, objectSchema(props, required)})
+	add := func(name string, props map[string]any, required ...string) {
+		defs = append(defs, defineTool("wechat_"+name, props, required))
 	}
 	if b.Capabilities.SendFile {
-		add("send_video", "Send a local video to this chat.", map[string]any{"path": stringProp("Video path")}, "path")
-		add("send_media_batch", "Send an ordered image/video album to this chat.", map[string]any{"paths": map[string]any{"type": "array", "items": stringProp("Local path"), "minItems": 2, "maxItems": 99}}, "paths")
+		add("send_video", map[string]any{"path": stringProp()}, "path")
+		add("send_media_batch", map[string]any{"paths": map[string]any{"type": "array", "items": stringProp(), "minItems": 2, "maxItems": 99}}, "paths")
 	}
-	add("send_share", "Share a web link in this chat.", map[string]any{"title": stringProp("Title"), "url": stringProp("HTTP(S) link"), "description": stringProp("Short description")}, "title", "url")
-	add("pat", "Pat a participant in this chat.", map[string]any{"user_id": stringProp("Participant ID")}, "user_id")
-	add("send_contact_card", "Share a contact card. Public sessions can share only the current speaker's card.", map[string]any{"contact_id": stringProp("Contact ID")}, "contact_id")
+	add("send_share", map[string]any{"title": stringProp(), "url": stringProp(), "description": stringProp()}, "title", "url")
+	add("pat", map[string]any{"user_id": stringProp()}, "user_id")
+	add("send_contact_card", map[string]any{"contact_id": stringProp()}, "contact_id")
 	if strings.HasSuffix(b.ChatID, "@chatroom") {
-		add("group_note", "Start or join a group note. Use either title or join_message_id.", map[string]any{"text": stringProp("One line entry"), "title": stringProp("New note title"), "join_message_id": stringProp("Group note message ID")}, "text")
+		add("group_note", map[string]any{"text": stringProp(), "title": stringProp(), "join_message_id": stringProp()}, "text")
 	}
 	return defs
 }

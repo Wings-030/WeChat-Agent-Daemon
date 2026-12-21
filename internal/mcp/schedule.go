@@ -15,21 +15,21 @@ import (
 func scheduleTools() []toolDefinition {
 	tools := []toolDefinition{}
 	for _, op := range []string{"create", "list", "delete", "edit", "pause", "resume", "history"} {
-		props := map[string]any{"chat": stringProp("Optional authorized target ID for Native private admins only. Repeat for subsequent management.")}
+		props := map[string]any{"chat": stringProp()}
 		req := []string{}
 		if op != "list" && op != "create" {
-			props["id"] = stringProp("Task ID")
+			props["id"] = stringProp()
 			req = append(req, "id")
 		}
 		if op == "create" || op == "edit" {
-			props["prompt"] = stringProp("Instructions for recipient")
-			props["at"] = stringProp("Future RFC3339 time with offset")
-			props["cron"] = stringProp("Five fields, server local time, starts at next match")
+			props["prompt"] = stringProp()
+			props["at"] = stringProp()
+			props["cron"] = stringProp()
 		}
 		if op == "create" {
 			req = append(req, "prompt")
 		}
-		tools = append(tools, toolDefinition{"schedule_" + op, op + " your reminders in this chat. Create needs at or cron. Omitted edit fields preserved. Next is Unix milliseconds. Clarify ambiguous requests first.", objectSchema(props, req)})
+		tools = append(tools, defineTool("schedule_"+op, props, req))
 	}
 	return tools
 }
