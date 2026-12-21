@@ -490,6 +490,9 @@ INSERT INTO audit_logs (
 	if err != nil {
 		return 0, fmt.Errorf("store: record audit: %w", err)
 	}
+	if entry.Engine == "mcp" && entry.Decision != "allowed" {
+		s.RecordIncident(Incident{Feature: "mcp", Category: "tool", Stage: entry.Decision, Tool: entry.ToolName, Reason: safeID(entry.Reason), Source: "wxagd", DurationMS: entry.DurationMS})
+	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, fmt.Errorf("store: audit last insert id: %w", err)

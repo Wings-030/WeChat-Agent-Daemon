@@ -67,6 +67,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 // administrator status, and session setup.
 type SessionSpec struct {
 	Purpose          string
+	TraceID          string
 	PreviewTools     func(string)
 	DraftOnly        bool
 	Audience         *memory.Audience

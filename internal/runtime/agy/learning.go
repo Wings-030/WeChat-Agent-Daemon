@@ -15,7 +15,7 @@ import (
 func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []runtime.MemoryFact, callErr error) {
 	cfg := a.cfgFn()
 	model := cfg.Runtime.Agy.DefaultModel
-	if err := a.checkQuota(ctx, model); err != nil {
+	if err := a.preflight(ctx, "learning", model, ""); err != nil {
 		return nil, err
 	}
 	call := a.begin("learning", model)
@@ -25,11 +25,13 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 		return nil, err
 	}
 	defer os.RemoveAll(cwd)
-	c, err := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(context.Context, PermissionParams) bool { return false }, a.logger)
+	call.stage = "process_start"
+	c, err := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, a.denyAll(call), a.logger)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
+	call.stage = "session_new"
 	sid, err := c.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.MemoryAnalysis, prompts.Text("learning")))
 	if err != nil {
 		return nil, err
@@ -38,6 +40,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 		defer a.cleanSessionCache(cfg, sid)
 	}
 	defer c.SessionClose(ctx, sid)
+	call.stage = "set_model"
 	if model != "" {
 		if err := c.SessionSetModel(ctx, sid, model); err != nil {
 			return nil, err
@@ -48,7 +51,9 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if a.QuotaBlocked(model) {
 		return nil, errQuotaPaused
 	}
-	_, call.usage, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
+	call.stage = "prompt"
+	call.stop, call.usage, err = c.SessionPrompt(ctx, sid, string(raw), nil, nil, func(u SessionUpdate) {
+		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" {
 			b.WriteString(u.Text)
 		}
@@ -56,6 +61,10 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if err != nil {
 		return nil, err
 	}
+	if err := call.checkStop(); err != nil {
+		return nil, err
+	}
+	call.stage = "validate"
 	var wire []struct {
 		Index      *int     `json:"index"`
 		Kind       *string  `json:"kind"`
@@ -66,7 +75,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 		Sources    []int    `json:"sources"`
 	}
 	if err := json.Unmarshal([]byte(b.String()), &wire); err != nil {
-		return nil, err
+		return nil, errInvalid
 	}
 	facts := make([]runtime.MemoryFact, 0, len(wire))
 	for _, w := range wire {

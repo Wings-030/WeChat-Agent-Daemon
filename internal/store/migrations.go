@@ -150,6 +150,9 @@ CREATE TABLE sticker_vectors(account TEXT,id TEXT,model TEXT,digest TEXT,dimensi
 ALTER TABLE chat_sessions DROP COLUMN profile;
 ALTER TABLE schedules DROP COLUMN profile;
 ALTER TABLE audit_logs DROP COLUMN profile;
+`}, {version: 16, sql: `
+CREATE TABLE incidents(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX incidents_time ON incidents(at DESC,id DESC);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

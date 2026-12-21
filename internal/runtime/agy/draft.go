@@ -10,10 +10,13 @@ import (
 
 // Draft uses an isolated session with a short-lived read-only binding.
 func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt string) (result string, callErr error) {
-	if err := a.checkQuota(ctx, spec.ModelID); err != nil {
+	if err := a.preflight(ctx, "draft", spec.ModelID, spec.TraceID); err != nil {
 		return "", err
 	}
 	call := a.begin("draft", spec.ModelID)
+	if spec.TraceID != "" {
+		call.trace = spec.TraceID
+	}
 	defer func() { a.finish(call, callErr) }()
 	if !spec.DraftOnly || spec.Admin {
 		return "", errors.New("invalid draft binding")
@@ -21,6 +24,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 	model := spec.ModelID
 	var servers []runtime.MCPServerSpec
 	if spec.BindMCP != nil {
+		call.stage = "mcp_bind"
 		_, server, release, err := spec.BindMCP("")
 		if err != nil {
 			return "", err
@@ -34,14 +38,27 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 		return "", e
 	}
 	defer os.RemoveAll(cwd)
+	call.stage = "process_start"
 	client, e := startACPClient(ctx, a.cmdFactory, cfg.Runtime.Agy.BinaryPath, buildCLIArgs(cfg.Runtime.Agy), cwd, func(_ context.Context, p PermissionParams) bool {
 		name := strings.TrimPrefix(p.ToolCall.Name, "mcp__wxagd__")
-		return len(servers) > 0 && spec.Valid != nil && spec.Valid() && runtime.DraftTool(name)
+		reason := "draft_not_allowed"
+		switch {
+		case len(servers) == 0:
+			reason = "mcp_unbound"
+		case spec.Valid == nil || !spec.Valid():
+			reason = "binding_expired"
+		case name == "":
+			reason = "tool_name_missing"
+		case runtime.DraftTool(name):
+			return true
+		}
+		return a.denied("draft", model, call.trace, p, reason)
 	}, a.logger)
 	if e != nil {
 		return "", e
 	}
 	defer client.Close()
+	call.stage = "session_new"
 	sid, e := client.SessionNew(ctx, cwd, servers, spec.SystemPrompt)
 	if e != nil {
 		return "", e
@@ -50,6 +67,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 		defer a.cleanSessionCache(cfg, sid)
 	}
 	defer client.SessionClose(ctx, sid)
+	call.stage = "set_model"
 	if model != "" {
 		if e = client.SessionSetModel(ctx, sid, model); e != nil {
 			return "", e
@@ -60,16 +78,29 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 	if a.QuotaBlocked(spec.ModelID) {
 		return "", errQuotaPaused
 	}
-	_, call.usage, e = client.SessionPrompt(ctx, sid, prompt, nil, nil, func(u SessionUpdate) {
+	call.stage = "prompt"
+	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompt, nil, nil, func(u SessionUpdate) {
+		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" && text.Len() <= 16384 {
 			text.WriteString(u.Text)
 		}
 	})
-	if errors.Is(e, runtime.ErrQuotaExceeded) {
+	if e != nil {
 		return "", e
 	}
-	if e != nil || text.Len() > 16384 {
-		return "", errors.New("draft unavailable")
+	if err := call.checkStop(); err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(text.String()), nil
+	call.stage = "validate"
+	if text.Len() > 16384 {
+		return "", errLarge
+	}
+	result = strings.TrimSpace(text.String())
+	if result == "" {
+		return "", errEmpty
+	}
+	if strings.EqualFold(result, "[SKIP]") || strings.EqualFold(result, "SKIP") {
+		return "", errSkip
+	}
+	return result, nil
 }

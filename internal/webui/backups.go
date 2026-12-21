@@ -41,7 +41,8 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 		s.logAdmin(r, "backup_"+q.Action, err == nil)
 	}
 	if err != nil {
-		writeJSONError(w, 409, "操作失败，请检查快照、磁盘空间或稍后重试")
+		labels := map[string]incidentLabel{"interval": "保存备份间隔失败", "create": "创建备份失败", "verify": "校验备份失败"}
+		writeDynamicError(w, 409, labels[q.Action], "操作失败，请检查快照、磁盘空间或稍后重试")
 		return
 	}
 	items, err := s.backups.List()

@@ -112,6 +112,7 @@ Run the scripts from the cloned repository as the user who installed the service
 | Task | Command |
 | --- | --- |
 | Check status | `systemctl --user status wxagd` |
+| Diagnose failures | Activity → Error logs. Filter by time, feature, model or category. Match the call ID under technical details. Hourly cleanup retains up to 10,000 entries from the last 30 days. |
 | Follow logs | `journalctl --user -u wxagd -f` |
 | Restart | `systemctl --user restart wxagd` |
 | Update from a clean `main` branch with no uncommitted changes | `./update.sh` |

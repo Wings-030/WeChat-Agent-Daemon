@@ -57,6 +57,7 @@ type PermissionParams struct {
 
 // PermissionToolCall describes the tool awaiting permission approval.
 type PermissionToolCall struct {
+	Title      string         `json:"title,omitempty"`
 	ToolCallID string         `json:"toolCallId"`
 	Name       string         `json:"name"`
 	Args       map[string]any `json:"args,omitempty"`
@@ -73,6 +74,7 @@ type PermissionOption struct {
 
 // SessionUpdate carries a single streaming session/update payload.
 type SessionUpdate struct {
+	ToolName  string // Original name only. A display title can contain arguments.
 	SessionID string
 	Type      string
 	Text      string
@@ -523,6 +525,7 @@ func (c *acpClient) handleLine(line []byte) {
 func (c *acpClient) handlePermissionRequest(rawID json.RawMessage, rawParams json.RawMessage) {
 	var params PermissionParams
 	if err := json.Unmarshal(rawParams, &params); err != nil {
+		c.logger.Warn("invalid ACP permission request")
 		_ = c.writeMessage(rpcWireMessage{
 			JSONRPC: "2.0",
 			ID:      rawID,
@@ -544,11 +547,9 @@ func (c *acpClient) handlePermissionRequest(rawID json.RawMessage, rawParams jso
 		},
 	}
 	resBytes, _ := json.Marshal(resp)
-	_ = c.writeMessage(rpcWireMessage{
-		JSONRPC: "2.0",
-		ID:      rawID,
-		Result:  resBytes,
-	})
+	if err := c.writeMessage(rpcWireMessage{JSONRPC: "2.0", ID: rawID, Result: resBytes}); err != nil {
+		c.logger.Warn("ACP permission response write failed")
+	}
 }
 
 func (c *acpClient) dispatchSessionUpdate(rawParams json.RawMessage) {
@@ -592,6 +593,7 @@ func (c *acpClient) dispatchSessionUpdate(rawParams json.RawMessage) {
 		u.Text = envelope.Update.Content.Text
 	}
 	if envelope.Update.ToolCallID != "" || envelope.Update.Name != "" || envelope.Update.Title != "" {
+		u.ToolName = envelope.Update.Name
 		name := envelope.Update.Name
 		if name == "" {
 			name = envelope.Update.Title

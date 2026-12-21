@@ -172,6 +172,7 @@ func (a *Adapter) RefreshModels(ctx context.Context) error {
 	raw, err := cmd.Output()
 	ids, options := parseModels(raw)
 	if err != nil || len(ids) == 0 {
+		a.cliFailure("models", ctx, err)
 		return errors.New("model catalog unavailable")
 	}
 	a.stats.Lock()
@@ -182,19 +183,22 @@ func (a *Adapter) RefreshModels(ctx context.Context) error {
 }
 
 type measurement struct {
-	start          time.Time
-	purpose, model string
-	reused         bool
-	usage          runtime.UsageInfo
+	tools              map[string]string
+	stage, stop, trace string
+	start              time.Time
+	purpose, model     string
+	reused             bool
+	usage              runtime.UsageInfo
 }
 
 func (a *Adapter) begin(purpose, model string) *measurement {
 	a.stats.Lock()
 	a.stats.data.Active++
 	a.stats.Unlock()
-	return &measurement{start: time.Now(), purpose: purpose, model: model}
+	return &measurement{stage: "prepare", trace: newTrace(), start: time.Now(), purpose: purpose, model: model}
 }
 func (a *Adapter) finish(m *measurement, err error) {
+	a.report(m, err)
 	a.stats.Lock()
 	defer a.stats.Unlock()
 	d := &a.stats.data

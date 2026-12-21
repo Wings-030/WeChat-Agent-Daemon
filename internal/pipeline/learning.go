@@ -54,7 +54,7 @@ func (e *Engine) learnLoop(c classifier) {
 			}
 			cancel()
 			if err != nil {
-				e.logger.Warn("background memory consolidation deferred")
+				e.logger.With("component", "learning").Warn("background memory consolidation deferred", "class", store.ErrorClass(err))
 			}
 		}
 	}

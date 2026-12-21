@@ -154,6 +154,21 @@ func TestHelperACPServer(t *testing.T) {
 				promptText = p.Prompt[0].Text
 			}
 
+			if mode == "draft_empty" || mode == "draft_cancel" {
+				if mode == "draft_cancel" {
+					send(map[string]any{"jsonrpc": "2.0", "id": "1", "method": "session/request_permission", "params": map[string]any{"sessionId": p.SessionID, "toolCall": map[string]any{"name": "run_command", "kind": "execute", "args": map[string]any{"input": "private-prompt"}}, "options": []map[string]string{{"optionId": "deny", "kind": "reject_once"}}}})
+					b, _ := reader.ReadBytes('\n')
+					if !strings.Contains(string(b), "deny") {
+						os.Exit(3)
+					}
+				}
+				stop := "end_turn"
+				if mode == "draft_cancel" {
+					stop = "cancelled"
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": stop}})
+				continue
+			}
 			if mode == "permission_check" {
 				// Send two permission requests with string IDs ("1", "2").
 				send(map[string]any{
@@ -732,5 +747,55 @@ func TestGroupPermissionChangesWithoutChangingSession(t *testing.T) {
 		if sid == "" || result.SessionID != sid || stored.AgentSessionID != sid || mp != process || mp.active.Load() != nil || len(a.processes) != 1 {
 			t.Fatal("group session was replaced or retained authority")
 		}
+	}
+}
+
+func TestDraftIncidents(t *testing.T) {
+	for _, mode := range []string{"draft_cancel", "draft_empty"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := newTestConfig(t.TempDir())
+			db, err := store.Open(t.Context(), ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: db, CommandFactory: fakeCommandFactory(mode, "")})
+			defer a.Close()
+			spec := runtime.SessionSpec{ModelID: "test", DraftOnly: true, TraceID: "trial", Valid: func() bool { return true }, BindMCP: func(string) (string, runtime.MCPServerSpec, func(), error) {
+				return "", runtime.MCPServerSpec{}, func() {}, nil
+			}}
+			_, err = a.Draft(t.Context(), spec, "private-prompt")
+			if err == nil || a.Monitor().Failures != 1 {
+				t.Fatalf("draft result: %v", err)
+			}
+			rows, err := db.Incidents(t.Context(), 0, "draft", "test", "")
+			if err != nil || len(rows) == 0 || rows[0].Trace != "trial" || strings.Contains(fmt.Sprint(rows), "private-prompt") {
+				t.Fatalf("%+v %v", rows, err)
+			}
+			if mode == "draft_cancel" {
+				if len(rows) != 2 || rows[0].Stop != "cancelled" || rows[1].Tool != "run_command" || rows[1].Reason != "draft_not_allowed" || rows[1].Trace != rows[0].Trace {
+					t.Fatal(rows)
+				}
+			} else if rows[0].Reason != "empty_response" {
+				t.Fatal(rows)
+			}
+		})
+	}
+}
+
+func TestTitleDoesNotAuthorizeDraft(t *testing.T) {
+	db, err := store.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := Adapter{store: db}
+	p := PermissionParams{ToolCall: PermissionToolCall{Title: "mcp__wxagd__wechat_group_history"}}
+	if a.denied("draft", "m", "trace", p, "tool_name_missing") {
+		t.Fatal("display title granted access")
+	}
+	rows, err := db.Incidents(t.Context(), 0, "draft", "", "")
+	if err != nil || len(rows) != 1 || rows[0].Reason != "tool_name_missing_title_only" || rows[0].Tool != "wechat_group_history" {
+		t.Fatal(err, rows)
 	}
 }
