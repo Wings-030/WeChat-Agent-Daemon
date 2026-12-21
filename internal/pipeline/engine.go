@@ -305,7 +305,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 				return ProactiveResult{}, errors.New("发送结果待确认，请先查看微信")
 			}
 			if e.store != nil {
-				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: chName, ChatID: chatID, SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: req.Prompt, OccurredAt: time.Now().UTC()})
+				_, _ = e.store.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: chName, ChatID: chatID, MessageID: "manual:" + rand.Text(), SenderID: "assistant", SenderName: "Assistant", Direction: "outgoing", MsgType: "text", Content: req.Prompt, OccurredAt: time.Now().UTC()})
 				_ = e.store.RecordReply(ctx, chName, chatID, 0)
 			}
 			return ProactiveResult{Bubbles: []string{req.Prompt}}, nil
@@ -744,21 +744,24 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	promptText := userText
 	var through int64
 	var logs []store.ChatLog
-	if batch.IsGroup {
-		if e.store != nil {
-			since := time.Now().Add(-time.Duration(cfg.Pipeline.GroupContextMinutes) * time.Minute)
-			// Fetch room for the trigger and follow-ups without consuming the history limit.
-			logs, _ = e.store.MissedMessages(ctx, batch.Channel, batch.AccountID, batch.ChatID, since, cfg.Pipeline.GroupContextLimit+len(batch.Items))
-			if len(logs) > 0 {
-				through = logs[len(logs)-1].ID
+	if e.store != nil && cfg.Pipeline.GroupContextLimit > 0 {
+		since := time.Time{}
+		if batch.IsGroup {
+			since = time.Now().Add(-time.Duration(cfg.Pipeline.GroupContextMinutes) * time.Minute)
+		}
+		history, err := e.store.TargetHistory(ctx, batch.Channel, batch.AccountID, batch.ChatID, since, cfg.Pipeline.GroupContextLimit+len(batch.Items))
+		if err != nil {
+			e.logger.Warn("history unavailable", "error", err)
+		}
+		for _, l := range history {
+			if batch.IsGroup || (l.Direction == "outgoing" && strings.HasPrefix(l.MessageID, "manual:")) {
+				logs = append(logs, l)
+				through = l.ID
 			}
 		}
-		promptText = groupTimeline(*batch, lines, logs, cfg.Pipeline)
 	}
-
 	// Retrieve scoped long-term memories (empty string on zero hits).
 	aud := audience(cfg, batch.Channel, batch.AccountID, batch.ChatID, batch.SenderID, batch.IsGroup, batch.Admin)
 	aud.Text = batch.Items[len(batch.Items)-1].Text
@@ -836,7 +839,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		e.finish(ctx, ids)
 		return
 	}
-	input.Text = promptText
+	attachHistory(&input, *batch, lines, logs, cfg.Pipeline, userText)
 	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)

@@ -28,6 +28,7 @@ type Options struct {
 }
 
 type managedProc struct {
+	cursor       promptCursor
 	systemPrompt string
 	mcpKey       string
 	active       atomic.Pointer[runtime.SessionSpec]
@@ -164,6 +165,7 @@ func (a *Adapter) RunTurn(
 	if spec.SetOutputDir != nil && isSafeSessionID(mp.sessionID) {
 		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", mp.sessionID))
 	}
+	input, nextCursor := mp.cursor.prepare(spec, input, recovered)
 	promptText := runtime.BuildTurnPrompt(input)
 	if recovered {
 		coldLogs := spec.ColdStartHistory
@@ -250,6 +252,7 @@ func (a *Adapter) RunTurn(
 
 	now := time.Now().UTC()
 	a.procMu.Lock()
+	mp.cursor = nextCursor
 	mp.lastUsed = now
 	mp.systemPrompt = spec.SystemPrompt
 	a.procMu.Unlock()
