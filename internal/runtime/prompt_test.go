@@ -58,3 +58,13 @@ func TestBuildTurnPromptIncludesPerTurnContext(t *testing.T) {
 		t.Fatalf("empty per-turn context must be omitted, got %q", plain)
 	}
 }
+
+func TestTurnSectionOrderAndWhitespace(t *testing.T) {
+	in := PromptInput{MemoryContext: " fact ", AdminProfile: " owner ", TurnNotes: "note\nsecond", Text: " 你好 "}
+	if got, want := BuildTurnPrompt(in), "[Memory]\nfact\n\n[Profile]\nowner\n\nnote\nsecond\n\n你好"; got != want {
+		t.Fatalf("turn = %q", got)
+	}
+	if got := BuildTurnPrompt(PromptInput{Text: " hello "}); got != "hello" {
+		t.Fatalf("empty sections = %q", got)
+	}
+}

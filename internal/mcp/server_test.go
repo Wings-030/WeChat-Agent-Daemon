@@ -586,3 +586,49 @@ func TestToolSchemaBudget(t *testing.T) {
 		t.Logf("admin=%v tools=%d schema bytes=%d", admin, len(tools), len(data))
 	}
 }
+
+func TestToolDescriptionsAndScopedParameters(t *testing.T) {
+	s := &Server{}
+	for _, admin := range []bool{false, true} {
+		b := SessionBinding{Channel: "native", Admin: admin, Capabilities: DefaultP0Capabilities()}
+		b.Capabilities.SendText = true
+		b.Capabilities.SendImage = true
+		tools := append(s.listToolsForBinding(b), sendTools(b)...)
+		tools = append(tools, scheduleTools()...)
+		tools = append(tools, historyTool())
+		seen := map[string]bool{}
+		for _, tool := range tools {
+			if tool.Description == "" {
+				t.Errorf("missing description for %s", tool.Name)
+			}
+			seen[tool.Name] = true
+			props := tool.InputSchema["properties"].(map[string]any)
+			switch tool.Name {
+			case "wechat_send_text":
+				if _, ok := props["chat_id"]; ok != admin {
+					t.Fatal("wrong target scope")
+				}
+				if tool.Description != "Send text now. Supports quotes and mentions." {
+					t.Fatal(tool)
+				}
+			case "wechat_pat":
+				if props["user_id"].(map[string]any)["description"] != "Participant ID" {
+					t.Fatal(tool)
+				}
+			case "wechat_send_media_batch":
+				if props["paths"].(map[string]any)["items"].(map[string]any)["description"] != "Local path" {
+					t.Fatal(tool)
+				}
+			case "schedule_edit":
+				if !strings.HasPrefix(tool.Description, "edit your reminders") {
+					t.Fatal(tool)
+				}
+			}
+		}
+		for _, name := range []string{"wechat_send_text", "wechat_pat", "wechat_send_media_batch", "schedule_edit", "wechat_group_history"} {
+			if !seen[name] {
+				t.Errorf("missing %s", name)
+			}
+		}
+	}
+}
