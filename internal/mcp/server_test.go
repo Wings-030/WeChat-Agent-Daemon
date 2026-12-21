@@ -558,3 +558,27 @@ func TestToolReceiptScope(t *testing.T) {
 		t.Fatal(results)
 	}
 }
+
+func TestToolSchemaBudget(t *testing.T) {
+	s := &Server{}
+	b := SessionBinding{Capabilities: DefaultP0Capabilities()}
+	for _, admin := range []bool{false, true} {
+		b.Admin = admin
+		tools := s.listToolsForBinding(b)
+		data, err := json.Marshal(tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		budget := 1960
+		if admin {
+			budget = 2156
+		}
+		if len(data) >= budget || len(tools) < 5 {
+			t.Fatal(len(data), len(tools))
+		}
+		if bytes.Contains(data, []byte(`"chat_id"`)) != admin {
+			t.Fatal("wrong target schema")
+		}
+		t.Logf("admin=%v tools=%d schema bytes=%d", admin, len(tools), len(data))
+	}
+}

@@ -462,25 +462,25 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	if caps.SendText {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_text",
-			Description: "Send a WeChat text message (optionally quoting a message or mentioning group members).",
+			Description: "Send text now. Supports quotes and mentions.",
 			InputSchema: objectSchema(map[string]any{
-				"text":             stringProp("Message text to send."),
-				"chat_id":          stringProp("Target chat ID (defaults to current chat; only administrator sessions may target another chat)."),
-				"quote_message_id": stringProp("Optional message ID to quote."),
+				"text":             stringProp("Text."),
+				"chat_id":          stringProp("Current chat by default. Admin may retarget."),
+				"quote_message_id": stringProp("Message to quote."),
 				"mention_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			}, []string{"text"}),
 		})
 	}
 	if caps.SendText && caps.SendVoice && s.config != nil && s.state != nil && s.config().Peripherals.TTS.Enabled {
-		tools = append(tools, toolDefinition{Name: "wechat_send_voice", Description: "Speak a short reply in the current chat. May deliver text instead. Do not repeat a delivered or unconfirmed message.", InputSchema: objectSchema(map[string]any{"text": stringProp("Short plain spoken reply.")}, []string{"text"})})
+		tools = append(tools, toolDefinition{Name: "wechat_send_voice", Description: "Speak here, with text fallback. Never repeat or retry uncertain sends.", InputSchema: objectSchema(map[string]any{"text": stringProp("Short plain spoken reply.")}, []string{"text"})})
 	}
 	if caps.SendImage {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_image",
-			Description: "Send a local image file (including allowlisted generated images) to WeChat.",
+			Description: "Send a local or generated image.",
 			InputSchema: objectSchema(map[string]any{
 				"path":    stringProp("Local image file path."),
-				"chat_id": stringProp("Target chat ID (defaults to current chat)."),
+				"chat_id": stringProp("Defaults to this chat."),
 				"caption": stringProp("Optional caption."),
 			}, []string{"path"}),
 		})
@@ -488,10 +488,10 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	if caps.SendFile {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_send_file",
-			Description: "Send a local file attachment to WeChat.",
+			Description: "Send a local file.",
 			InputSchema: objectSchema(map[string]any{
 				"path":     stringProp("Local file path."),
-				"chat_id":  stringProp("Target chat ID (defaults to current chat)."),
+				"chat_id":  stringProp("Defaults to this chat."),
 				"filename": stringProp("Optional display filename."),
 			}, []string{"path"}),
 		})
@@ -520,18 +520,18 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		tools = append(tools,
 			toolDefinition{
 				Name:        "wechat_list_messages",
-				Description: "List recent messages from the current WeChat chat (or another chat in administrator sessions).",
+				Description: "Recent messages. Admin may retarget.",
 				InputSchema: objectSchema(map[string]any{
-					"chat_id": stringProp("Target chat ID (defaults to current chat)."),
+					"chat_id": stringProp("Defaults to this chat."),
 					"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 				}, nil),
 			},
 			toolDefinition{
 				Name:        "wechat_get_message",
-				Description: "Fetch a single WeChat message by ID.",
+				Description: "Fetch by ID.",
 				InputSchema: objectSchema(map[string]any{
 					"message_id": stringProp("Message ID to retrieve."),
-					"chat_id":    stringProp("Target chat ID (defaults to current chat)."),
+					"chat_id":    stringProp("Defaults to this chat."),
 				}, []string{"message_id"}),
 			},
 		)
@@ -539,7 +539,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 	if caps.ListChats && b.Admin {
 		tools = append(tools, toolDefinition{
 			Name:        "wechat_list_chats",
-			Description: "List WeChat threads (administrator sessions only).",
+			Description: "List chats (admin).",
 			InputSchema: objectSchema(map[string]any{
 				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 			}, nil),
@@ -550,7 +550,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		tools = append(tools,
 			toolDefinition{
 				Name:        "memory_search",
-				Description: "Search scoped long-term memory facts relevant to the query.",
+				Description: "Find scoped memories.",
 				InputSchema: objectSchema(map[string]any{
 					"query":        stringProp("Search query."),
 					"history_only": map[string]any{"type": "boolean", "description": "Only for explicit questions about past facts. Returns expired versions only."},
@@ -560,7 +560,7 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			},
 			toolDefinition{
 				Name:        "memory_save",
-				Description: "Save an atomic fact into scoped long-term memory.",
+				Description: "Save one scoped fact.",
 				InputSchema: objectSchema(map[string]any{
 					"content":        stringProp("Concise factual memory statement."),
 					"derived_from":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 8, "uniqueItems": true, "description": "For summaries, list every contributing memory ID. Use only same-speaker facts from the same audience."},
@@ -581,6 +581,15 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 		)
 	}
 
+	if !b.Admin {
+		// The target is fixed by the binding. Keep the server-side check even for
+		// clients that cache a schema from an earlier administrator turn.
+		for _, tool := range tools {
+			if props, ok := tool.InputSchema["properties"].(map[string]any); ok {
+				delete(props, "chat_id")
+			}
+		}
+	}
 	if b.DraftOnly {
 		reads := tools[:0]
 		for _, tool := range tools {

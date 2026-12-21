@@ -327,7 +327,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (Pr
 		SenderID:        "webui_admin",
 		Admin:           admin,
 		ModelID:         cfg.Runtime.Agy.ModelFor(chName, chatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, admin),
+		SystemPrompt:    e.chatSystem(cfg, chName, admin),
 		MediaSandboxDir: sandboxDir,
 	}
 	hooks := mcp.TurnHooks{}
@@ -782,7 +782,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		SenderID:        batch.SenderID,
 		Admin:           turnAdmin,
 		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
-		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, turnAdmin),
+		SystemPrompt:    e.chatSystem(cfg, batch.Channel, turnAdmin && !batch.IsGroup),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode := cfg.Access.GroupReply

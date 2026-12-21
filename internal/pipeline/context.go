@@ -96,3 +96,11 @@ func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, lo
 	}
 	in.Text, _ = in.HistoryAfter(0)
 }
+
+func (e *Engine) chatSystem(cfg *config.Config, ch string, admin bool) string {
+	if e.channels == nil {
+		return prompt.System(cfg.Persona.SystemPrompt, admin, false, false)
+	}
+	caps := e.channels.Capabilities(ch)
+	return prompt.System(cfg.Persona.SystemPrompt, admin, caps.SendVoice && caps.SendText && cfg.Peripherals.TTS.Enabled, caps.SendImage || caps.SendFile)
+}

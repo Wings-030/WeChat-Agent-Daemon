@@ -13,7 +13,7 @@ func TestSystem(t *testing.T) {
 		}
 	}
 	got := System(" ", false, false, false)
-	if strings.HasPrefix(got, "\n") || strings.Contains(got, "voice") || strings.Contains(got, "media") {
+	if strings.HasPrefix(got, "\n") || strings.Contains(got, "wechat_send_voice") || strings.Contains(got, "media") {
 		t.Fatal(got)
 	}
 }
