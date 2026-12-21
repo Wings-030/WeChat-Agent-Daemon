@@ -76,6 +76,8 @@ input:user-invalid, textarea:user-invalid { border-color: var(--danger); }
 .brand { display: flex; gap: 10px; align-items: center; font-size: 22px; font-weight: 800; letter-spacing: -.055em; }
 .login { display: grid; grid-template-columns: 42% 1fr; min-height: 100dvh; }
 .poster { display: grid; align-content: space-between; background: var(--ink); color: var(--paper); padding: var(--gutter); }
+.poster .brand img { color-scheme: dark; }
+:root[data-theme="dark"] .poster .brand img { color-scheme: light; }
 .poster small { color: inherit; }
 .stripes { height: min(29vw, 48vh); background: repeating-linear-gradient(111deg, currentColor 0 4%, transparent 4% 8%); }
 #login-form { width: min(380px, 85%); margin: auto; }
@@ -200,7 +202,7 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
   #login-form { margin: 14vh auto; }
   aside { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 0 var(--gutter); height: auto; position: static; border: 0; }
   aside .brand { height: 62px; font-size: 17px; padding: 0; gap: 5px; }
-  .brand svg { width: 27px; }
+  .brand img { width: 27px; height: 27px; }
   aside nav { grid-column: 1/-1; grid-row: 2; display: flex; margin: 0; }
   .tab { justify-content: center; }
   .tab.active { box-shadow: inset 0 -2px var(--ink); }
