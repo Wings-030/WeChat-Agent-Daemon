@@ -78,9 +78,9 @@ runtime:
     image_output_allowlist:
       - /root/.gemini/antigravity-cli/brain
 
-persona:
-  system_prompt: |
-    You're a WeChat assistant. Reply in brief, natural Chinese.
+# Omit to use the built-in persona. Set system_prompt: "" to disable it.
+# persona:
+#   system_prompt: "Your custom persona"
 
 # Optional preferences appended to the built-in instructions.
 prompts:

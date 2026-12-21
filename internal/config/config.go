@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"wechat-agent-daemon/internal/prompt"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -276,7 +278,8 @@ type MCPConfig struct {
 // Default returns a Config populated with safe Stage 1 defaults.
 func Default() *Config {
 	return &Config{
-		Mail: MailConfig{Provider: "smtp", OfflineMinutes: 3, Recovery: true, SMTP: SMTPConfig{Port: 465, Encryption: "tls"}},
+		Persona: PersonaConfig{SystemPrompt: prompt.Text("persona")},
+		Mail:    MailConfig{Provider: "smtp", OfflineMinutes: 3, Recovery: true, SMTP: SMTPConfig{Port: 465, Encryption: "tls"}},
 		Daemon: DaemonConfig{
 			DataDir:   "./data",
 			LogLevel:  "info",

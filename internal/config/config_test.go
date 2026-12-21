@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"wechat-agent-daemon/internal/prompt"
 )
 
 func TestGroupReplyModes(t *testing.T) {
@@ -294,6 +295,15 @@ func TestLegacyReplyScopeRestart(t *testing.T) {
 			if err != nil || saved.Access.AllowsGroup("demo@chatroom") || saved.Access.Interjects() {
 				t.Fatal(mode, enabled, err)
 			}
+		}
+	}
+}
+
+func TestPersonaDefaultsAndOverrides(t *testing.T) {
+	for raw, want := range map[string]string{"": prompt.Text("persona"), "persona: {system_prompt: ''}": "", "persona: {system_prompt: '自定义'}": "自定义"} {
+		cfg, err := Parse([]byte(raw))
+		if err != nil || cfg.Persona.SystemPrompt != want {
+			t.Fatalf("input %q: expected %q, err=%v", raw, want, err)
 		}
 	}
 }
