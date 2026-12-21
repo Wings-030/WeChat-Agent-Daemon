@@ -55,6 +55,7 @@ var immutableCredentialDenylist = []string{
 
 // Config holds the complete runtime configuration for wxagd.
 type Config struct {
+	Mail        MailConfig        `yaml:"mail"`
 	Daemon      DaemonConfig      `yaml:"daemon"`
 	Admins      AdminsConfig      `yaml:"admins"`
 	Channels    ChannelsConfig    `yaml:"channels"`
@@ -263,6 +264,7 @@ type MCPConfig struct {
 // Default returns a Config populated with safe Stage 1 defaults.
 func Default() *Config {
 	return &Config{
+		Mail: MailConfig{Provider: "smtp", OfflineMinutes: 3, Recovery: true, SMTP: SMTPConfig{Port: 465, Encryption: "tls"}},
 		Daemon: DaemonConfig{
 			DataDir:   "./data",
 			LogLevel:  "info",
@@ -417,6 +419,7 @@ func Parse(data []byte) (*Config, error) {
 // Secrets returns all configured non-empty secret tokens and API keys.
 func (c *Config) Secrets() []string {
 	candidates := []string{
+		c.Mail.SMTP.Password, c.Mail.Resend.APIKey,
 		c.Channels.Native.NativeToken(),
 		c.Channels.WeixinOC.BotToken,
 		c.Peripherals.Embedding.APIKey,
@@ -437,6 +440,9 @@ func (c *Config) Secrets() []string {
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
+	if err := c.Mail.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if d := time.Duration(c.Daemon.BackupInterval); d != 0 && d < time.Hour {
 		errs = append(errs, errors.New("daemon.backup_interval must be zero or at least 1h"))
 	}

@@ -359,6 +359,7 @@
               <button type="button" data-group="3">聊天方式</button>
               <button type="button" data-group="4">高级设置</button>
               <button type="button" data-group="5">模型与服务</button>
+              <button type="button" data-group="6">通知中心</button>
             </nav>
             <div id="sections">
               <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
@@ -450,7 +451,7 @@
                   <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
                 </div>
               </section>
-              <section id="group-4">
+              <section id="group-3">
                 <h2>聊天方式</h2>
                 <div class="row field">
                   <label for="cfg-debounce">连续收到消息后等待（秒）</label>
@@ -481,7 +482,7 @@
                   <option value="1,5">慢一些</option><option value="" disabled>自定义</option>
                 </select></label>
               </section>
-              <section id="group-5">
+              <section id="group-4">
                 <h2>高级设置</h2>
                 <div class="row field">
                   <label for="cfg-review">空闲时整理记忆（分钟，0 关闭，至少 5）</label>
@@ -489,7 +490,7 @@
                 </div>
                 <div class="row field">
                   <label for="cfg-turn-timeout">单轮任务最长运行时间（分钟）</label>
-                  <input id="cfg-turn-timeout" data-path="runtime.turn_timeout" data-default="3s" required type="number" data-unit="60" step="any" min="1" max="60">
+                  <input id="cfg-turn-timeout" data-path="runtime.turn_timeout" data-default="3m" required type="number" data-unit="60" step="any" min="1" max="60">
                 </div>
                 <div class="row field">
                   <label for="cfg-send-confirm">发送结果确认等待（秒）</label>
@@ -540,7 +541,7 @@
                   <input id="cfg-image-rph" data-path="security.image_gen_rate_limit_per_hour" data-default="6" type="number" required min="0">
                 </div>
               </section>
-              <section id="group-6">
+              <section id="group-5">
                 <h2>模型与服务</h2>
                 <div class="row field">
                   <label for="cfg-agy-model-family">Antigravity 全局模型</label>
@@ -602,6 +603,77 @@
                 <div class="row field">
                   <label for="cfg-emb-key">Embedding API Key（留空保持原值）</label>
                   <input id="cfg-emb-key" data-path="peripherals.embedding.api_key" data-default="" type="password" placeholder="已配置时可留空">
+                </div>
+              </section>
+              <section id="group-6" hidden>
+                <h2>通知中心</h2>
+                <div class="row checkbox-inline">
+                  <label for="cfg-mail-enabled">Native 微信掉线邮件提醒</label>
+                  <input type="checkbox" id="cfg-mail-enabled" data-path="mail.enabled" data-default="false">
+                </div>
+                <div class="row row-stacked">
+                  <label id="mail-provider-label">邮件发送方式</label>
+                  <input type="hidden" id="cfg-mail-provider" data-path="mail.provider" data-default="smtp">
+                  <div class="mail-methods" role="radiogroup" aria-labelledby="mail-provider-label">
+                    <label><input type="radio" name="mail-method" value="smtp">SMTP</label>
+                    <label><input type="radio" name="mail-method" value="resend">Resend API</label>
+                  </div>
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-host">SMTP 服务器</label>
+                  <input type="text" id="cfg-smtp-host" data-path="mail.smtp.host" data-default="" placeholder="smtp.example.com" autocomplete="off">
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-encryption">SMTP 加密方式</label>
+                  <select id="cfg-smtp-encryption" data-path="mail.smtp.encryption" data-default="tls"><option value="tls">SSL/TLS（通常为 465）</option><option value="starttls">STARTTLS（通常为 587）</option></select>
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-port">SMTP 端口</label>
+                  <input type="number" id="cfg-smtp-port" data-path="mail.smtp.port" data-default="465" required min="1" max="65535">
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-username">SMTP 用户名</label>
+                  <input type="text" id="cfg-smtp-username" data-path="mail.smtp.username" data-default="" autocomplete="off">
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-password">SMTP 密码或授权码</label>
+                  <input type="password" id="cfg-smtp-password" data-path="mail.smtp.password" data-default="" autocomplete="new-password" data-secret="smtp_password">
+                </div>
+                <div class="row field">
+                  <label for="cfg-smtp-from">SMTP 发件邮箱</label>
+                  <input type="email" id="cfg-smtp-from" data-path="mail.smtp.from" data-default="" placeholder="alerts@example.com">
+                </div>
+                <div class="row field">
+                  <label for="cfg-resend-key">Resend API Key</label>
+                  <input type="password" id="cfg-resend-key" data-path="mail.resend.api_key" data-default="" autocomplete="new-password">
+                </div>
+                <div class="row field">
+                  <label for="cfg-resend-from">Resend 发件邮箱</label>
+                  <input type="email" id="cfg-resend-from" data-path="mail.resend.from" data-default="" placeholder="alerts@example.com">
+                </div>
+                <div class="row field">
+                  <label for="cfg-mail-to">收件邮箱</label>
+                  <input type="text" id="cfg-mail-to" data-path="mail.recipients" data-default="" data-list placeholder="me@example.com">
+                </div>
+                <div class="row field">
+                  <label for="cfg-mail-url">控制台地址（可选）</label>
+                  <input type="url" id="cfg-mail-url" data-path="mail.console_url" data-default="" placeholder="https://wx.example.com">
+                </div>
+                <div class="row field">
+                  <label for="cfg-mail-wait">持续掉线多久后提醒（分钟）</label>
+                  <input type="number" id="cfg-mail-wait" data-path="mail.offline_minutes" data-default="3" required min="1" max="1440">
+                </div>
+                <div class="row field">
+                  <label for="cfg-mail-repeat">重复提醒间隔（分钟）</label>
+                  <input type="number" id="cfg-mail-repeat" data-path="mail.repeat_minutes" data-default="0" required min="0" max="10080">
+                </div>
+                <div class="row checkbox-inline">
+                  <label for="cfg-mail-recovery">恢复在线时发送邮件</label>
+                  <input type="checkbox" id="cfg-mail-recovery" data-path="mail.recovery" data-default="true">
+                </div>
+                <div class="actions">
+                  <button type="button" id="mail-test" disabled>发送测试邮件</button>
+                  <p id="mail-feedback" role="status"></p>
                 </div>
               </section>
             </div>

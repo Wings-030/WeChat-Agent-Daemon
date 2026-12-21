@@ -166,6 +166,12 @@ If startup or the health check fails, restore `wxagd.previous` and start the ser
 
 5. **Send `/help`** in an allowed chat. In groups, mention the assistant first. Try a question next to check the AI connection. **Connected channels send real messages.** Only grant administrator access to trusted IDs. They can run server commands as the service user, and group replies are visible to everyone in the group.
 
+## Native WeChat email alerts
+
+Open **Agent 设置 → 通知中心** and leave alerts off while setting up delivery. Choose SMTP (implicit TLS or STARTTLS with PLAIN authentication) or the [Resend API](https://resend.com/docs/api-reference/emails/send-email). Enter sender details and comma-separated recipients, who can see each other's addresses. Optionally add the console URL for a sign-in link. Save, click **发送测试邮件**, verify receipt, then enable alerts and save again. Switching providers preserves both configurations. Blank secret fields keep saved values. Protect the configuration file and backups containing these credentials.
+
+The daemon checks the enabled Native channel about every 10 seconds. WeixinOC never triggers email. Login failures requiring reauthentication trigger an alert on detection. Other outages must last 3 minutes by default. A repeat interval of 0 sends one alert per outage. Recovery email is on by default. Disabling Native or stopping the daemon is silent. Restarting resets outage tracking. Delivery requires a running daemon and a reachable mail provider.
+
 ## Chat commands
 
 | Command | Action | Who |

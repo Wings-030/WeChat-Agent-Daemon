@@ -206,6 +206,7 @@ func (s *Server) routes() http.Handler {
 
 	// Config hot management
 	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
+	mux.HandleFunc("/api/mail/test", s.requireAuth(s.handleMailTest))
 
 	// Proactive messaging
 	mux.HandleFunc("/api/native", s.nativeManagement)
@@ -406,6 +407,28 @@ func (s *Server) handlePause(paused bool) http.HandlerFunc {
 	}
 }
 
+func (s *Server) handleMailTest(w http.ResponseWriter, r *http.Request) {
+	if !s.opsRequest(w, r, &struct{}{}) {
+		return
+	}
+	c := s.cfgMgr.Get().Mail
+	if err := c.ValidateDelivery(); err != nil {
+		writeJSONError(w, 400, err.Error())
+		return
+	}
+	if s.previewNative != nil {
+		writeJSON(w, 200, map[string]bool{"preview": true})
+		return
+	}
+	err := ops.TestMail(r.Context(), c)
+	s.logAdmin(r, "mail_test", err == nil)
+	if err != nil {
+		writeJSONError(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"accepted": true})
+}
+
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -472,6 +495,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		next.Channels.Native = native
+		if _, ok := body.Config["mail"]; !ok {
+			next.Mail = current.Mail
+		}
+		// Never forward an existing credential to a newly selected SMTP host.
+		if current.Mail.SMTP.Password != "" && next.Mail.SMTP.Password == "" && next.Mail.SMTP.Host != current.Mail.SMTP.Host {
+			writeJSONError(w, 400, "更换 SMTP 服务器时请重新输入授权码")
+			return
+		}
 		restoreBlankSecrets(next, current)
 		if _, err := s.cfgMgr.SaveAndReload(next); err != nil {
 			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("配置校验或保存失败: %v", err))
@@ -710,6 +741,8 @@ func (s *Server) getWeixinOCAdapter() *weixinoc.Adapter {
 func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 	cp := cloneConfig(src)
 	flags := map[string]bool{
+		"smtp_password":      cp.Mail.SMTP.Password != "",
+		"resend_api_key":     cp.Mail.Resend.APIKey != "",
 		"native_token":       strings.TrimSpace(cp.Channels.Native.Token) != "",
 		"weixinoc_bot_token": strings.TrimSpace(cp.Channels.WeixinOC.BotToken) != "",
 		"embedding_api_key":  strings.TrimSpace(cp.Peripherals.Embedding.APIKey) != "",
@@ -717,6 +750,8 @@ func maskConfigSecrets(src *config.Config) (*config.Config, map[string]bool) {
 		"webui_password":     cp.WebUI.AdminPasswordHash != "",
 	}
 	cp.Channels.Native.Token = ""
+	cp.Mail.SMTP.Password = ""
+	cp.Mail.Resend.APIKey = ""
 	cp.Channels.WeixinOC.BotToken = ""
 	cp.Peripherals.Embedding.APIKey = ""
 	cp.Peripherals.TTS.APIKey = ""
@@ -731,6 +766,12 @@ func restoreBlankSecrets(dst, cur *config.Config) {
 	}
 	if strings.TrimSpace(dst.Channels.Native.Token) == "" {
 		dst.Channels.Native.Token = cur.Channels.Native.Token
+	}
+	if dst.Mail.SMTP.Password == "" {
+		dst.Mail.SMTP.Password = cur.Mail.SMTP.Password
+	}
+	if dst.Mail.Resend.APIKey == "" {
+		dst.Mail.Resend.APIKey = cur.Mail.Resend.APIKey
 	}
 	if strings.TrimSpace(dst.Channels.WeixinOC.BotToken) == "" {
 		dst.Channels.WeixinOC.BotToken = cur.Channels.WeixinOC.BotToken

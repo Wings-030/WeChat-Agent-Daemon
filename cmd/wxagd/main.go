@@ -313,6 +313,7 @@ func run() error {
 		}
 	}()
 	defer func() { stopBackups(); <-backupDone }()
+	go ops.WatchNativeMail(ctx, logger, cfgMgr.Get, chRegistry)
 	go ops.Watch(ctx, logger, endpoint, func() []string {
 		c := cfgMgr.Get().Channels
 		alerts := ops.Alerts(chRegistry.Statuses(), pipeEngine.Monitor(), c.Native.Enabled, c.WeixinOC.Enabled)
