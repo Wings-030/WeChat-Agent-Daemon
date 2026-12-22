@@ -88,6 +88,21 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	if got := read(nil); len(got.Messages) != 2 {
 		t.Fatal(got)
 	}
+	dm := b
+	dm.ChatID = "alice"
+	dm.Audience = &memory.Audience{Window: memory.Window("native", "a", "alice")}
+	args := map[string]any{"chat_id": chat}
+	if _, _, err := s.groupHistory(ctx, dm, args); err == nil {
+		t.Fatal("public cross-group read")
+	}
+	dm.Admin = true
+	page, _, err := s.groupHistory(ctx, dm, args)
+	if err != nil || len(page.(historyPage).Messages) != 2 {
+		t.Fatal("cross-group isolation", page, err)
+	}
+	if _, _, err := s.groupHistory(ctx, dm, map[string]any{"chat_id": "private"}); err == nil {
+		t.Fatal("non-group target")
+	}
 	cfg.Channels.Native.AccountID = "b"
 	if s.isToolPermitted(b, "wechat_group_history") {
 		t.Fatal("binding changed")

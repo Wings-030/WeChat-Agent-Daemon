@@ -601,7 +601,7 @@ func TestToolDescriptionsAndScopedParameters(t *testing.T) {
 		b.Capabilities.SendImage = true
 		tools := append(s.listToolsForBinding(b), sendTools(b)...)
 		tools = append(tools, scheduleTools()...)
-		tools = append(tools, historyTool())
+		tools = append(tools, historyTool(b))
 		seen := map[string]bool{}
 		for _, tool := range tools {
 			if tool.Description == "" {
