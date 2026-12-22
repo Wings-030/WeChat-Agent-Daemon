@@ -1,0 +1,138 @@
+/* Twilight is opt-in for existing users who already chose another theme. */
+:root[data-theme="glass"] {
+  color-scheme: dark;
+  --paper: #17234e;
+  --rail: #233563;
+  --ink: #fff;
+  --dim: #dce6ff;
+  --line: #d5e7ff40;
+  --wash: #c0d8ff30;
+  --ok: #94ffdf;
+  --warn: #ffe5a1;
+  --danger: #ffcccf;
+  --accent: #bef4ff;
+  --glass: linear-gradient(130deg, #d3e2ff36, #9bafed14 77%, #e4e7ff20), #12205670;
+  --rim: inset 0 1px #ffffff70, inset 1px 0 #ffffff50, inset -1px 0 #ffffff36, inset 0 -1px #ffffff40;
+  --depth: var(--rim), 0 14px 32px -12px #000e325c;
+}
+
+[data-theme="glass"] body {
+  min-height: 100dvh;
+  background: #0a1030;
+}
+[data-theme="glass"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(transparent 75%, #0a1030), url("/lake.webp") center top / 100% 100% no-repeat;
+  height: clamp(850px, 100vh, 1040px);
+}
+[data-theme="glass"] :is(.surface, .login, #main-nav) {
+  background: var(--glass);
+  box-shadow: var(--depth);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
+}
+[data-theme="glass"] :is(input, textarea, select) {
+  background-color: #101e4878;
+  border-radius: 13px;
+}
+[data-theme="glass"] option { background: var(--paper); color: var(--ink); }
+[data-theme="glass"] button {
+  border-radius: 24px;
+  background-color: #e3eaff15;
+}
+[data-theme="glass"] .primary { background: var(--accent); border-color: transparent; }
+[data-theme="glass"] #btn-toggle-pause {
+  background: linear-gradient(135deg, #ffe1ec, #ffc4ca);
+  border: none;
+  color: #742147;
+}
+[data-theme="glass"] #btn-toggle-pause:hover:enabled { background: #ffedf0; }
+[data-theme="glass"] .badge-ok::before { box-shadow: 0 0 0 4px #68ffdd22, 0 0 11px #7cecff95; }
+[data-theme="glass"] .badge-ok { color: var(--ok); }
+[data-theme="glass"] .badge-danger { color: var(--danger); }
+[data-theme="glass"] .toast { border-radius: 16px; }
+[data-theme="glass"] dialog { background: #192753fa; box-shadow: var(--depth); }
+[data-theme="glass"] dialog::backdrop { background: #080e3370; }
+[data-theme="glass"] .login {
+  width: min(440px, 92%);
+  min-height: auto;
+  margin: max(24px, 14vh) auto 32px;
+  display: block;
+  border-radius: 28px;
+  padding: 30px;
+  background-color: #111d4c8a;
+}
+[data-theme="glass"] .poster { background: none; color: inherit; padding: 0 0 24px; }
+[data-theme="glass"] :is(.stripes, .poster small) { display: none; }
+[data-theme="glass"] #login-form { width: 100%; margin: 0; }
+[data-theme="glass"] #login-form h1 { font-size: 30px; }
+[data-theme="glass"] .brand img { color-scheme: dark; }
+
+@media (max-width: 1050px) {
+  [data-theme="glass"] body::before { background-size: 100% 100%, auto 100%; background-position: 55% top; }
+}
+@media (max-width: 620px) {
+  [data-theme="glass"] body::before {
+    height: 745px;
+    background-image: linear-gradient(transparent 65%, #0a1030), linear-gradient(90deg, #11154e99, transparent 65%), url("/lake.webp");
+    background-size: 100% 100%, 100% 100%, auto 100%;
+  }
+  [data-theme="glass"] .login { padding: 22px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="glass"] { --glass: #202f60; }
+  [data-theme="glass"] :is(.surface, .login, #main-nav) { backdrop-filter: none; }
+}
+[data-theme="glass"] .tab:not(.active) { background-color: transparent; }
+[data-theme="glass"] .tab:not(.active):hover { background-color: var(--wash); }
+[data-theme="glass"] .preferences summary,
+[data-theme="glass"] .heading button:not(.primary) {
+  background: #15265c61;
+  box-shadow: var(--rim);
+  border: none;
+}
+[data-theme="glass"] :is(.heading h1, .bar, .brand) { text-shadow: 0 2px 10px #07133480; }
+[data-theme="glass"] .bar .badge { color: white; }
+[data-theme="glass"] .bar button { text-shadow: none; }
+[data-theme="glass"] .bar small { color: white; }
+[data-theme="glass"] #health-alert { background: #302953ef; }
+@media (max-width: 620px) {
+  [data-theme="glass"] .bar { margin-bottom: 40px; }
+  [data-theme="glass"] .bar small { order: 1; width: 100%; }
+}
+
+/* Keep fixed-position graph controls out of the blur's containing block. */
+[data-theme="glass"] #tab-memory .surface {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: #122050dd;
+}
+[data-theme="glass"] .quota-hold {
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 1px solid #ffc2b963;
+  background: #ff9e8929;
+}
+[data-theme="glass"] .quota-hold p { color: #ffe2cf; }
+[data-theme="glass"] .quota-row progress {
+  appearance: none;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  --fill: linear-gradient(90deg, #5be8fd, var(--ok));
+}
+[data-theme="glass"] .quota-row .low progress { --fill: var(--danger); }
+[data-theme="glass"] progress::-webkit-progress-bar { background: transparent; }
+[data-theme="glass"] progress::-webkit-progress-value { background: var(--fill); border-radius: 6px; }
+[data-theme="glass"] progress::-moz-progress-bar { background: var(--fill); border-radius: 6px; }
+[data-theme="glass"] .footer:not(.save) { background: transparent; }
+[data-theme="glass"] .save { background: #202f60; padding-inline: 12px; border-radius: 16px; }
+[data-theme="glass"] .task-item summary,
+[data-theme="glass"] .usage summary { color: var(--accent); }
+[data-theme="glass"] .task-item:focus-within { background: #bedaff12; }
+[data-theme="glass"] .surface > .section-title button { color: var(--accent); }
+[data-theme="glass"] :is(.channel, .task-item) button:hover:enabled { background: var(--wash); }

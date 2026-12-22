@@ -6,6 +6,7 @@
   <title>WeChat-Agent-Daemon 控制台</title>
   <link rel="icon" type="image/svg+xml" href="/wxagd.svg">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/glass.css">
   <script defer src="/i18n.js"></script>
   <script defer src="/stargraph.js"></script>
   <script defer src="/native.js"></script>
@@ -55,127 +56,158 @@
         <button class="tab" data-tab="ops"><b>08</b>数据与备份</button>
         <button class="tab" data-tab="native"><b>09</b>微信管理</button>
       </nav>
-      <div class="tools">
-        <select class="language" aria-label="语言"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select>
-        <select id="theme" aria-label="外观主题">
-          <option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option>
-        </select>
-        <button id="btn-logout">退出登录</button>
-      </div>
+      <details class="preferences">
+        <summary><span aria-hidden="true">☷</span> <span>管理员</span></summary>
+        <div class="tools">
+          <select class="language" aria-label="语言"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select>
+          <select id="theme" aria-label="外观主题">
+            <option value="glass">暮色湖景</option>
+            <option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option>
+          </select>
+          <button id="btn-logout">退出登录</button>
+        </div>
+      </details>
     </aside>
     <main class="workspace">
       <div class="bar">
-        <small>WXAGD / <span id="version">—</span></small>
         <span id="badge-status" class="badge">连接中</span>
+        <small id="updated"></small>
         <button id="btn-toggle-pause" disabled>紧急暂停</button>
       </div>
-      <div id="password-notice" hidden>当前使用初始密码，建议尽快修改。 <button id="password-link" type="button">去修改</button></div>
-      <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
+      <footer class="notices">
+        <small>WXAGD / <span id="version">—</span></small>
+        <div id="password-notice" hidden>当前使用初始密码，建议尽快修改。 <button id="password-link" type="button">去修改</button></div>
+        <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
+      </footer>
       <p id="health-alert" class="error" role="status" hidden></p>
       <section id="tab-overview" class="tab-panel">
         <header class="heading"><div><small>01 / Overview</small><h1>系统总览</h1></div><button id="refresh">↻　刷新状态</button></header>
-        <div class="section-title"><h2>微信渠道</h2><small id="connected">—</small></div>
-        <article class="channel">
-          <div><h3>微信 · 好友和群聊</h3>
-            <select id="native-account" aria-label="Agent WeChat 账号" hidden></select>
-            <p id="native-login-state" role="status"></p>
+        <div class="dashboard">
+          <div class="surface connections">
+            <div class="section-title"><h2>微信渠道</h2><small id="connected">—</small></div>
+            <article class="channel">
+              <div class="channel-name">
+                <svg class="channel-icon" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M9 16H8l-5 3 1.5-5A7 7 0 0 1 3 10C3 6 6.5 3 11 3c4 0 7 2.5 7.5 5 M21 18l1 3-4-1a6 5 0 1 1 3-2Z"/>
+                </svg>
+                <h3>微信 · 好友和群聊</h3>
+                <select id="native-account" aria-label="Agent WeChat 账号" hidden></select>
+                <p id="native-login-state" role="status"></p>
+              </div>
+              <div><span id="native-status-badge" class="badge">—</span><p id="native-status-detail"></p></div>
+              <div class="actions">
+                <button id="btn-native-toggle" disabled>启用渠道</button>
+                <button id="btn-native-connect" disabled>尝试重连</button>
+                <button id="btn-native-qr" disabled>扫码登录</button>
+              </div>
+            </article>
+            <article class="channel">
+              <div class="channel-name">
+                <svg class="channel-icon oc" aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M21 11a9 8 0 0 1-9 8c-1 0-2-.1-3-.4L3 21l1.5-5.5A9 8 0 1 1 21 11Z M8 11h.1M12 11h.1M16 11h.1"/>
+                </svg>
+                <h3>Weixin OC · 仅本人私聊</h3>
+              </div>
+              <div><span id="weixinoc-status-badge" class="badge">—</span><p id="weixinoc-status-detail"></p></div>
+              <div class="actions">
+                <button id="btn-weixinoc-toggle" disabled>启用渠道</button>
+                <button id="btn-weixinoc-qr" >扫码登录</button>
+              </div>
+            </article>
           </div>
-          <div><span id="native-status-badge" class="badge">—</span><p id="native-status-detail"></p></div>
-          <div class="actions">
-            <button id="btn-native-toggle" disabled>启用渠道</button>
-            <button id="btn-native-connect" disabled>尝试重连</button>
-            <button id="btn-native-qr" disabled>扫码登录</button>
+          <div class="surface service">
+            <div class="section-title"><h2>Agent 服务</h2></div>
+            <p id="ai-health"></p>
+            <div id="quota-holds" hidden></div>
+            <div id="quota-actions" class="actions" hidden></div>
+            <dl class="runtime">
+              <div><dt>引擎</dt><dd id="stat-engine">—</dd></div>
+              <div><dt>默认模型</dt><dd id="model">—</dd></div>
+            </dl>
           </div>
-        </article>
-        <article class="channel">
-          <div><h3>Weixin OC · 仅本人私聊</h3></div>
-          <div><span id="weixinoc-status-badge" class="badge">—</span><p id="weixinoc-status-detail"></p></div>
-          <div class="actions">
-            <button id="btn-weixinoc-toggle" disabled>启用渠道</button>
-            <button id="btn-weixinoc-qr" >扫码登录</button>
+          <div class="surface scope">
+            <div class="section-title"><h2>回复范围</h2><button id="edit-scope">修改范围</button></div>
+            <dl class="scope-list">
+              <div><dt>私聊</dt><dd id="scope-direct">—</dd></div>
+              <div><dt>群聊</dt><dd id="scope-groups">—</dd></div>
+              <div><dt>主动接话</dt><dd id="scope-auto">—</dd></div>
+            </dl>
+            <small>紧急暂停会停止自动回复、领取定时任务和记忆整理。手动发送仍可能发往微信。</small>
           </div>
-        </article>
-
-        <div class="section-title"><h2>回复范围</h2><button id="edit-scope">修改范围</button></div>
-        <p id="saved-scope">正在读取…</p>
-        <small>紧急暂停会停止自动回复、领取定时任务和记忆整理。手动发送仍可能发往微信。</small>
-        <div class="section-title"><h2>Agent 服务</h2><small id="updated"></small></div>
-        <p id="ai-health"></p>
-        <div id="quota-holds" hidden></div>
-        <div id="quota-actions" class="actions" hidden></div>
-        <dl class="runtime">
-          <div><dt>引擎</dt><dd id="stat-engine">—</dd></div>
-          <div><dt>默认模型</dt><dd id="model">—</dd></div>
-        </dl>
-        <details><summary>运行信息和额度详情</summary>
-        <p>同时处理的对话数上限 <span id="concurrency">—</span></p>
-        <dl class="metrics">
-          <div><dt>运行时长</dt><dd id="stat-uptime">—</dd></div>
-          <div><dt>会话映射</dt><dd id="stat-sessions">—</dd></div>
-          <div><dt>长期记忆</dt><dd id="stat-memories">—</dd></div>
-        </dl>
-        <div class="section-title" id="quota-header"><h2>Antigravity 额度</h2><button type="button" id="refresh-quota">立即刷新额度</button></div>
-        <small id="quota-time">等待采样</small>
-        <div id="quota-groups" aria-live="polite"></div>
-        <dl class="runtime">
-          <div><dt>本次启动后调用 / 失败</dt><dd id="agy-calls">—</dd></div>
-          <div><dt>进行中 / 平均耗时</dt><dd id="agy-active">—</dd></div>
-          <div><dt>已报告 Token</dt><dd id="agy-tokens">—</dd></div>
-        </dl>
-        <h3>按用途统计</h3>
-        <p class="hint">本次启动后按模型汇总。仅累计上游已报告的用量，缓存读取包含在输入中时不重复计入总数。</p>
-        <div id="usage-breakdown"></div>
-        </details>
+          <div class="surface usage">
+            <div class="section-title" id="quota-header"><h2>Antigravity 额度</h2><button type="button" id="refresh-quota">立即刷新额度</button></div>
+            <small id="quota-time">等待采样</small>
+            <div id="quota-groups" aria-live="polite"></div>
+            <details><summary>运行信息和额度详情</summary>
+            <p>同时处理的对话数上限 <span id="concurrency">—</span></p>
+            <dl class="metrics">
+              <div><dt>运行时长</dt><dd id="stat-uptime">—</dd></div>
+              <div><dt>会话映射</dt><dd id="stat-sessions">—</dd></div>
+              <div><dt>长期记忆</dt><dd id="stat-memories">—</dd></div>
+            </dl>
+            <dl class="runtime">
+              <div><dt>本次启动后调用 / 失败</dt><dd id="agy-calls">—</dd></div>
+              <div><dt>进行中 / 平均耗时</dt><dd id="agy-active">—</dd></div>
+              <div><dt>已报告 Token</dt><dd id="agy-tokens">—</dd></div>
+            </dl>
+            <h3>按用途统计</h3>
+            <p class="hint">本次启动后按模型汇总。仅累计上游已报告的用量，缓存读取包含在输入中时不重复计入总数。</p>
+            <div id="usage-breakdown"></div>
+            </details>
+          </div>
+        </div>
       </section>
       <section id="tab-proactive" class="tab-panel hidden">
         <header class="heading"><div><small>02 / Compose</small><h1>发消息</h1></div></header>
-        <form id="proactive-form">
-          <div class="compose">
-            <div class="stack">
+        <div class="surface panel-body">
+          <form id="proactive-form">
+            <div class="compose">
+              <div class="stack">
 
-              <label>发给谁<select id="proactive-chat-select"><option value="">手动输入</option></select></label>
-              <details id="recipient-manual"><summary>手动填写收件人</summary><label>发送渠道<select id="proactive-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
-              <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID"></label></details>
-            </div>
-            <div class="stack">
-              <div class="actions"><h2>发言内容</h2><button class="chip" type="button" id="manage-presets">管理预设</button></div>
-              <label>想让 Agent 说什么？<textarea id="proactive-prompt" rows="6" placeholder="希望 Agent 和对方聊些什么？" required></textarea></label>
-              <div class="actions" id="preset-list">
-                <button class="chip" type="button" data-preset="自然地打个早安招呼，关心一下今天的状态。">早安问候</button>
-                <button class="chip" type="button" data-preset="结合最近聊过的话题，用轻松自然的口吻主动搭句话。">日常暖场</button>
-                <button class="chip" type="button" data-preset="提醒对方注意休息喝水，语气简短自然。">贴心提醒</button>
+                <label>发给谁<select id="proactive-chat-select"><option value="">手动输入</option></select></label>
+                <details id="recipient-manual"><summary>手动填写收件人</summary><label>发送渠道<select id="proactive-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
+                <label>会话 ID<input id="proactive-chat-id" placeholder="wxid 或群 ID"></label></details>
+              </div>
+              <div class="stack">
+                <div class="actions"><h2>发言内容</h2><button class="chip" type="button" id="manage-presets">管理预设</button></div>
+                <label>想让 Agent 说什么？<textarea id="proactive-prompt" rows="6" placeholder="希望 Agent 和对方聊些什么？" required></textarea></label>
+                <div class="actions" id="preset-list">
+                  <button class="chip" type="button" data-preset="自然地打个早安招呼，关心一下今天的状态。">早安问候</button>
+                  <button class="chip" type="button" data-preset="结合最近聊过的话题，用轻松自然的口吻主动搭句话。">日常暖场</button>
+                  <button class="chip" type="button" data-preset="提醒对方注意休息喝水，语气简短自然。">贴心提醒</button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="footer"><div>收件人 <strong id="recipient">未选择会话</strong></div>
-            <button type="button" id="draft-create">生成 AI 草稿</button>
-            <button type="button" id="send-raw">原文发送</button>
-            <button type="button" id="btn-proactive-send" class="primary">AI 主动发言</button>
-          </div>
-          <div id="draft-box" hidden>
-            <label>发送预览（可编辑）<textarea id="draft-text" rows="5"></textarea></label>
-            <button type="button" id="draft-cancel">取消</button>
-            <button type="button" id="draft-confirm" class="primary">确认发送</button>
-          </div>
-          <details id="prompt-preview">
-            <summary>提示词预览</summary>
-            <p class="hint">按当前收件人、输入和已保存设置生成快照。不会调用模型或发送消息。</p>
-            <div class="actions">
-              <button type="button" class="chip" id="preview-draft">预览草稿指令</button>
-              <button type="button" class="chip" id="preview-live">预览主动发言</button>
-              <button type="button" class="chip" id="preview-copy" disabled>复制</button>
+            <div class="footer"><div>收件人 <strong id="recipient">未选择会话</strong></div>
+              <button type="button" id="draft-create">生成 AI 草稿</button>
+              <button type="button" id="send-raw">原文发送</button>
+              <button type="button" id="btn-proactive-send" class="primary">AI 主动发言</button>
             </div>
-            <p class="hint" role="status" id="prompt-size"></p>
-            <textarea readonly id="preview-text" rows="12" aria-label="已组装提示词" hidden></textarea>
-          </details>
-          <div id="proactive-result" class="hidden" role="status"></div>
-        </form>
-        <div id="preset-editor" hidden>
-                <div class="row field row-stacked">
-                  <label for="cfg-presets">发消息预设</label>
-                  <textarea id="cfg-presets" hidden rows="4" data-pairs data-kv-key="预设名称（如 早安问候）" data-kv-val="给 Agent 的提示词" data-kv-add="添加预设" data-path="pipeline.presets" data-default=""></textarea>
-                </div>
-          <button id="save-presets" type="button">保存预设</button>
+            <div id="draft-box" hidden>
+              <label>发送预览（可编辑）<textarea id="draft-text" rows="5"></textarea></label>
+              <button type="button" id="draft-cancel">取消</button>
+              <button type="button" id="draft-confirm" class="primary">确认发送</button>
+            </div>
+            <details id="prompt-preview">
+              <summary>提示词预览</summary>
+              <p class="hint">按当前收件人、输入和已保存设置生成快照。不会调用模型或发送消息。</p>
+              <div class="actions">
+                <button type="button" class="chip" id="preview-draft">预览草稿指令</button>
+                <button type="button" class="chip" id="preview-live">预览主动发言</button>
+                <button type="button" class="chip" id="preview-copy" disabled>复制</button>
+              </div>
+              <p class="hint" role="status" id="prompt-size"></p>
+              <textarea readonly id="preview-text" rows="12" aria-label="已组装提示词" hidden></textarea>
+            </details>
+            <div id="proactive-result" class="hidden" role="status"></div>
+          </form>
+          <div id="preset-editor" hidden>
+                  <div class="row field row-stacked">
+                    <label for="cfg-presets">发消息预设</label>
+                    <textarea id="cfg-presets" hidden rows="4" data-pairs data-kv-key="预设名称（如 早安问候）" data-kv-val="给 Agent 的提示词" data-kv-add="添加预设" data-path="pipeline.presets" data-default=""></textarea>
+                  </div>
+            <button id="save-presets" type="button">保存预设</button>
+          </div>
         </div>
       </section>
       <section id="tab-memory" class="tab-panel hidden">
@@ -183,624 +215,638 @@
           <div><small>04 / Memory</small><h1>记忆中心</h1></div>
           <div class="actions"><button id="memory-export">导出有效记忆</button><button class="primary" id="memory-add" hidden>新增私密记忆</button></div>
         </header>
-        <dl class="runtime memory-summary">
-          <div><dt>可见范围</dt><dd><span class="badge" id="memory-scope">—</span></dd></div>
-          <div><dt>待整理消息</dt><dd id="memory-pending">—</dd></div>
-          <div><dt>待清理窗口</dt><dd id="memory-resets">—</dd></div>
-        </dl>
-        <p id="memory-owner"></p>
-        <div class="actions" id="owner-pairs"></div>
-        <div class="section-title memory-toolbar">
-          <div class="memory-views" role="tablist" aria-label="记忆视图">
-            <button type="button" class="chip active" id="memory-view-graph" role="tab" aria-selected="true">✦ 关联星图</button>
-            <button type="button" class="chip" id="memory-view-list" role="tab" aria-selected="false">☰ 列表视图</button>
-          </div>
-          <form id="memory-form" role="search" hidden>
-            <input type="search" id="memory-query" maxlength="256" placeholder="搜索记忆正文" aria-label="搜索记忆正文">
-            <button>查询</button>
-          </form>
-        </div>
-        <div id="memory-graph-panel" class="starfield-shell">
-          <div class="starfield-stage">
-            <canvas id="star-canvas" aria-label="记忆关联星图"></canvas>
-            <form id="star-search-form" class="star-search-bar" role="search">
-              <input type="search" id="star-search" maxlength="128" placeholder="搜索人物、主题或记忆…" aria-label="搜索人物、主题或记忆">
-              <button type="submit" class="star-search-btn">✦ 检索星图</button>
+        <div class="surface panel-body">
+          <dl class="runtime memory-summary">
+            <div><dt>可见范围</dt><dd><span class="badge" id="memory-scope">—</span></dd></div>
+            <div><dt>待整理消息</dt><dd id="memory-pending">—</dd></div>
+            <div><dt>待清理窗口</dt><dd id="memory-resets">—</dd></div>
+          </dl>
+          <p id="memory-owner"></p>
+          <div class="actions" id="owner-pairs"></div>
+          <div class="section-title memory-toolbar">
+            <div class="memory-views" role="tablist" aria-label="记忆视图">
+              <button type="button" class="chip active" id="memory-view-graph" role="tab" aria-selected="true">✦ 关联星图</button>
+              <button type="button" class="chip" id="memory-view-list" role="tab" aria-selected="false">☰ 列表视图</button>
+            </div>
+            <form id="memory-form" role="search" hidden>
+              <input type="search" id="memory-query" maxlength="256" placeholder="搜索记忆正文" aria-label="搜索记忆正文">
+              <button>查询</button>
             </form>
-            <div class="star-filters" role="group" aria-label="星图范围筛选">
-              <button type="button" class="star-pill active" data-star-filter="all">全部</button>
-              <button type="button" class="star-pill" data-star-filter="4">私密 L4</button>
-              <button type="button" class="star-pill" data-star-filter="3">联系人 L3</button>
-              <button type="button" class="star-pill" data-star-filter="2">群聊 L2</button>
-              <button type="button" class="star-pill" data-star-filter="1">社交 L1</button>
-              <button type="button" class="star-pill" data-star-filter="0">全局</button>
-              <span id="star-search-meta" class="star-meta" hidden></span>
-            </div>
-            <div class="star-legend" aria-hidden="true">
-              <span><i class="dot dot-person"></i>人物星</span>
-              <span><i class="dot dot-topic"></i>主题星团</span>
-              <span><i class="dot dot-l4"></i>私密 L4</span>
-              <span><i class="dot dot-l3"></i>联系人 L3</span>
-              <span><i class="dot dot-l2"></i>群聊 L2</span>
-              <span><i class="dot dot-l1"></i>社交 L1</span>
-              <span><i class="dot dot-l0"></i>全局</span>
-              <span><i class="dot dot-pin"></i>长期保留</span>
-            </div>
-            <div class="star-controls" role="group" aria-label="画布视角控制">
-              <button type="button" id="star-zoom-in" title="放大" aria-label="放大">＋</button>
-              <button type="button" id="star-zoom-out" title="缩小" aria-label="缩小">－</button>
-              <button type="button" id="star-fit" title="重置视角" aria-label="重置视角">⌖</button>
-              <button type="button" id="star-fullscreen" title="全屏星图" aria-label="全屏星图" aria-pressed="false">⛶</button>
-              <button type="button" id="star-relayout" title="重排星图" aria-label="重排星图">↻</button>
-            </div>
-            <p id="star-empty" class="star-empty" hidden></p>
-            <div id="star-inspector" class="star-inspector" role="region" aria-label="星图节点详情" hidden aria-live="polite">
-              <div class="star-inspector-head">
-                <div>
-                  <span id="star-detail-kind" class="star-tag"></span>
-                  <h3 id="star-detail-title"></h3>
+          </div>
+          <div id="memory-graph-panel" class="starfield-shell">
+            <div class="starfield-stage">
+              <canvas id="star-canvas" aria-label="记忆关联星图"></canvas>
+              <form id="star-search-form" class="star-search-bar" role="search">
+                <input type="search" id="star-search" maxlength="128" placeholder="搜索人物、主题或记忆…" aria-label="搜索人物、主题或记忆">
+                <button type="submit" class="star-search-btn">✦ 检索星图</button>
+              </form>
+              <div class="star-filters" role="group" aria-label="星图范围筛选">
+                <button type="button" class="star-pill active" data-star-filter="all">全部</button>
+                <button type="button" class="star-pill" data-star-filter="4">私密 L4</button>
+                <button type="button" class="star-pill" data-star-filter="3">联系人 L3</button>
+                <button type="button" class="star-pill" data-star-filter="2">群聊 L2</button>
+                <button type="button" class="star-pill" data-star-filter="1">社交 L1</button>
+                <button type="button" class="star-pill" data-star-filter="0">全局</button>
+                <span id="star-search-meta" class="star-meta" hidden></span>
+              </div>
+              <div class="star-legend" aria-hidden="true">
+                <span><i class="dot dot-person"></i>人物星</span>
+                <span><i class="dot dot-topic"></i>主题星团</span>
+                <span><i class="dot dot-l4"></i>私密 L4</span>
+                <span><i class="dot dot-l3"></i>联系人 L3</span>
+                <span><i class="dot dot-l2"></i>群聊 L2</span>
+                <span><i class="dot dot-l1"></i>社交 L1</span>
+                <span><i class="dot dot-l0"></i>全局</span>
+                <span><i class="dot dot-pin"></i>长期保留</span>
+              </div>
+              <div class="star-controls" role="group" aria-label="画布视角控制">
+                <button type="button" id="star-zoom-in" title="放大" aria-label="放大">＋</button>
+                <button type="button" id="star-zoom-out" title="缩小" aria-label="缩小">－</button>
+                <button type="button" id="star-fit" title="重置视角" aria-label="重置视角">⌖</button>
+                <button type="button" id="star-fullscreen" title="全屏星图" aria-label="全屏星图" aria-pressed="false">⛶</button>
+                <button type="button" id="star-relayout" title="重排星图" aria-label="重排星图">↻</button>
+              </div>
+              <p id="star-empty" class="star-empty" hidden></p>
+              <div id="star-inspector" class="star-inspector" role="region" aria-label="星图节点详情" hidden aria-live="polite">
+                <div class="star-inspector-head">
+                  <div>
+                    <span id="star-detail-kind" class="star-tag"></span>
+                    <h3 id="star-detail-title"></h3>
+                  </div>
+                  <button type="button" id="star-inspector-close" aria-label="关闭详情">×</button>
                 </div>
-                <button type="button" id="star-inspector-close" aria-label="关闭详情">×</button>
+                <div id="star-detail-meta" class="star-detail-meta"></div>
+                <p id="star-detail-body" class="star-detail-body"></p>
+                <div id="star-detail-links-wrap" class="star-detail-section" hidden>
+                  <small>星图关联</small>
+                  <div id="star-detail-links" class="star-link-list"></div>
+                </div>
+                <details id="star-detail-prov-wrap" class="star-detail-prov" hidden>
+                  <summary>来源与版本</summary>
+                  <dl id="star-detail-prov"></dl>
+                </details>
+                <div id="star-detail-actions" class="actions star-detail-actions"></div>
               </div>
-              <div id="star-detail-meta" class="star-detail-meta"></div>
-              <p id="star-detail-body" class="star-detail-body"></p>
-              <div id="star-detail-links-wrap" class="star-detail-section" hidden>
-                <small>星图关联</small>
-                <div id="star-detail-links" class="star-link-list"></div>
-              </div>
-              <details id="star-detail-prov-wrap" class="star-detail-prov" hidden>
-                <summary>来源与版本</summary>
-                <dl id="star-detail-prov"></dl>
-              </details>
-              <div id="star-detail-actions" class="actions star-detail-actions"></div>
             </div>
           </div>
-        </div>
-        <div id="memory-list-panel" hidden>
-          <p id="memory-status" role="status"></p>
-          <div id="memory-list"></div>
-          <div class="footer" id="memory-pager" hidden>
-            <div><small id="memory-page"></small></div>
-            <button id="memory-prev" disabled>上一页</button>
-            <button id="memory-next" disabled>下一页</button>
+          <div id="memory-list-panel" hidden>
+            <p id="memory-status" role="status"></p>
+            <div id="memory-list"></div>
+            <div class="footer" id="memory-pager" hidden>
+              <div><small id="memory-page"></small></div>
+              <button id="memory-prev" disabled>上一页</button>
+              <button id="memory-next" disabled>下一页</button>
+            </div>
           </div>
-        </div>
-        <template id="memory-row">
-          <article class="memory-entry">
-            <div class="memory-meta">
-              <span class="badge"></span>
-              <time></time>
-            </div>
-            <div class="memory-body">
-              <small></small>
-              <p></p>
-              <details><summary>来源与版本</summary><dl></dl></details>
-            </div>
-            <div class="actions"></div>
-          </article>
-        </template>
-        <dialog id="memory-dialog" aria-labelledby="memory-title" aria-describedby="memory-hint">
-          <form id="memory-editor">
-            <div class="section-title"><h2 id="memory-title"></h2><button type="button" id="memory-cancel">取消</button></div>
-            <div class="stack">
-              <p id="memory-hint"></p>
-              <p id="memory-preview" hidden></p>
-              <label id="memory-field">记忆正文<textarea id="memory-content" rows="7" maxlength="1800" required></textarea></label>
-              <div id="memory-retention">
-                <label>有效期至（可选）<input type="datetime-local" id="memory-expiry"></label>
-                <label class="memory-switch">长期保留<input type="checkbox" id="memory-pin"></label>
-                <p class="hint">开启后不随时间淡化，也不设置到期时间。</p>
+          <template id="memory-row">
+            <article class="memory-entry">
+              <div class="memory-meta">
+                <span class="badge"></span>
+                <time></time>
               </div>
-              <p class="error" role="alert" id="memory-error"></p>
-            </div>
-            <div class="footer save"><div><small>L4 / 私密</small></div><button id="memory-submit" class="primary">保存</button></div>
-          </form>
-        </dialog>
+              <div class="memory-body">
+                <small></small>
+                <p></p>
+                <details><summary>来源与版本</summary><dl></dl></details>
+              </div>
+              <div class="actions"></div>
+            </article>
+          </template>
+          <dialog id="memory-dialog" aria-labelledby="memory-title" aria-describedby="memory-hint">
+            <form id="memory-editor">
+              <div class="section-title"><h2 id="memory-title"></h2><button type="button" id="memory-cancel">取消</button></div>
+              <div class="stack">
+                <p id="memory-hint"></p>
+                <p id="memory-preview" hidden></p>
+                <label id="memory-field">记忆正文<textarea id="memory-content" rows="7" maxlength="1800" required></textarea></label>
+                <div id="memory-retention">
+                  <label>有效期至（可选）<input type="datetime-local" id="memory-expiry"></label>
+                  <label class="memory-switch">长期保留<input type="checkbox" id="memory-pin"></label>
+                  <p class="hint">开启后不随时间淡化，也不设置到期时间。</p>
+                </div>
+                <p class="error" role="alert" id="memory-error"></p>
+              </div>
+              <div class="footer save"><div><small>L4 / 私密</small></div><button id="memory-submit" class="primary">保存</button></div>
+            </form>
+          </dialog>
+        </div>
       </section>
       <section id="tab-native" class="tab-panel hidden">
         <header class="heading"><div><small>09 / Native</small><h1>微信管理</h1></div><button id="native-refresh">刷新</button></header>
-        <div class="ops-toolbar"><div id="wx-categories" class="actions"></div><div id="wx-pages" class="actions"></div>
-          <select hidden id="native-section" aria-label="管理类型">
-          <option value="contacts">通讯录</option><option value="requests">好友申请</option><option value="labels">联系人标签</option>
-          <option value="profile">个人资料</option><option value="stickers">表情中心</option><option value="sticker_settings">自动收藏与分析</option><option value="policy">表情策略</option><option value="operations">操作记录</option>
-        </select><span id="native-status" role="status"></span></div>
-        <div id="native-body"></div>
+        <div class="surface panel-body">
+          <div class="ops-toolbar"><div id="wx-categories" class="actions"></div><div id="wx-pages" class="actions"></div>
+            <select hidden id="native-section" aria-label="管理类型">
+            <option value="contacts">通讯录</option><option value="requests">好友申请</option><option value="labels">联系人标签</option>
+            <option value="profile">个人资料</option><option value="stickers">表情中心</option><option value="sticker_settings">自动收藏与分析</option><option value="policy">表情策略</option><option value="operations">操作记录</option>
+          </select><span id="native-status" role="status"></span></div>
+          <div id="native-body"></div>
+        </div>
       </section>
       <section id="tab-activity" class="tab-panel hidden">
         <header class="heading"><div><small>05 / Activity</small><h1>活动记录</h1></div><button id="activity-refresh">↻　刷新记录</button></header>
-        <div class="ops-toolbar">
-          <select id="activity-view" aria-label="记录类型">
-            <option value="messages">聊天记录</option><option value="denied">异常与拦截</option>
-            <option value="errors">错误日志</option><option value="tools">工具调用</option><option value="memory">记忆操作</option>
-          </select>
-          <select id="activity-period" aria-label="筛选最近 100 条"><option value="0">最近 100 条</option><option value="1">近一小时</option><option value="24">近一天</option><option value="168">近七天</option></select>
-          <select id="error-feature" aria-label="筛选功能" hidden></select>
-          <select id="error-category" aria-label="筛选错误类型" hidden></select>
-          <select id="error-model" aria-label="筛选模型" hidden></select>
-          <select id="activity-chat" hidden aria-label="选择会话"></select>
+        <div class="surface panel-body">
+          <div class="ops-toolbar">
+            <select id="activity-view" aria-label="记录类型">
+              <option value="messages">聊天记录</option><option value="denied">异常与拦截</option>
+              <option value="errors">错误日志</option><option value="tools">工具调用</option><option value="memory">记忆操作</option>
+            </select>
+            <select id="activity-period" aria-label="筛选最近 100 条"><option value="0">最近 100 条</option><option value="1">近一小时</option><option value="24">近一天</option><option value="168">近七天</option></select>
+            <select id="error-feature" aria-label="筛选功能" hidden></select>
+            <select id="error-category" aria-label="筛选错误类型" hidden></select>
+            <select id="error-model" aria-label="筛选模型" hidden></select>
+            <select id="activity-chat" hidden aria-label="选择会话"></select>
+          </div>
+          <p id="activity-hint" role="status"></p>
+          <div id="forward-controls"></div>
+          <div id="activity-rows"></div>
         </div>
-        <p id="activity-hint" role="status"></p>
-        <div id="forward-controls"></div>
-        <div id="activity-rows"></div>
       </section>
       <section id="tab-tasks" class="tab-panel hidden">
         <header class="heading"><div><small>06 / Schedule</small><h1>定时任务</h1></div>
           <div class="actions"><button id="task-refresh">刷新</button><button class="primary" id="task-new">新建任务</button></div>
         </header>
-        <div class="ops-toolbar"><h2>任务列表</h2><small id="task-zone"></small></div>
-        <p role="status" id="task-status"></p>
-        <div id="task-rows"></div>
-        <div class="footer"><div id="task-page"></div><button id="task-prev" disabled>上一页</button><button id="task-next" disabled>下一页</button></div>
-        <dialog id="task-dialog" aria-labelledby="task-title">
-          <div class="section-title"><h2 id="task-title">新建任务</h2><button id="task-close">取消</button></div>
-          <form class="stack" id="task-form">
-            <label>发给谁<select id="task-chat-select"><option value="">手动输入</option></select></label>
-            <div id="task-manual-wrap" class="stack">
-              <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
-              <label>接收会话 ID<input id="task-chat" required placeholder="管理员私聊或已授权会话"></label>
-            </div>
-            <label>执行周期<select id="task-mode">
-              <option value="once">仅一次</option><option value="daily">每天</option>
-              <option value="work">工作日（周一到周五）</option><option value="week">每周</option>
-              <option value="month">每月</option><option value="cron">自定义 Cron</option>
-            </select></label>
-            <label id="task-once">执行时间（服务器时间）<input type="datetime-local" id="task-at"></label>
-            <div id="task-week" class="actions" hidden></div>
-            <label id="task-month" hidden>每月几号（没有该日期的月份跳过）<input id="task-day" type="number" min="1" max="31" value="1"></label>
-            <label id="task-clock" hidden>执行时间（服务器时间）<input id="task-time" type="time" value="09:00"></label>
-            <label id="task-cron-wrap" hidden>五字段 Cron（服务器时间）<input id="task-cron" placeholder="30 8 * * 1-5"></label>
-            <p id="task-next-time" role="status"></p>
-            <label>让 Agent 做什么？<textarea id="task-prompt" rows="5" required maxlength="4096"></textarea></label>
-            <p id="task-error" role="alert" class="error"></p>
-            <button class="primary" id="task-save">创建任务</button>
-          </form>
-        </dialog>
+        <div class="surface panel-body">
+          <div class="ops-toolbar"><h2>任务列表</h2><small id="task-zone"></small></div>
+          <p role="status" id="task-status"></p>
+          <div id="task-rows"></div>
+          <div class="footer"><div id="task-page"></div><button id="task-prev" disabled>上一页</button><button id="task-next" disabled>下一页</button></div>
+          <dialog id="task-dialog" aria-labelledby="task-title">
+            <div class="section-title"><h2 id="task-title">新建任务</h2><button id="task-close">取消</button></div>
+            <form class="stack" id="task-form">
+              <label>发给谁<select id="task-chat-select"><option value="">手动输入</option></select></label>
+              <div id="task-manual-wrap" class="stack">
+                <label>渠道<select id="task-channel"><option value="native">WeChat Native</option><option value="weixinoc">Weixin OC</option></select></label>
+                <label>接收会话 ID<input id="task-chat" required placeholder="管理员私聊或已授权会话"></label>
+              </div>
+              <label>执行周期<select id="task-mode">
+                <option value="once">仅一次</option><option value="daily">每天</option>
+                <option value="work">工作日（周一到周五）</option><option value="week">每周</option>
+                <option value="month">每月</option><option value="cron">自定义 Cron</option>
+              </select></label>
+              <label id="task-once">执行时间（服务器时间）<input type="datetime-local" id="task-at"></label>
+              <div id="task-week" class="actions" hidden></div>
+              <label id="task-month" hidden>每月几号（没有该日期的月份跳过）<input id="task-day" type="number" min="1" max="31" value="1"></label>
+              <label id="task-clock" hidden>执行时间（服务器时间）<input id="task-time" type="time" value="09:00"></label>
+              <label id="task-cron-wrap" hidden>五字段 Cron（服务器时间）<input id="task-cron" placeholder="30 8 * * 1-5"></label>
+              <p id="task-next-time" role="status"></p>
+              <label>让 Agent 做什么？<textarea id="task-prompt" rows="5" required maxlength="4096"></textarea></label>
+              <p id="task-error" role="alert" class="error"></p>
+              <button class="primary" id="task-save">创建任务</button>
+            </form>
+          </dialog>
+        </div>
       </section>
       <section id="tab-usage" class="tab-panel hidden">
         <header class="heading"><div><small>07 / Usage</small><h1>用量统计</h1></div>
           <div class="actions"><button id="u-refresh">刷新</button><button id="u-export">导出明细 CSV</button></div>
         </header>
-        <form id="u-filters">
-          <label>统计周期<select id="u-range"><option value="1">今天</option><option value="yesterday">昨天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="month">本月</option><option value="custom">自定义</option></select></label>
-          <label>开始日期<input id="u-from" name="from" type="date" required></label>
-          <label>结束日期<input id="u-to" name="to" type="date" required></label>
-          <label>模型<select name="model" id="u-model"></select></label>
-          <label>用途<select name="purpose" id="u-purpose"></select></label>
-          <label>渠道<select name="channel" id="u-channel"></select></label>
-          <label>会话类型<select name="session_mode"><option value="">全部</option><option value="persistent">持久会话</option><option value="ephemeral">一次性会话</option></select></label>
-          <label>调用状态<select name="status" id="u-state"></select></label>
-          <label>账号 ID<input name="account"></label><label>聊天 ID<input name="chat_id"></label><label>任务 ID<input name="task_id"></label>
-          <div class="actions"><button class="primary">查询</button><button type="button" id="u-reset">重置筛选</button></div>
-        </form>
-        <p id="u-note" role="status"></p>
-        <div id="u-data" hidden>
-          <dl id="u-summary" class="u-grid"></dl>
-          <div class="section-title"><h2>用量趋势</h2><div class="actions">
-            <select id="u-unit" aria-label="时间粒度"><option value="hour">按小时</option><option value="day" selected>按天</option><option value="month">按月</option></select>
-            <select id="u-shape" aria-label="图表类型"><option value="bars">堆叠柱状图</option><option value="line">折线图</option></select>
-          </div></div>
-          <div id="u-legend"></div><div id="u-trend" class="u-scroll"></div>
-          <div class="section-title"><h2>年度热力图</h2><div class="actions"><select id="u-year" aria-label="年份"></select>
-            <select id="u-intensity" aria-label="热力图指标"><option value="totalTokens">总 Token</option><option value="Calls">业务调用</option><option value="Steps">模型响应步骤</option></select>
-          </div></div>
-          <div class="u-scroll"><div id="u-heat"></div></div><p id="u-scale"></p>
-          <div class="section-title"><h2>消耗排行</h2><select id="u-dimension" aria-label="排名维度">
-            <option value="model">模型</option><option value="purpose">用途</option><option value="channel">渠道</option><option value="dm">私聊</option><option value="group">群聊</option><option value="task">定时任务</option><option value="mode">会话类型</option>
-          </select></div>
-          <div class="u-scroll" id="u-ranking"></div>
-          <div class="section-title"><h2>调用明细</h2><span id="u-retention" class="hint"></span></div>
-          <div class="u-scroll" id="u-turns"></div>
-          <div class="footer"><div id="u-page"></div><button id="u-prev">上一页</button><button id="u-next">下一页</button></div>
+        <div class="surface panel-body">
+          <form id="u-filters">
+            <label>统计周期<select id="u-range"><option value="1">今天</option><option value="yesterday">昨天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="month">本月</option><option value="custom">自定义</option></select></label>
+            <label>开始日期<input id="u-from" name="from" type="date" required></label>
+            <label>结束日期<input id="u-to" name="to" type="date" required></label>
+            <label>模型<select name="model" id="u-model"></select></label>
+            <label>用途<select name="purpose" id="u-purpose"></select></label>
+            <label>渠道<select name="channel" id="u-channel"></select></label>
+            <label>会话类型<select name="session_mode"><option value="">全部</option><option value="persistent">持久会话</option><option value="ephemeral">一次性会话</option></select></label>
+            <label>调用状态<select name="status" id="u-state"></select></label>
+            <label>账号 ID<input name="account"></label><label>聊天 ID<input name="chat_id"></label><label>任务 ID<input name="task_id"></label>
+            <div class="actions"><button class="primary">查询</button><button type="button" id="u-reset">重置筛选</button></div>
+          </form>
+          <p id="u-note" role="status"></p>
+          <div id="u-data" hidden>
+            <dl id="u-summary" class="u-grid"></dl>
+            <div class="section-title"><h2>用量趋势</h2><div class="actions">
+              <select id="u-unit" aria-label="时间粒度"><option value="hour">按小时</option><option value="day" selected>按天</option><option value="month">按月</option></select>
+              <select id="u-shape" aria-label="图表类型"><option value="bars">堆叠柱状图</option><option value="line">折线图</option></select>
+            </div></div>
+            <div id="u-legend"></div><div id="u-trend" class="u-scroll"></div>
+            <div class="section-title"><h2>年度热力图</h2><div class="actions"><select id="u-year" aria-label="年份"></select>
+              <select id="u-intensity" aria-label="热力图指标"><option value="totalTokens">总 Token</option><option value="Calls">业务调用</option><option value="Steps">模型响应步骤</option></select>
+            </div></div>
+            <div class="u-scroll"><div id="u-heat"></div></div><p id="u-scale"></p>
+            <div class="section-title"><h2>消耗排行</h2><select id="u-dimension" aria-label="排名维度">
+              <option value="model">模型</option><option value="purpose">用途</option><option value="channel">渠道</option><option value="dm">私聊</option><option value="group">群聊</option><option value="task">定时任务</option><option value="mode">会话类型</option>
+            </select></div>
+            <div class="u-scroll" id="u-ranking"></div>
+            <div class="section-title"><h2>调用明细</h2><span id="u-retention" class="hint"></span></div>
+            <div class="u-scroll" id="u-turns"></div>
+            <div class="footer"><div id="u-page"></div><button id="u-prev">上一页</button><button id="u-next">下一页</button></div>
+          </div>
+          <dialog id="u-detail"><div class="section-title"><h2>调用详情</h2><button id="u-close">关闭</button></div><div id="u-body"></div></dialog>
         </div>
-        <dialog id="u-detail"><div class="section-title"><h2>调用详情</h2><button id="u-close">关闭</button></div><div id="u-body"></div></dialog>
       </section>
       <section id="tab-ops" class="tab-panel hidden">
         <header class="heading"><div><small>08 / Operations</small><h1>数据与备份</h1></div><button class="primary" id="backup-create">立即备份</button></header>
-        <dl class="runtime memory-summary">
-          <div><dt>聊天数据</dt><dd id="core-size">—</dd></div>
-          <div><dt>长期记忆</dt><dd id="mem-size">—</dd></div>
-          <div><dt>自动备份间隔</dt><dd id="backup-interval">—</dd></div>
-        </dl>
-        <form id="backup-form" class="actions">
-          <label><input type="checkbox" id="backup-auto"> 自动备份</label>
-          <label>间隔（小时）<input id="backup-hours" type="number" min="1" step="any" required></label>
-          <button>保存间隔</button>
-        </form>
-        <p id="backup-latest"></p><p id="backup-failure"></p>
-        <div class="section-title"><h2>本机快照</h2><button id="backup-refresh">↻　刷新</button></div>
-        <p>保留最近七份，含聊天数据库、长期记忆数据库和配置。同机损坏可能导致全部丢失，请另存到安全位置。目录 <code id="backup-root"></code></p>
-        <p id="backup-status" role="status"></p>
-        <div id="backup-list"></div>
-        <details><summary>如何恢复</summary><p>先检查完整性并另存当前数据和遗忘记录。使用安装脚本部署时，以服务账号进入 <code>~/.local/share/wxagd/current</code>，运行 <code>sh 仓库路径/scripts/restore.sh ./wxagd config.yaml 快照ID</code> 停服恢复。核对配置与遗忘记录后运行 <code>systemctl --user start wxagd.service</code>。</p></details>
-        <details><summary>媒体缓存巡检（每 30 分钟）</summary>
-        <p id="cleanup-report" role="status"></p></details>
+        <div class="surface panel-body">
+          <dl class="runtime memory-summary">
+            <div><dt>聊天数据</dt><dd id="core-size">—</dd></div>
+            <div><dt>长期记忆</dt><dd id="mem-size">—</dd></div>
+            <div><dt>自动备份间隔</dt><dd id="backup-interval">—</dd></div>
+          </dl>
+          <form id="backup-form" class="actions">
+            <label><input type="checkbox" id="backup-auto"> 自动备份</label>
+            <label>间隔（小时）<input id="backup-hours" type="number" min="1" step="any" required></label>
+            <button>保存间隔</button>
+          </form>
+          <p id="backup-latest"></p><p id="backup-failure"></p>
+          <div class="section-title"><h2>本机快照</h2><button id="backup-refresh">↻　刷新</button></div>
+          <p>保留最近七份，含聊天数据库、长期记忆数据库和配置。同机损坏可能导致全部丢失，请另存到安全位置。目录 <code id="backup-root"></code></p>
+          <p id="backup-status" role="status"></p>
+          <div id="backup-list"></div>
+          <details><summary>如何恢复</summary><p>先检查完整性并另存当前数据和遗忘记录。使用安装脚本部署时，以服务账号进入 <code>~/.local/share/wxagd/current</code>，运行 <code>sh 仓库路径/scripts/restore.sh ./wxagd config.yaml 快照ID</code> 停服恢复。核对配置与遗忘记录后运行 <code>systemctl --user start wxagd.service</code>。</p></details>
+          <details><summary>媒体缓存巡检（每 30 分钟）</summary>
+          <p id="cleanup-report" role="status"></p></details>
+        </div>
       </section>
       <section id="tab-config" class="tab-panel hidden">
         <header class="heading"><div><small>03 / Settings</small><h1>Agent 设置</h1></div><input type="search" id="search" placeholder="搜索配置项" aria-label="搜索配置项"></header>
-        <form id="config-form">
-          <div class="settings">
-            <nav class="categories" aria-label="配置分区">
-              <button type="button" data-group="0">Agent 人格设定</button>
-              <button type="button" data-group="1">管理员</button>
-              <button type="button" data-group="2">回复范围</button>
-              <button type="button" data-group="3">聊天方式</button>
-              <button type="button" data-group="4">高级设置</button>
-              <button type="button" data-group="5">模型与服务</button>
-              <button type="button" data-group="6">通知中心</button>
-            </nav>
-            <div id="sections">
-              <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
-              <section id="group-0">
-                <h2>Agent 人格设定</h2>
-                <div class="row field">
-                  <label for="cfg-persona-prompt">希望 Agent 怎么说话、做事？</label>
-                  <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
-                </div>
+        <div class="surface panel-body">
+          <form id="config-form">
+            <div class="settings">
+              <nav class="categories" aria-label="配置分区">
+                <button type="button" data-group="0">Agent 人格设定</button>
+                <button type="button" data-group="1">管理员</button>
+                <button type="button" data-group="2">回复范围</button>
+                <button type="button" data-group="3">聊天方式</button>
+                <button type="button" data-group="4">高级设置</button>
+                <button type="button" data-group="5">模型与服务</button>
+                <button type="button" data-group="6">通知中心</button>
+              </nav>
+              <div id="sections">
+                <p id="empty" hidden>没有匹配的配置项，请换个关键词。</p>
+                <section id="group-0">
+                  <h2>Agent 人格设定</h2>
+                  <div class="row field">
+                    <label for="cfg-persona-prompt">希望 Agent 怎么说话、做事？</label>
+                    <textarea id="cfg-persona-prompt" data-path="persona.system_prompt" data-default="" rows="6" placeholder="输入 Agent 的身份、语气和行为偏好…"></textarea>
+                  </div>
 
-                <details id="prompt-prefs"><summary>提示词管理</summary>
-                  <p class="hint">补充偏好随配置保存。单项重置后保存即可恢复默认。可在「发消息」预览已保存的提示词。</p>
-                  <div class="row field"><label for="pref-style">日常交流风格</label>
-                    <textarea id="pref-style" data-path="prompts.style" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-proactive">主动发言</label>
-                    <textarea id="pref-proactive" data-path="prompts.proactive" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-draft">草稿生成</label>
-                    <textarea id="pref-draft" data-path="prompts.draft" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-scheduled">定时任务</label>
-                    <textarea id="pref-scheduled" data-path="prompts.scheduled" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-sticker">表情包使用</label>
-                    <textarea id="pref-sticker" data-path="prompts.sticker" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-memory_analysis">记忆提取</label>
-                    <textarea id="pref-memory_analysis" data-path="prompts.memory_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <div class="row field"><label for="pref-sticker_analysis">表情包分析</label>
-                    <textarea id="pref-sticker_analysis" data-path="prompts.sticker_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
-                  <details id="prompt-catalog">
-                    <summary>查看内置提示词（只读）</summary>
-                    <details><summary>系统与行为指令</summary><pre id="prompt-defaults"></pre></details>
-                    <details><summary>消息与上下文格式</summary><pre id="prompt-formats"></pre></details>
-                    <details id="prompt-tool-panel">
-                      <summary>MCP 工具说明</summary>
-                      <p class="hint">这里列出全部内置工具。每轮可用的工具和参数取决于渠道、发送者权限和会话状态。</p>
-                      <div id="prompt-tools"></div>
+                  <details id="prompt-prefs"><summary>提示词管理</summary>
+                    <p class="hint">补充偏好随配置保存。单项重置后保存即可恢复默认。可在「发消息」预览已保存的提示词。</p>
+                    <div class="row field"><label for="pref-style">日常交流风格</label>
+                      <textarea id="pref-style" data-path="prompts.style" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-proactive">主动发言</label>
+                      <textarea id="pref-proactive" data-path="prompts.proactive" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-draft">草稿生成</label>
+                      <textarea id="pref-draft" data-path="prompts.draft" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-scheduled">定时任务</label>
+                      <textarea id="pref-scheduled" data-path="prompts.scheduled" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-sticker">表情包使用</label>
+                      <textarea id="pref-sticker" data-path="prompts.sticker" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-memory_analysis">记忆提取</label>
+                      <textarea id="pref-memory_analysis" data-path="prompts.memory_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <div class="row field"><label for="pref-sticker_analysis">表情包分析</label>
+                      <textarea id="pref-sticker_analysis" data-path="prompts.sticker_analysis" data-default="" rows="2" placeholder="留空沿用内置规则"></textarea></div>
+                    <details id="prompt-catalog">
+                      <summary>查看内置提示词（只读）</summary>
+                      <details><summary>系统与行为指令</summary><pre id="prompt-defaults"></pre></details>
+                      <details><summary>消息与上下文格式</summary><pre id="prompt-formats"></pre></details>
+                      <details id="prompt-tool-panel">
+                        <summary>MCP 工具说明</summary>
+                        <p class="hint">这里列出全部内置工具。每轮可用的工具和参数取决于渠道、发送者权限和会话状态。</p>
+                        <div id="prompt-tools"></div>
+                      </details>
                     </details>
                   </details>
-                </details>
-                <div id="builtin-panel">
-                  <h3>默认指令</h3>
-                  <p class="hint">系统内置，只读。指令在本地执行，不消耗模型额度。以下权限适用于私聊。群聊中仅管理员可直接 @ 助手后使用内置或自定义指令。</p>
-                  <ul id="builtin-commands"></ul>
-                </div>
-                <div class="row field row-stacked">
-                  <label for="cfg-commands">自定义快捷指令</label>
-                  <textarea id="cfg-commands" hidden rows="4" data-pairs data-kv-key="指令（如 /hours）" data-kv-val="固定回复内容" data-kv-add="添加指令" data-path="pipeline.commands" data-default=""></textarea>
-                </div>
-              </section>
-              <section id="group-1">
-                <h2>管理员</h2>
-                <div class="binding" id="account-settings">
-                  <strong>控制台登录账号 · <span id="account-user"></span></strong>
-                  <button type="button" id="account-edit">修改账号和密码</button>
-                </div>
-                <p>按微信 ID 识别管理员。管理员在私聊和已允许的群聊中都能管理服务器。群内请 @ 助手或使用唤醒称呼，回复全群可见。只想允许好友聊天，请到「回复范围」添加。</p>
-                <div class="row field">
-                  <label for="cfg-admin-native">微信管理员</label>
-                  <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_admin">
-                </div>
-                <div class="binding"><strong>Weixin OC</strong><p id="oc-binding">扫码登录后自动绑定管理员，仅支持本人私聊。</p></div>
-              </section>
-              <section id="group-2">
-                <h2>回复范围</h2>
-                <p>仅适用于 WeChat Native。Weixin OC 仅接收已绑定管理员的私聊。</p>
-                <div class="row field">
-                  <label for="cfg-dm-mode">谁可以私聊 Agent</label>
-                  <select id="cfg-dm-mode" data-path="access.dm_mode" data-default="whitelist">
-                    <option value="whitelist">管理员和指定好友</option>
-                    <option value="open">所有好友</option>
-                    <option value="disabled">仅管理员</option>
-                  </select>
-                </div>
-                <div class="row field">
-                  <label for="cfg-dm-whitelist">指定好友</label>
-                  <input id="cfg-dm-whitelist" data-path="access.dm_whitelist" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_a, wxid_b">
-                </div>
-                <div class="row field">
-                  <label for="cfg-group-reply">群聊回复方式 · 仅影响出站首条文字，不改变唤醒条件</label>
-                  <select id="cfg-group-reply" data-path="access.group_reply" data-default="quote">
-                    <option value="quote">引用原消息</option><option value="mention">@ 发言者</option>
-                    <option value="plain">直接回复（不引用、不 @）</option>
-                  </select>
-                </div>
-                <div class="row field">
-                  <label for="cfg-group-replies">单群回复方式 · 移除后继承全局</label>
-                  <textarea id="cfg-group-replies" hidden data-pairs data-kv-key="群 ID（以 @chatroom 结尾）" data-kv-add="添加群设置" data-path="access.group_replies" data-default=""></textarea>
-                </div>
-                <div class="row field">
-                  <label for="cfg-group-scope">哪些群可以使用 Agent</label>
-                  <select id="cfg-group-scope" data-path="access.group_scope" data-default="disabled">
-                    <option value="disabled">关闭群聊回复</option><option value="selected">仅指定群</option><option value="all">所有群</option>
-                  </select>
-                </div>
-                <p id="scope-summary"></p>
-                <p>是否回复与记录、整理消息分别控制。未唤醒的群消息也可能成为聊天背景或参与记忆整理。</p>
-                <div class="row field">
-                  <label for="cfg-group-whitelist">指定群（空名单不允许任何群）</label>
-                  <input id="cfg-group-whitelist" data-path="access.group_whitelist" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
-                </div>
-                <div class="row field">
-                  <label for="cfg-wake-prefixes">除了 @，还可以这样称呼 Agent</label>
-                  <input id="cfg-wake-prefixes" data-path="access.wake_prefixes" data-default="" data-list="" type="text" placeholder="小助手, 助理">
-                </div>
-                <div class="row checkbox-inline">
-                  <input id="cfg-prob-enabled" data-path="access.probability_reply.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-prob-enabled">偶尔主动参与群聊</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-prob-value">主动接话概率（%）</label>
-                  <input id="cfg-prob-value" data-path="access.probability_reply.probability" data-default="15" type="number" required min="0" max="100" step="any">
-                </div>
-                <div class="row field">
-                  <label for="cfg-prob-cooldown">两次主动接话至少间隔（分钟）</label>
-                  <input id="cfg-prob-cooldown" data-path="access.probability_reply.cooldown" data-default="3m" required type="number" data-unit="60" step="any" min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-prob-groups">主动接话的群（留空跟随回复范围）</label>
-                  <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
-                </div>
-              </section>
-              <section id="group-3">
-                <h2>聊天方式</h2>
-                <div class="row field">
-                  <label for="cfg-debounce">连续收到消息后等待（秒）</label>
-                  <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required type="number" data-unit="1" step="any" min="0">
-                </div>
-                <fieldset class="group-context">
-                  <legend>群聊上下文</legend>
-                  <p>从最新消息往回看，达到任一上限就停。本轮提问和补充会完整保留。这里不会删除历史。需要时，Agent 可按权限再查本群记录。</p>
+                  <div id="builtin-panel">
+                    <h3>默认指令</h3>
+                    <p class="hint">系统内置，只读。指令在本地执行，不消耗模型额度。以下权限适用于私聊。群聊中仅管理员可直接 @ 助手后使用内置或自定义指令。</p>
+                    <ul id="builtin-commands"></ul>
+                  </div>
+                  <div class="row field row-stacked">
+                    <label for="cfg-commands">自定义快捷指令</label>
+                    <textarea id="cfg-commands" hidden rows="4" data-pairs data-kv-key="指令（如 /hours）" data-kv-val="固定回复内容" data-kv-add="添加指令" data-path="pipeline.commands" data-default=""></textarea>
+                  </div>
+                </section>
+                <section id="group-1">
+                  <h2>管理员</h2>
+                  <div class="binding" id="account-settings">
+                    <strong>控制台登录账号 · <span id="account-user"></span></strong>
+                    <button type="button" id="account-edit">修改账号和密码</button>
+                  </div>
+                  <p>按微信 ID 识别管理员。管理员在私聊和已允许的群聊中都能管理服务器。群内请 @ 助手或使用唤醒称呼，回复全群可见。只想允许好友聊天，请到「回复范围」添加。</p>
                   <div class="row field">
-                    <label for="cfg-context-minutes">回看多久（分钟）</label>
-                    <input id="cfg-context-minutes" data-path="pipeline.group_context_minutes" data-default="30" required type="number" min="1" max="10080">
+                    <label for="cfg-admin-native">微信管理员</label>
+                    <input id="cfg-admin-native" data-path="admins.native_ids" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_admin">
+                  </div>
+                  <div class="binding"><strong>Weixin OC</strong><p id="oc-binding">扫码登录后自动绑定管理员，仅支持本人私聊。</p></div>
+                </section>
+                <section id="group-2">
+                  <h2>回复范围</h2>
+                  <p>仅适用于 WeChat Native。Weixin OC 仅接收已绑定管理员的私聊。</p>
+                  <div class="row field">
+                    <label for="cfg-dm-mode">谁可以私聊 Agent</label>
+                    <select id="cfg-dm-mode" data-path="access.dm_mode" data-default="whitelist">
+                      <option value="whitelist">管理员和指定好友</option>
+                      <option value="open">所有好友</option>
+                      <option value="disabled">仅管理员</option>
+                    </select>
                   </div>
                   <div class="row field">
-                    <label for="cfg-context-limit">最多看几条</label>
-                    <input id="cfg-context-limit" data-path="pipeline.group_context_limit" data-default="30" required type="number" min="1" max="200">
+                    <label for="cfg-dm-whitelist">指定好友</label>
+                    <input id="cfg-dm-whitelist" data-path="access.dm_whitelist" data-default="" data-list="" data-chat-picker="native-dm" type="text" placeholder="wxid_a, wxid_b">
                   </div>
                   <div class="row field">
-                    <label for="cfg-context-chars">总字数上限</label>
-                    <input id="cfg-context-chars" data-path="pipeline.group_context_max_chars" data-default="4000" required type="number" min="1" max="50000">
+                    <label for="cfg-group-reply">群聊回复方式 · 仅影响出站首条文字，不改变唤醒条件</label>
+                    <select id="cfg-group-reply" data-path="access.group_reply" data-default="quote">
+                      <option value="quote">引用原消息</option><option value="mention">@ 发言者</option>
+                      <option value="plain">直接回复（不引用、不 @）</option>
+                    </select>
                   </div>
-                </fieldset>
-                <div class="row field">
-                  <label for="cfg-max-bubbles">每次最多发几条（1 为整段发送）</label>
-                  <input id="cfg-max-bubbles" data-path="pipeline.max_bubbles" data-default="4" type="number" required min="1">
-                </div>
-                <label class="stack">发送速度<select id="speed">
-                  <option value="0.2,1">快速</option><option value="0.4,3.5">自然</option>
-                  <option value="1,5">慢一些</option><option value="" disabled>自定义</option>
-                </select></label>
-              </section>
-              <section id="group-4">
-                <h2>高级设置</h2>
-                <div class="row field">
-                  <label for="cfg-review">空闲时整理记忆（分钟，0 关闭，至少 5）</label>
-                  <input id="cfg-review" data-path="pipeline.idle_review" data-default="30m" required type="number" data-unit="60" step="any" min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-turn-timeout">单轮任务最长运行时间（分钟）</label>
-                  <input id="cfg-turn-timeout" data-path="runtime.turn_timeout" data-default="3m" required type="number" data-unit="60" step="any" min="1" max="60">
-                </div>
-                <div class="row field">
-                  <label for="cfg-send-confirm">发送结果确认等待（秒）</label>
-                  <input id="cfg-send-confirm" data-path="channels.native.send_confirm_timeout" data-default="20s" required type="number" data-unit="1" step="any" min="1" max="120">
-                </div>
-                <div class="row field">
-                  <label for="cfg-memory-dm">私聊攒多少轮整理一次记忆（一来一回算一轮）</label>
-                  <input id="cfg-memory-dm" data-path="pipeline.memory_dm_rounds" data-default="10" required type="number" min="1" max="1000">
-                </div>
-                <div class="row field">
-                  <label for="cfg-memory-group">群聊攒多少条消息整理一次记忆（每条有效消息算一轮）</label>
-                  <input id="cfg-memory-group" data-path="pipeline.memory_group_messages" data-default="50" required type="number" min="1" max="10000">
-                </div>
-                <div class="row field">
-                  <label for="cfg-long-threshold">超过多少字整段发送</label>
-                  <input id="cfg-long-threshold" data-path="pipeline.long_text_threshold" data-default="250" type="number" required min="1">
-                </div>
-                <div class="row field">
-                  <label for="cfg-delay-min">最短发送间隔（秒）</label>
-                  <input id="cfg-delay-min" data-path="pipeline.delay_min" data-default="400ms" required type="number" data-unit="1" step="any" min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-delay-max">最长发送间隔（秒）</label>
-                  <input id="cfg-delay-max" data-path="pipeline.delay_max" data-default="3.5s" required type="number" data-unit="1" step="any" min="0">
-                </div>
-                <div class="row checkbox-inline">
-                  <input id="cfg-strip-md" data-path="pipeline.strip_markdown" data-default="true" type="checkbox">
-                  <label for="cfg-strip-md">普通聊天剥离残留 Markdown 标记</label>
-                </div>
-                <div class="row checkbox-inline">
-                  <input id="cfg-strip-period" data-path="pipeline.strip_trailing_period" data-default="false" type="checkbox">
-                  <label for="cfg-strip-period">清理气泡末尾中文句号</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-concurrency">同时处理的对话数</label>
-                  <input id="cfg-concurrency" data-path="runtime.global_concurrency" data-default="5" type="number" required min="1">
-                </div>
-                <div class="row field">
-                  <label for="cfg-idle-ttl">空闲多久后回收 AI 进程（分钟，0 = 不回收）</label>
-                  <input id="cfg-idle-ttl" data-path="runtime.idle_process_ttl" data-default="15m" required type="number" data-unit="60" step="any" min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-public-rpm">普通聊天每分钟最多请求次数</label>
-                  <input id="cfg-public-rpm" data-path="security.public_rate_limit_per_min" data-default="12" type="number" required min="0">
-                </div>
-                <div class="row field">
-                  <label for="cfg-image-rph">普通聊天每小时最多生成图片数</label>
-                  <input id="cfg-image-rph" data-path="security.image_gen_rate_limit_per_hour" data-default="6" type="number" required min="0">
-                </div>
-              </section>
-              <section id="group-5">
-                <h2>模型与服务</h2>
-                <div class="row field">
-                  <label for="cfg-agy-model-family">Antigravity 全局模型</label>
-                  <input type="hidden" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="">
-                  <div class="model-picker" id="default-model-picker">
-                    <select id="cfg-agy-model-family" class="model-family" aria-label="Antigravity 全局模型"></select>
-                    <select id="cfg-agy-model-effort" class="model-effort" aria-label="推理档位"></select>
+                  <div class="row field">
+                    <label for="cfg-group-replies">单群回复方式 · 移除后继承全局</label>
+                    <textarea id="cfg-group-replies" hidden data-pairs data-kv-key="群 ID（以 @chatroom 结尾）" data-kv-add="添加群设置" data-path="access.group_replies" data-default=""></textarea>
                   </div>
-                </div>
-                <button type="button" id="refresh-models">刷新可用模型</button>
-                <div class="row checkbox-inline">
-                  <input id="cfg-auto-quota" type="checkbox" data-path="runtime.agy.auto_quota" data-default="true" aria-describedby="quota-policy">
-                  <label for="cfg-auto-quota">自动额度熔断</label>
-                </div>
-                <p class="hint" id="quota-policy">5 小时或周额度用完时暂停对应模型池，重置后自动复查并恢复。关闭后仍显示额度，但不拦截调用。</p>
-                <div class="row checkbox-inline">
-                  <input id="cfg-usage" type="checkbox" data-path="usage.enabled" data-default="true">
-                  <label for="cfg-usage">保存 Token 用量统计</label>
-                </div>
-                <div class="row checkbox-inline">
-                  <input id="cfg-usage-steps" type="checkbox" data-path="usage.step_details" data-default="true">
-                  <label for="cfg-usage-steps">从 agy 日志采集模型步骤</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-usage-days">调用明细保留天数</label>
-                  <input id="cfg-usage-days" type="number" min="1" max="3650" required data-path="usage.detail_retention_days" data-default="90">
-                </div>
-                <div class="row field">
-                  <label for="cfg-usage-step-days">步骤保留天数（不超过调用明细）</label>
-                  <input id="cfg-usage-step-days" type="number" min="1" max="3650" required data-path="usage.step_retention_days" data-default="30">
-                </div>
-                <p class="hint">缩短保留期会清理过期明细，每日汇总保留。</p>
-                <div class="row checkbox-inline">
-                  <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
-                  <label for="cfg-tts-enabled">使用语音回复</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-base-url">TTS 服务地址</label>
-                  <input id="cfg-tts-base-url" type="url" data-path="peripherals.tts.base_url" data-default="https://api.fish.audio">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-api-key">TTS API Key（更换服务商须重填）</label>
-                  <input id="cfg-tts-api-key" type="password" data-path="peripherals.tts.api_key" data-default="" autocomplete="new-password">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-reference-id">TTS 默认音色 ID</label>
-                  <input id="cfg-tts-reference-id" type="text" data-path="peripherals.tts.reference_id" data-default="">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-model">TTS 模型 ID</label>
-                  <input id="cfg-tts-model" type="text" data-path="peripherals.tts.model" data-default="s3-pro">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-max-chars">单次合成字数上限</label>
-                  <input id="cfg-tts-max-chars" type="number" data-path="peripherals.tts.max_chars" data-default="100" required min="1">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-cooldown">同一聊天语音间隔（秒）</label>
-                  <input id="cfg-tts-cooldown" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.cooldown" data-default="60s" required>
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-daily-limit">每日合成总上限</label>
-                  <input id="cfg-tts-daily-limit" type="number" data-path="peripherals.tts.daily_limit" data-default="30" required min="1">
-                </div>
-                <div class="row field">
-                  <label for="cfg-tts-timeout">合成超时（秒）</label>
-                  <input id="cfg-tts-timeout" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.timeout" data-default="20s" required>
-                </div>
-                <div class="row checkbox-inline">
-                  <input id="cfg-emb-enabled" data-path="peripherals.embedding.enabled" data-default="false" type="checkbox">
-                  <label for="cfg-emb-enabled">按意思查找记忆和表情</label>
-                </div>
-                <div class="row field">
-                  <label for="cfg-emb-url">Embedding 服务地址</label>
-                  <input id="cfg-emb-url" type="url" data-path="peripherals.embedding.base_url" data-default="https://dashscope.aliyuncs.com/compatible-mode/v1" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off">
-                </div>
-                <div class="row field">
-                  <label for="cfg-emb-model">Embedding 模型 ID</label>
-                  <input id="cfg-emb-model" type="text" data-path="peripherals.embedding.model" data-default="text-embedding-v3" placeholder="text-embedding-v3">
-                </div>
-                <div class="row field">
-                  <label for="cfg-emb-key">Embedding API Key（更换服务商须重填）</label>
-                  <input id="cfg-emb-key" data-path="peripherals.embedding.api_key" data-default="" type="password" placeholder="已配置时可留空">
-                </div>
-              </section>
-              <section id="group-6" hidden>
-                <h2>通知中心</h2>
-                <div class="row checkbox-inline">
-                  <label for="cfg-mail-enabled">Native 微信掉线邮件提醒</label>
-                  <input type="checkbox" id="cfg-mail-enabled" data-path="mail.enabled" data-default="false">
-                </div>
-                <div class="row row-stacked">
-                  <label id="mail-provider-label">邮件发送方式</label>
-                  <input type="hidden" id="cfg-mail-provider" data-path="mail.provider" data-default="smtp">
-                  <div class="mail-methods" role="radiogroup" aria-labelledby="mail-provider-label">
-                    <label><input type="radio" name="mail-method" value="smtp">SMTP</label>
-                    <label><input type="radio" name="mail-method" value="resend">Resend API</label>
+                  <div class="row field">
+                    <label for="cfg-group-scope">哪些群可以使用 Agent</label>
+                    <select id="cfg-group-scope" data-path="access.group_scope" data-default="disabled">
+                      <option value="disabled">关闭群聊回复</option><option value="selected">仅指定群</option><option value="all">所有群</option>
+                    </select>
                   </div>
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-host">SMTP 服务器</label>
-                  <input type="text" id="cfg-smtp-host" data-path="mail.smtp.host" data-default="" placeholder="smtp.example.com" autocomplete="off">
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-encryption">SMTP 加密方式</label>
-                  <select id="cfg-smtp-encryption" data-path="mail.smtp.encryption" data-default="tls"><option value="tls">SSL/TLS（通常为 465）</option><option value="starttls">STARTTLS（通常为 587）</option></select>
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-port">SMTP 端口</label>
-                  <input type="number" id="cfg-smtp-port" data-path="mail.smtp.port" data-default="465" required min="1" max="65535">
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-username">SMTP 用户名</label>
-                  <input type="text" id="cfg-smtp-username" data-path="mail.smtp.username" data-default="" autocomplete="off">
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-password">SMTP 密码或授权码</label>
-                  <input type="password" id="cfg-smtp-password" data-path="mail.smtp.password" data-default="" autocomplete="new-password" data-secret="smtp_password">
-                </div>
-                <div class="row field">
-                  <label for="cfg-smtp-from">SMTP 发件邮箱</label>
-                  <input type="email" id="cfg-smtp-from" data-path="mail.smtp.from" data-default="" placeholder="alerts@example.com">
-                </div>
-                <div class="row field">
-                  <label for="cfg-resend-key">Resend API Key</label>
-                  <input type="password" id="cfg-resend-key" data-path="mail.resend.api_key" data-default="" autocomplete="new-password">
-                </div>
-                <div class="row field">
-                  <label for="cfg-resend-from">Resend 发件邮箱</label>
-                  <input type="email" id="cfg-resend-from" data-path="mail.resend.from" data-default="" placeholder="alerts@example.com">
-                </div>
-                <div class="row field">
-                  <label for="cfg-mail-to">收件邮箱</label>
-                  <input type="text" id="cfg-mail-to" data-path="mail.recipients" data-default="" data-list placeholder="me@example.com">
-                </div>
-                <div class="row field">
-                  <label for="cfg-mail-url">控制台地址（可选）</label>
-                  <input type="url" id="cfg-mail-url" data-path="mail.console_url" data-default="" placeholder="https://wx.example.com">
-                </div>
-                <div class="row field">
-                  <label for="cfg-mail-wait">持续掉线多久后提醒（分钟）</label>
-                  <input type="number" id="cfg-mail-wait" data-path="mail.offline_minutes" data-default="3" required min="1" max="1440">
-                </div>
-                <div class="row field">
-                  <label for="cfg-mail-repeat">重复提醒间隔（分钟）</label>
-                  <input type="number" id="cfg-mail-repeat" data-path="mail.repeat_minutes" data-default="0" required min="0" max="10080">
-                </div>
-                <div class="row checkbox-inline">
-                  <label for="cfg-mail-recovery">恢复在线时发送邮件</label>
-                  <input type="checkbox" id="cfg-mail-recovery" data-path="mail.recovery" data-default="true">
-                </div>
-                <div class="actions">
-                  <button type="button" id="mail-test" disabled>发送测试邮件</button>
-                  <p id="mail-feedback" role="status"></p>
-                </div>
-              </section>
+                  <p id="scope-summary"></p>
+                  <p>是否回复与记录、整理消息分别控制。未唤醒的群消息也可能成为聊天背景或参与记忆整理。</p>
+                  <div class="row field">
+                    <label for="cfg-group-whitelist">指定群（空名单不允许任何群）</label>
+                    <input id="cfg-group-whitelist" data-path="access.group_whitelist" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-wake-prefixes">除了 @，还可以这样称呼 Agent</label>
+                    <input id="cfg-wake-prefixes" data-path="access.wake_prefixes" data-default="" data-list="" type="text" placeholder="小助手, 助理">
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-prob-enabled" data-path="access.probability_reply.enabled" data-default="false" type="checkbox">
+                    <label for="cfg-prob-enabled">偶尔主动参与群聊</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-prob-value">主动接话概率（%）</label>
+                    <input id="cfg-prob-value" data-path="access.probability_reply.probability" data-default="15" type="number" required min="0" max="100" step="any">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-prob-cooldown">两次主动接话至少间隔（分钟）</label>
+                    <input id="cfg-prob-cooldown" data-path="access.probability_reply.cooldown" data-default="3m" required type="number" data-unit="60" step="any" min="0">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-prob-groups">主动接话的群（留空跟随回复范围）</label>
+                    <input id="cfg-prob-groups" data-path="access.probability_reply.allowed_groups" data-default="" data-list="" data-chat-picker="native-group" type="text" placeholder="12345@chatroom">
+                  </div>
+                </section>
+                <section id="group-3">
+                  <h2>聊天方式</h2>
+                  <div class="row field">
+                    <label for="cfg-debounce">连续收到消息后等待（秒）</label>
+                    <input id="cfg-debounce" data-path="pipeline.debounce_window" data-default="3s" required type="number" data-unit="1" step="any" min="0">
+                  </div>
+                  <fieldset class="group-context">
+                    <legend>群聊上下文</legend>
+                    <p>从最新消息往回看，达到任一上限就停。本轮提问和补充会完整保留。这里不会删除历史。需要时，Agent 可按权限再查本群记录。</p>
+                    <div class="row field">
+                      <label for="cfg-context-minutes">回看多久（分钟）</label>
+                      <input id="cfg-context-minutes" data-path="pipeline.group_context_minutes" data-default="30" required type="number" min="1" max="10080">
+                    </div>
+                    <div class="row field">
+                      <label for="cfg-context-limit">最多看几条</label>
+                      <input id="cfg-context-limit" data-path="pipeline.group_context_limit" data-default="30" required type="number" min="1" max="200">
+                    </div>
+                    <div class="row field">
+                      <label for="cfg-context-chars">总字数上限</label>
+                      <input id="cfg-context-chars" data-path="pipeline.group_context_max_chars" data-default="4000" required type="number" min="1" max="50000">
+                    </div>
+                  </fieldset>
+                  <div class="row field">
+                    <label for="cfg-max-bubbles">每次最多发几条（1 为整段发送）</label>
+                    <input id="cfg-max-bubbles" data-path="pipeline.max_bubbles" data-default="4" type="number" required min="1">
+                  </div>
+                  <label class="stack">发送速度<select id="speed">
+                    <option value="0.2,1">快速</option><option value="0.4,3.5">自然</option>
+                    <option value="1,5">慢一些</option><option value="" disabled>自定义</option>
+                  </select></label>
+                </section>
+                <section id="group-4">
+                  <h2>高级设置</h2>
+                  <div class="row field">
+                    <label for="cfg-review">空闲时整理记忆（分钟，0 关闭，至少 5）</label>
+                    <input id="cfg-review" data-path="pipeline.idle_review" data-default="30m" required type="number" data-unit="60" step="any" min="0">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-turn-timeout">单轮任务最长运行时间（分钟）</label>
+                    <input id="cfg-turn-timeout" data-path="runtime.turn_timeout" data-default="3m" required type="number" data-unit="60" step="any" min="1" max="60">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-send-confirm">发送结果确认等待（秒）</label>
+                    <input id="cfg-send-confirm" data-path="channels.native.send_confirm_timeout" data-default="20s" required type="number" data-unit="1" step="any" min="1" max="120">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-memory-dm">私聊攒多少轮整理一次记忆（一来一回算一轮）</label>
+                    <input id="cfg-memory-dm" data-path="pipeline.memory_dm_rounds" data-default="10" required type="number" min="1" max="1000">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-memory-group">群聊攒多少条消息整理一次记忆（每条有效消息算一轮）</label>
+                    <input id="cfg-memory-group" data-path="pipeline.memory_group_messages" data-default="50" required type="number" min="1" max="10000">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-long-threshold">超过多少字整段发送</label>
+                    <input id="cfg-long-threshold" data-path="pipeline.long_text_threshold" data-default="250" type="number" required min="1">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-delay-min">最短发送间隔（秒）</label>
+                    <input id="cfg-delay-min" data-path="pipeline.delay_min" data-default="400ms" required type="number" data-unit="1" step="any" min="0">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-delay-max">最长发送间隔（秒）</label>
+                    <input id="cfg-delay-max" data-path="pipeline.delay_max" data-default="3.5s" required type="number" data-unit="1" step="any" min="0">
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-strip-md" data-path="pipeline.strip_markdown" data-default="true" type="checkbox">
+                    <label for="cfg-strip-md">普通聊天剥离残留 Markdown 标记</label>
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-strip-period" data-path="pipeline.strip_trailing_period" data-default="false" type="checkbox">
+                    <label for="cfg-strip-period">清理气泡末尾中文句号</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-concurrency">同时处理的对话数</label>
+                    <input id="cfg-concurrency" data-path="runtime.global_concurrency" data-default="5" type="number" required min="1">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-idle-ttl">空闲多久后回收 AI 进程（分钟，0 = 不回收）</label>
+                    <input id="cfg-idle-ttl" data-path="runtime.idle_process_ttl" data-default="15m" required type="number" data-unit="60" step="any" min="0">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-public-rpm">普通聊天每分钟最多请求次数</label>
+                    <input id="cfg-public-rpm" data-path="security.public_rate_limit_per_min" data-default="12" type="number" required min="0">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-image-rph">普通聊天每小时最多生成图片数</label>
+                    <input id="cfg-image-rph" data-path="security.image_gen_rate_limit_per_hour" data-default="6" type="number" required min="0">
+                  </div>
+                </section>
+                <section id="group-5">
+                  <h2>模型与服务</h2>
+                  <div class="row field">
+                    <label for="cfg-agy-model-family">Antigravity 全局模型</label>
+                    <input type="hidden" id="cfg-agy-model" data-path="runtime.agy.default_model" data-default="">
+                    <div class="model-picker" id="default-model-picker">
+                      <select id="cfg-agy-model-family" class="model-family" aria-label="Antigravity 全局模型"></select>
+                      <select id="cfg-agy-model-effort" class="model-effort" aria-label="推理档位"></select>
+                    </div>
+                  </div>
+                  <button type="button" id="refresh-models">刷新可用模型</button>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-auto-quota" type="checkbox" data-path="runtime.agy.auto_quota" data-default="true" aria-describedby="quota-policy">
+                    <label for="cfg-auto-quota">自动额度熔断</label>
+                  </div>
+                  <p class="hint" id="quota-policy">5 小时或周额度用完时暂停对应模型池，重置后自动复查并恢复。关闭后仍显示额度，但不拦截调用。</p>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-usage" type="checkbox" data-path="usage.enabled" data-default="true">
+                    <label for="cfg-usage">保存 Token 用量统计</label>
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-usage-steps" type="checkbox" data-path="usage.step_details" data-default="true">
+                    <label for="cfg-usage-steps">从 agy 日志采集模型步骤</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-usage-days">调用明细保留天数</label>
+                    <input id="cfg-usage-days" type="number" min="1" max="3650" required data-path="usage.detail_retention_days" data-default="90">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-usage-step-days">步骤保留天数（不超过调用明细）</label>
+                    <input id="cfg-usage-step-days" type="number" min="1" max="3650" required data-path="usage.step_retention_days" data-default="30">
+                  </div>
+                  <p class="hint">缩短保留期会清理过期明细，每日汇总保留。</p>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
+                    <label for="cfg-tts-enabled">使用语音回复</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-base-url">TTS 服务地址</label>
+                    <input id="cfg-tts-base-url" type="url" data-path="peripherals.tts.base_url" data-default="https://api.fish.audio">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-api-key">TTS API Key（更换服务商须重填）</label>
+                    <input id="cfg-tts-api-key" type="password" data-path="peripherals.tts.api_key" data-default="" autocomplete="new-password">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-reference-id">TTS 默认音色 ID</label>
+                    <input id="cfg-tts-reference-id" type="text" data-path="peripherals.tts.reference_id" data-default="">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-model">TTS 模型 ID</label>
+                    <input id="cfg-tts-model" type="text" data-path="peripherals.tts.model" data-default="s3-pro">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-max-chars">单次合成字数上限</label>
+                    <input id="cfg-tts-max-chars" type="number" data-path="peripherals.tts.max_chars" data-default="100" required min="1">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-cooldown">同一聊天语音间隔（秒）</label>
+                    <input id="cfg-tts-cooldown" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.cooldown" data-default="60s" required>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-daily-limit">每日合成总上限</label>
+                    <input id="cfg-tts-daily-limit" type="number" data-path="peripherals.tts.daily_limit" data-default="30" required min="1">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-tts-timeout">合成超时（秒）</label>
+                    <input id="cfg-tts-timeout" type="number" data-unit="1" step="any" min="0" data-path="peripherals.tts.timeout" data-default="20s" required>
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-emb-enabled" data-path="peripherals.embedding.enabled" data-default="false" type="checkbox">
+                    <label for="cfg-emb-enabled">按意思查找记忆和表情</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-emb-url">Embedding 服务地址</label>
+                    <input id="cfg-emb-url" type="url" data-path="peripherals.embedding.base_url" data-default="https://dashscope.aliyuncs.com/compatible-mode/v1" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-emb-model">Embedding 模型 ID</label>
+                    <input id="cfg-emb-model" type="text" data-path="peripherals.embedding.model" data-default="text-embedding-v3" placeholder="text-embedding-v3">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-emb-key">Embedding API Key（更换服务商须重填）</label>
+                    <input id="cfg-emb-key" data-path="peripherals.embedding.api_key" data-default="" type="password" placeholder="已配置时可留空">
+                  </div>
+                </section>
+                <section id="group-6" hidden>
+                  <h2>通知中心</h2>
+                  <div class="row checkbox-inline">
+                    <label for="cfg-mail-enabled">Native 微信掉线邮件提醒</label>
+                    <input type="checkbox" id="cfg-mail-enabled" data-path="mail.enabled" data-default="false">
+                  </div>
+                  <div class="row row-stacked">
+                    <label id="mail-provider-label">邮件发送方式</label>
+                    <input type="hidden" id="cfg-mail-provider" data-path="mail.provider" data-default="smtp">
+                    <div class="mail-methods" role="radiogroup" aria-labelledby="mail-provider-label">
+                      <label><input type="radio" name="mail-method" value="smtp">SMTP</label>
+                      <label><input type="radio" name="mail-method" value="resend">Resend API</label>
+                    </div>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-host">SMTP 服务器</label>
+                    <input type="text" id="cfg-smtp-host" data-path="mail.smtp.host" data-default="" placeholder="smtp.example.com" autocomplete="off">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-encryption">SMTP 加密方式</label>
+                    <select id="cfg-smtp-encryption" data-path="mail.smtp.encryption" data-default="tls"><option value="tls">SSL/TLS（通常为 465）</option><option value="starttls">STARTTLS（通常为 587）</option></select>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-port">SMTP 端口</label>
+                    <input type="number" id="cfg-smtp-port" data-path="mail.smtp.port" data-default="465" required min="1" max="65535">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-username">SMTP 用户名</label>
+                    <input type="text" id="cfg-smtp-username" data-path="mail.smtp.username" data-default="" autocomplete="off">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-password">SMTP 密码或授权码</label>
+                    <input type="password" id="cfg-smtp-password" data-path="mail.smtp.password" data-default="" autocomplete="new-password" data-secret="smtp_password">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-smtp-from">SMTP 发件邮箱</label>
+                    <input type="email" id="cfg-smtp-from" data-path="mail.smtp.from" data-default="" placeholder="alerts@example.com">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-resend-key">Resend API Key</label>
+                    <input type="password" id="cfg-resend-key" data-path="mail.resend.api_key" data-default="" autocomplete="new-password">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-resend-from">Resend 发件邮箱</label>
+                    <input type="email" id="cfg-resend-from" data-path="mail.resend.from" data-default="" placeholder="alerts@example.com">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-mail-to">收件邮箱</label>
+                    <input type="text" id="cfg-mail-to" data-path="mail.recipients" data-default="" data-list placeholder="me@example.com">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-mail-url">控制台地址（可选）</label>
+                    <input type="url" id="cfg-mail-url" data-path="mail.console_url" data-default="" placeholder="https://wx.example.com">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-mail-wait">持续掉线多久后提醒（分钟）</label>
+                    <input type="number" id="cfg-mail-wait" data-path="mail.offline_minutes" data-default="3" required min="1" max="1440">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-mail-repeat">重复提醒间隔（分钟）</label>
+                    <input type="number" id="cfg-mail-repeat" data-path="mail.repeat_minutes" data-default="0" required min="0" max="10080">
+                  </div>
+                  <div class="row checkbox-inline">
+                    <label for="cfg-mail-recovery">恢复在线时发送邮件</label>
+                    <input type="checkbox" id="cfg-mail-recovery" data-path="mail.recovery" data-default="true">
+                  </div>
+                  <div class="actions">
+                    <button type="button" id="mail-test" disabled>发送测试邮件</button>
+                    <p id="mail-feedback" role="status"></p>
+                  </div>
+                </section>
+              </div>
             </div>
-          </div>
-          <div class="footer save">
-            <span id="changes" role="status">正在加载配置</span>
-            <button type="button" id="discard" disabled>放弃更改</button>
-            <button id="save" class="primary" disabled>保存更改</button>
-          </div>
-        </form>
+            <div class="footer save">
+              <span id="changes" role="status">正在加载配置</span>
+              <button type="button" id="discard" disabled>放弃更改</button>
+              <button id="save" class="primary" disabled>保存更改</button>
+            </div>
+          </form>
+        </div>
       </section>
     </main>
   </div>

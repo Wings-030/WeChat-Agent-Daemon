@@ -8,7 +8,10 @@
     document.documentElement.dataset.theme = theme.value === "system"
       ? (system.matches ? "dark" : "light") : theme.value;
   }
-  try { theme.value = localStorage.getItem("wxagd.theme") || "system"; } catch {}
+  try {
+    const saved = localStorage.getItem("wxagd.theme");
+    if ([...theme.options].some(option => option.value === saved)) theme.value = saved;
+  } catch {}
   theme.onchange = () => {
     applyTheme();
     try { localStorage.setItem("wxagd.theme", theme.value); } catch {}
@@ -806,6 +809,16 @@
   $("backup-create").onclick = () => snapshots("create");
   $("backup-refresh").onclick = () => snapshots("list");
   const menu=$("menu-toggle");
+  const preferences = document.querySelector(".preferences");
+  document.addEventListener("click", event => {
+    if (!preferences.contains(event.target)) preferences.open = false;
+  });
+  preferences.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      preferences.open = false;
+      preferences.querySelector("summary").focus();
+    }
+  });
   function setMenu(open) {
     menu.setAttribute("aria-expanded",String(open));
     if (open) document.querySelector("#main-nav .active").focus();
@@ -1622,9 +1635,14 @@
     if (access.group_mode === "disabled") access.group_scope = "disabled";
     if (access.group_mode === "probability") access.probability_reply.enabled = true;
     access.probability_reply.probability = Number((access.probability_reply.probability * 100).toPrecision(12));
-    $("saved-scope").textContent = tr("私聊 · ")+(access.dm_mode==="open"?tr("所有好友"):access.dm_mode==="disabled"?tr("仅管理员"):tr("管理员和 ")+(access.dm_whitelist||[]).length+tr(" 位好友"))+
-      tr("　群聊 · ")+(access.group_scope==="disabled"?(english ? "Off" : "关闭"):access.group_scope==="all"?tr("所有群"):tr("仅 ")+(access.group_whitelist||[]).length+tr(" 个指定群"))+
-      tr("　主动接话 · ")+(access.group_scope!=="disabled"&&access.probability_reply.enabled?tr("开启"):(english ? "Off" : "关闭"));
+    const groupsEnabled = access.group_scope !== "disabled";
+    const off = english ? "Off" : "关闭";
+    $("scope-direct").textContent = access.dm_mode === "open" ? tr("所有好友")
+      : access.dm_mode === "disabled" ? tr("仅管理员")
+      : tr("管理员和 ") + (access.dm_whitelist || []).length + tr(" 位好友");
+    $("scope-groups").textContent = !groupsEnabled ? off : access.group_scope === "all" ? tr("所有群")
+      : tr("仅 ") + (access.group_whitelist || []).length + tr(" 个指定群");
+    $("scope-auto").textContent = groupsEnabled && access.probability_reply.enabled ? tr("开启") : off;
     renderPresets(config.pipeline.presets);
     if ($("preset-editor").hidden) assign($("cfg-presets"),config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;

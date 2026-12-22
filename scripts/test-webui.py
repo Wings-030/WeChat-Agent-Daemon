@@ -10,6 +10,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 
+TABS = ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]
+
+
 def check_usage_controls(page):
     for left, right in [("#u-unit", "#u-shape"), ("#u-year", "#u-intensity")]:
         a, b = [page.locator(selector).bounding_box() for selector in (left, right)]
@@ -81,7 +84,8 @@ def exercise_language(browser, url, width, height):
     page.click("#login-form button")
     expect(loc("#usage-breakdown")).to_contain_text("Reused sessions")
     expect(loc("#health-alert")).to_contain_text("15% or less")
-    for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]:
+    assert loc("#main-nav .tab").evaluate_all("tabs => tabs.map(t => t.dataset.tab)") == TABS
+    for name in TABS:
         if loc("#menu-toggle").is_visible():
             page.click("#menu-toggle")
         page.click("[data-tab=" + name + "]")
@@ -101,6 +105,7 @@ def exercise_language(browser, url, width, height):
             expect(loc("#owner-pairs summary")).to_have_text("Identity details")
             expect(loc("#owner-pairs button")).to_have_text("Unlink identities")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    page.click(".preferences summary")
     loc(".tools .language").select_option("zh-CN")
     expect(loc("#refresh-quota")).to_have_text("立即刷新额度")
     expect(loc("#demo-mode")).to_be_visible()
@@ -162,10 +167,11 @@ def exercise(browser, url, width, height):
         expect(loc("#tab-" + name + " h1")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
 
-    for theme in ["light", "dark", "system"]:
+    for theme in ["glass", "light", "dark", "system"]:
+        page.click(".preferences summary")
         page.select_option("#theme", theme)
         expect(loc("html")).to_have_attribute("data-theme", "light" if theme == "system" else theme)
-        for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]:
+        for name in TABS:
             tab(name)
             if name == "usage":
                 expect(loc("#u-data")).to_be_visible()
