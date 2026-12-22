@@ -8,7 +8,10 @@
     document.documentElement.dataset.theme = theme.value === "system"
       ? (system.matches ? "dark" : "light") : theme.value;
   }
-  try { theme.value = localStorage.getItem("wxagd.theme") || "system"; } catch {}
+  try {
+    const saved = localStorage.getItem("wxagd.theme");
+    if ([...theme.options].some(option => option.value === saved)) theme.value = saved;
+  } catch {}
   theme.onchange = () => {
     applyTheme();
     try { localStorage.setItem("wxagd.theme", theme.value); } catch {}

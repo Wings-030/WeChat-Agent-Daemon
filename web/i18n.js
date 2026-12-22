@@ -39,6 +39,7 @@ window.wxLocale = (() => {
     "数据与备份": "Data and Backups",
     "微信管理": "WeChat",
     "外观主题": "Theme",
+    "暮色湖景": "Twilight lake",
     "跟随系统": "System theme",
     "浅色模式": "Light mode",
     "深色模式": "Dark mode",
