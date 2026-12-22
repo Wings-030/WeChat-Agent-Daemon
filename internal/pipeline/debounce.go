@@ -14,6 +14,7 @@ import (
 // DebouncedItem captures one message within a coalesced sender window.
 type DebouncedItem struct {
 	Mention, FollowUp bool
+	ProbabilityHit    bool
 	HadQuote          bool
 	Kind              channel.MessageKind
 	Separate          bool

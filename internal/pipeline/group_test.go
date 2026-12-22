@@ -253,6 +253,47 @@ func TestPatWake(t *testing.T) {
 	}
 }
 
+func TestGroupProbabilityTurnNotes(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "a"
+	cfg.Pipeline.DebounceWindow = config.Duration(80 * time.Millisecond)
+	cfg.Access.ProbabilityReply = config.ProbabilityReplyConfig{Enabled: true, Probability: 1}
+	reg := channel.NewRegistry()
+	reg.Register(&stubChannel{name: "native"})
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Channels: reg, Runtime: rt})
+	defer e.Close()
+	send := func(id string, mention bool) {
+		e.HandleEvent(ctx, channel.InboundEvent{
+			Type: channel.EventMessage, Channel: "native", AccountID: "a", ChatID: "g@chatroom",
+			IsGroup: true, SenderID: "peer", Kind: channel.KindText, EventID: id, MessageID: id,
+			Text: id, MentionsSelf: mention, OccurredAt: time.Now(),
+		})
+	}
+	send("first", false)
+	send("second", false)
+	for deadline := time.Now().Add(2 * time.Second); len(rt.Turns()) < 1 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	send("random", false)
+	send("mention", true)
+	for deadline := time.Now().Add(2 * time.Second); len(rt.Turns()) < 2 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	turns := rt.Turns()
+	const note = "You were randomly selected to join this group conversation."
+	if len(turns) != 2 || strings.Count(turns[0].TurnNotes, note) != 1 || strings.Contains(turns[1].TurnNotes, note) {
+		t.Fatalf("unexpected probability notes: %+v", turns)
+	}
+}
+
 func TestGroupPatTurn(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, ":memory:")

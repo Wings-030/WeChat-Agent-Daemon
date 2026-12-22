@@ -341,6 +341,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
 	if patTurn {
 		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("pat"))
+	} else if batch.IsGroup && !slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return !it.ProbabilityHit }) {
+		// An explicit wake in the same batch takes precedence over random participation.
+		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("group_probability"))
 	}
 	res, err := e.rt.RunTurn(ctx, spec, input, nil)
 	if err != nil {

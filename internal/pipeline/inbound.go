@@ -249,6 +249,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 	if admin && ev.IsGroup {
 		meta.passive = !ev.MentionsSelf && trig.Reason != "group_prefix"
 	}
+	item.ProbabilityHit = trig.Reason == "group_probability"
 	item.Text = trig.CleanText
 	enqueue()
 }
