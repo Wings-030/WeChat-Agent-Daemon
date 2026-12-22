@@ -11,6 +11,7 @@ import (
 // GraphNode represents a person hub, topic cluster, or atomic memory in the
 // memory constellation view.
 type GraphNode struct {
+	IsOwner    bool     `json:"isOwner,omitempty"`
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"` // person | topic | memory
 	Label      string   `json:"label"`
@@ -55,7 +56,8 @@ type GraphPayload struct {
 // Graph builds a full-visibility memory constellation for the authenticated
 // single-admin WebUI console (global L0, social L1, group L2, contact DM L3,
 // and owner private L4). Runtime chat-time recall remains strictly isolated per audience.
-func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
+func (s *Store) Graph(ctx context.Context, pair OwnerPair) (GraphPayload, error) {
+	owner := pair.Shared
 	out := GraphPayload{
 		Nodes: []GraphNode{},
 		Edges: []GraphEdge{},
@@ -74,36 +76,11 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 		return GraphPayload{}, err
 	}
 
-	personAliases := make(map[string][]string)
-	aliasRows, err := tx.QueryContext(ctx, `SELECT person, alias FROM identities WHERE person<>'' AND alias<>'' ORDER BY seen DESC, alias`)
+	personAliases, err := pair.aliases(ctx, tx)
 	if err != nil {
 		return GraphPayload{}, err
 	}
-	for aliasRows.Next() {
-		var p, alias string
-		if err = aliasRows.Scan(&p, &alias); err != nil {
-			aliasRows.Close()
-			return GraphPayload{}, err
-		}
-		dup := false
-		for _, existing := range personAliases[p] {
-			if existing == alias {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			personAliases[p] = append(personAliases[p], alias)
-		}
-	}
-	aliasRows.Close()
-	if err = aliasRows.Err(); err != nil {
-		return GraphPayload{}, err
-	}
-	if owner != "" {
-		out.Aliases = personAliases[owner]
-	}
-
+	out.Aliases = personAliases[owner]
 	personLabel := func(personID string) string {
 		if list := personAliases[personID]; len(list) > 0 {
 			return list[0]
@@ -147,6 +124,9 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 			rows.Close()
 			return GraphPayload{}, err
 		}
+		n.Person = pair.Resolve(n.Person)
+		n.Other = pair.Resolve(n.Other)
+		n.IsOwner = owner != "" && n.Person == owner
 		n.Kind = "memory"
 		n.Label = shortMemoryLabel(n.Content, 18)
 		if n.Person != "" {
@@ -299,7 +279,9 @@ func (s *Store) Graph(ctx context.Context, owner string) (GraphPayload, error) {
 				addEdge(n.ID, n.Previous, "evolved", "更正自旧版本", 0.9)
 			}
 		}
-		if n.Other != "" {
+		if n.Other != "" && n.Other == owner {
+			addEdge(n.ID, ownerNodeID, "belongs", "关联人物", 0.85)
+		} else if n.Other != "" {
 			otherID := "person:other:" + n.Other
 			if !hubSeen[otherID] {
 				hubSeen[otherID] = true

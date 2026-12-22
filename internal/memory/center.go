@@ -8,6 +8,7 @@ import (
 )
 
 type CenterEntry struct {
+	IsOwner                                                                       bool
 	ID, Content, Kind, Previous, Window, Source, Other, Person, PersonName, Scope string
 	Level                                                                         int
 	Created, Expires                                                              int64
@@ -23,7 +24,8 @@ type Center struct {
 // Inspect returns all memories visible to the authenticated single-admin WebUI
 // console (global, owner private, contact DMs, and groups) while keeping
 // runtime chat-time recall strictly isolated per audience.
-func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (Center, error) {
+func (s *Store) Inspect(ctx context.Context, pair OwnerPair, query string, offset int) (Center, error) {
+	owner := pair.Shared
 	result := Center{Bound: owner != ""}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -36,47 +38,24 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM pending_reset").Scan(&result.PendingResets); err != nil {
 		return Center{}, err
 	}
-	aliasMap := make(map[string]string)
-	allAliasRows, err := tx.QueryContext(ctx, `SELECT person, alias FROM identities WHERE person<>'' AND alias<>'' ORDER BY seen DESC, alias`)
+	aliases, err := pair.aliases(ctx, tx)
 	if err != nil {
 		return Center{}, err
 	}
-	for allAliasRows.Next() {
-		var p, a string
-		if err = allAliasRows.Scan(&p, &a); err != nil {
-			allAliasRows.Close()
-			return Center{}, err
-		}
-		if _, ok := aliasMap[p]; !ok {
-			aliasMap[p] = a
+	result.Aliases = aliases[owner]
+	matchOwner := false
+	for _, alias := range result.Aliases {
+		if strings.Contains(strings.ToLower(alias), strings.ToLower(query)) {
+			matchOwner = true
+			break
 		}
 	}
-	allAliasRows.Close()
-	if err = allAliasRows.Err(); err != nil {
-		return Center{}, err
-	}
-
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT alias FROM identities WHERE person=? AND person<>'' AND alias<>'' ORDER BY alias LIMIT 30`, owner)
-	if err != nil {
-		return Center{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var alias string
-		if err = rows.Scan(&alias); err != nil {
-			return Center{}, err
-		}
-		result.Aliases = append(result.Aliases, alias)
-	}
-	if err = rows.Err(); err != nil {
-		return Center{}, err
-	}
-	rows, err = tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.scope,m.created_at_ms,
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.content,m.category,m.scope,m.created_at_ms,
  coalesce(e.previous,''),coalesce(e.window,''),coalesce(e.source_id,''),coalesce(e.other,''),coalesce(e.person,''),
  coalesce(e.level,0),coalesce(e.expires,0),coalesce(e.pinned,0),EXISTS(SELECT 1 FROM disputes d WHERE d.memory_id=m.id)
  FROM memories m LEFT JOIN evidence_primary e ON e.memory_id=m.id
- WHERE (?='' OR instr(lower(m.content),lower(?))>0 OR instr(lower(coalesce(e.person,'')),lower(?))>0 OR EXISTS(SELECT 1 FROM identities i WHERE i.person=e.person AND instr(lower(i.alias),lower(?))>0))
- ORDER BY m.created_at_ms DESC,m.id LIMIT 31 OFFSET ?`, query, query, query, query, offset)
+ WHERE (?='' OR (? AND e.person IN (?,?,?)) OR instr(lower(m.content),lower(?))>0 OR instr(lower(coalesce(e.person,'')),lower(?))>0 OR EXISTS(SELECT 1 FROM identities i WHERE i.person=e.person AND instr(lower(i.alias),lower(?))>0))
+ ORDER BY m.created_at_ms DESC,m.id LIMIT 31 OFFSET ?`, query, matchOwner, owner, pair.endpoints[0], pair.endpoints[1], query, query, query, offset)
 	if err != nil {
 		return Center{}, err
 	}
@@ -86,8 +65,10 @@ func (s *Store) Inspect(ctx context.Context, owner, query string, offset int) (C
 		if err = rows.Scan(&e.ID, &e.Content, &e.Kind, &e.Scope, &e.Created, &e.Previous, &e.Window, &e.Source, &e.Other, &e.Person, &e.Level, &e.Expires, &e.Pinned, &e.Disputed); err != nil {
 			return Center{}, err
 		}
-		if e.Person != "" {
-			e.PersonName = aliasMap[e.Person]
+		display := pair.Resolve(e.Person)
+		e.IsOwner = owner != "" && display == owner
+		if names := aliases[display]; len(names) > 0 {
+			e.PersonName = names[0]
 		}
 		if len(result.Entries) == 30 {
 			result.More = true
@@ -108,7 +89,8 @@ type CenterChange struct {
 }
 
 // ChangePrivate never grants global or group write privileges to the console.
-func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange) error {
+func (s *Store) ChangePrivate(ctx context.Context, pair OwnerPair, c CenterChange) error {
+	owner := pair.Shared
 	action := c.Action
 	switch action {
 	case "create", "correct", "forget", "share", "restrict":
@@ -131,6 +113,7 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 			actor = "webui-admin"
 		}
 		access := AccessContext{
+			linked:      (Audience{Pair: pair, Person: owner, Window: "webui", Admin: true}).Access().linked,
 			window:      "webui",
 			person:      owner,
 			admin:       true,
@@ -147,9 +130,14 @@ func (s *Store) ChangePrivate(ctx context.Context, owner string, c CenterChange)
 	if err != nil {
 		return err
 	}
-	a := Audience{Person: owner, Window: "webui:" + key(owner), Source: source, Admin: true, Text: strings.TrimSpace(c.Content)}
+	a := Audience{Pair: pair, Person: owner, Window: "webui:" + key(owner), Source: source, Admin: true, Text: strings.TrimSpace(c.Content)}
 	if action == "share" || action == "restrict" {
-		return s.changeAudience(ctx, a, c)
+		origin, err := s.chainAudience(ctx, a, c.ID)
+		if err != nil {
+			return err
+		}
+		origin.Window = "webui:" + key(origin.Person)
+		return s.changeAudience(ctx, origin, c)
 	}
 	level, err := a.Level(a.Text)
 	if err != nil || level != 4 || a.Text == "" || c.Confirm != "" {

@@ -605,7 +605,8 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	}
 
 	// 6. Seed Memory Center (identities, global facts, owner private facts, version chains, pinned, expiring, shareable L1).
-	owner := pipeline.VerifiedOwner(cfg)
+	pair := pipeline.VerifiedPair(cfg)
+	owner := pair.Shared
 	nativeID := memory.Identity{Channel: "native", Account: previewNativeAccount, User: previewNativeOwner}
 	ocID := memory.Identity{Channel: "weixinoc", Account: previewOCBot, User: previewOCOwner}
 	for _, obs := range []struct {
@@ -661,20 +662,20 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 		{Action: "create", Content: "桌游小分队最常开的是《勃艮第城堡》和《方舟动物园》四人局。"},
 	}
 	for _, ch := range seedPrivate {
-		if err := env.Memory.ChangePrivate(ctx, owner, ch); err != nil {
+		if err := env.Memory.ChangePrivate(ctx, pair, ch); err != nil {
 			return err
 		}
 	}
 
 	// Inspect to get IDs for correction and sharing.
-	center, err := env.Memory.Inspect(ctx, owner, "", 0)
+	center, err := env.Memory.Inspect(ctx, pair, "", 0)
 	if err != nil {
 		return err
 	}
 	for _, entry := range center.Entries {
 		switch entry.Content {
 		case "平时喝拿铁偏爱标准糖和全脂奶。":
-			if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
+			if err := env.Memory.ChangePrivate(ctx, pair, memory.CenterChange{
 				Action:  "correct",
 				ID:      entry.ID,
 				Content: "现在控糖了，点咖啡只喝无糖冰美式或无糖燕麦拿铁。",
@@ -682,7 +683,7 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 				return err
 			}
 		case "我喜欢打羽毛球和桌游", "我喜欢德式策略桌游":
-			if err := env.Memory.ChangePrivate(ctx, owner, memory.CenterChange{
+			if err := env.Memory.ChangePrivate(ctx, pair, memory.CenterChange{
 				Action:  "share",
 				ID:      entry.ID,
 				Confirm: entry.ID,

@@ -38,7 +38,7 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 500, "读取整理进度失败")
 		return
 	}
-	center, err := s.memory.Inspect(r.Context(), pipeline.VerifiedOwner(cfg), strings.TrimSpace(req.Query), req.Offset)
+	center, err := s.memory.Inspect(r.Context(), pipeline.VerifiedPair(cfg), strings.TrimSpace(req.Query), req.Offset)
 	if err != nil || cfg != s.cfgMgr.Get() {
 		writeJSONError(w, 503, "记忆查询失败，请刷新")
 		return
@@ -69,7 +69,7 @@ func (s *Server) handleMemoryGraph(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 500, "读取整理进度失败")
 		return
 	}
-	graph, err := s.memory.Graph(r.Context(), pipeline.VerifiedOwner(cfg))
+	graph, err := s.memory.Graph(r.Context(), pipeline.VerifiedPair(cfg))
 	if err != nil || cfg != s.cfgMgr.Get() {
 		writeJSONError(w, 503, "记忆星图加载失败，请刷新")
 		return
@@ -94,7 +94,9 @@ func (s *Server) handleMemoryChange(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 400, "无效的操作")
 		return
 	}
-	err := s.memory.ChangePrivate(r.Context(), pipeline.VerifiedOwner(s.cfgMgr.Get()), change)
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	err := s.memory.ChangePrivate(r.Context(), pipeline.VerifiedPair(s.cfgMgr.Get()), change)
 	if errors.Is(err, memory.ErrPendingConfirmation) {
 		writeJSONError(w, 409, "与已有偏好冲突，已暂停召回。请核实并更正原记录。")
 		return
