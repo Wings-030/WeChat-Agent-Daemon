@@ -707,3 +707,85 @@ aside { display: flex; align-items: center; justify-content: space-between; gap:
   .notices { gap: 5px; }
   .notices #password-notice { margin-left: 0; justify-content: start; }
 }
+
+/* Keep the panel grid independent of API response sizes and theme effects. */
+.surface {
+  min-width: 0;
+  padding: 20px 26px;
+  border-radius: 25px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow-wrap: anywhere;
+}
+.surface > :is(.ops-toolbar, .compose, .settings, .memory-summary):first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.surface > .footer:last-child { padding-bottom: 0; }
+.dashboard { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 18px; }
+.dashboard .section-title { padding: 0 0 14px; align-items: center; border-color: var(--line); }
+.dashboard h2 { font-size: 18px; }
+.dashboard small { font-size: 13px; line-height: 1.65; font-family: inherit; letter-spacing: 0; text-transform: none; }
+.dashboard button { padding: 7px 13px; min-height: 36px; font-size: 13px; }
+.connections, .usage { grid-column: 1 / -1; }
+.connections { padding-bottom: 0; }
+.connections .channel { padding: 15px 0; gap: 15px; }
+.connections .channel:last-child { border: 0; }
+.connections .actions { justify-content: flex-end; }
+.connections h3 { font-size: 15px; }
+.connections .channel > div:first-child { position: relative; padding-left: 56px; }
+.connections .channel > div:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  box-shadow: inset 0 1px 1px var(--line);
+}
+.connections .channel > div:first-child::after {
+  content: "•••";
+  position: absolute;
+  left: 10px;
+  top: 11px;
+  border: 1.5px solid;
+  border-radius: 10px 10px 10px 2px;
+  width: 20px;
+  font: 11px/16px sans-serif;
+  text-align: center;
+}
+.connections .channel:last-child > div:first-child::before { background: #a592ff50; }
+.connections .channel > div:first-child { min-height: 44px; }
+#connected { color: var(--ok); }
+#ai-health { margin: 13px 0; }
+.service .runtime { grid-template-columns: 1fr 1.5fr; padding: 12px 0 0; }
+.scope-list { margin-bottom: 16px; }
+.scope-list > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.scope-list dd { font-size: 14px; font-weight: 600; font-family: inherit; text-align: right; }
+.usage details { margin-top: 18px; }
+.usage summary { cursor: pointer; margin-bottom: 14px; }
+.usage .quota-row { padding-block: 14px; }
+#task-dialog { padding: 24px; width: min(460px, 96%); }
+#task-dialog .section-title { padding-top: 0; }
+#task-form { gap: 15px; }
+.task-item .actions { flex-wrap: wrap; }
+.task-item h3 { margin-block: 6px; }
+.task-item button { font-size: 13px; padding-inline: 12px; }
+@media (max-width: 1050px) {
+  .connections .actions { justify-content: start; }
+}
+@media (max-width: 800px) {
+  .surface { padding: 17px; border-radius: 20px; }
+  .dashboard { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .service .runtime, .connections .channel { grid-template-columns: minmax(0, 1fr); }
+  .connections { padding-bottom: 0; }
+  .connections .channel { gap: 9px; }
+  .dashboard button { min-height: 40px; }
+  .connections .actions { gap: 6px; }
+  .connections .actions button { padding-inline: 10px; }
+  .channel p { font-size: 12px; }
+  .quota-row h3 { font-size: 14px; }
+  .quota-row { gap: 10px; font-size: 12px; }
+  .quota-row b { font-size: 12px; }
+  .service .runtime div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
+}

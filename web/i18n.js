@@ -412,6 +412,7 @@ window.wxLocale = (() => {
     "等待采样或查询不可用": "Waiting for data or unavailable",
     "私聊": "Direct chats",
     "群聊": "Groups",
+    "主动接话": "Spontaneous replies",
     "草稿": "Draft",
     "记忆学习": "Memory learning",
     "表情分析": "Sticker analysis",

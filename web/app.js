@@ -1627,9 +1627,14 @@
     if (access.group_mode === "disabled") access.group_scope = "disabled";
     if (access.group_mode === "probability") access.probability_reply.enabled = true;
     access.probability_reply.probability = Number((access.probability_reply.probability * 100).toPrecision(12));
-    $("saved-scope").textContent = tr("私聊 · ")+(access.dm_mode==="open"?tr("所有好友"):access.dm_mode==="disabled"?tr("仅管理员"):tr("管理员和 ")+(access.dm_whitelist||[]).length+tr(" 位好友"))+
-      tr("　群聊 · ")+(access.group_scope==="disabled"?(english ? "Off" : "关闭"):access.group_scope==="all"?tr("所有群"):tr("仅 ")+(access.group_whitelist||[]).length+tr(" 个指定群"))+
-      tr("　主动接话 · ")+(access.group_scope!=="disabled"&&access.probability_reply.enabled?tr("开启"):(english ? "Off" : "关闭"));
+    const groupsEnabled = access.group_scope !== "disabled";
+    const off = english ? "Off" : "关闭";
+    $("scope-direct").textContent = access.dm_mode === "open" ? tr("所有好友")
+      : access.dm_mode === "disabled" ? tr("仅管理员")
+      : tr("管理员和 ") + (access.dm_whitelist || []).length + tr(" 位好友");
+    $("scope-groups").textContent = !groupsEnabled ? off : access.group_scope === "all" ? tr("所有群")
+      : tr("仅 ") + (access.group_whitelist || []).length + tr(" 个指定群");
+    $("scope-auto").textContent = groupsEnabled && access.probability_reply.enabled ? tr("开启") : off;
     renderPresets(config.pipeline.presets);
     if ($("preset-editor").hidden) assign($("cfg-presets"),config.pipeline.presets);
     const ids = config.admins?.weixinoc_ids;

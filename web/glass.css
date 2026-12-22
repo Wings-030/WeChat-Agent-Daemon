@@ -104,3 +104,26 @@
   [data-theme="glass"] .bar { margin-bottom: 40px; }
   [data-theme="glass"] .bar small { order: 1; width: 100%; }
 }
+
+/* Keep fixed-position graph controls out of the blur's containing block. */
+[data-theme="glass"] #tab-memory .surface {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: #122050dd;
+}
+[data-theme="glass"] .quota-hold {
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 1px solid #ffc2b963;
+  background: #ff9e8929;
+}
+[data-theme="glass"] .quota-hold p { color: #ffe2cf; }
+[data-theme="glass"] .quota-row progress { accent-color: var(--ok); }
+[data-theme="glass"] .quota-row .low progress { accent-color: var(--danger); }
+[data-theme="glass"] .footer:not(.save) { background: transparent; }
+[data-theme="glass"] .save { background: #202f60; padding-inline: 12px; border-radius: 16px; }
+[data-theme="glass"] .task-item summary,
+[data-theme="glass"] .usage summary { color: var(--accent); }
+[data-theme="glass"] .task-item:focus-within { background: #bedaff12; }
+[data-theme="glass"] .surface > .section-title button { color: var(--accent); }
+[data-theme="glass"] :is(.channel, .task-item) button:hover:enabled { background: var(--wash); }
