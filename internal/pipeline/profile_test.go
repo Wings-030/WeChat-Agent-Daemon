@@ -29,11 +29,16 @@ func TestAdminProfileContextOnlyForAdministrators(t *testing.T) {
 
 func TestReversibleOwnerRecall(t *testing.T) {
 	ctx := t.Context()
-	s, err := memory.Open(ctx, ":memory:", memory.Options{})
+	path := t.TempDir() + "/memory.db"
+	s, err := memory.Open(ctx, path, memory.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
 	cfg := config.Default()
 	cfg.Channels.Native.AccountID = "n"
 	cfg.Channels.WeixinOC.BotID = "o"
@@ -67,6 +72,13 @@ func TestReversibleOwnerRecall(t *testing.T) {
 	check(native(), 3)
 	check(oc(), 3)
 	put(oc(), "new")
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = memory.Open(ctx, path, memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	check(native(), 4)
 	check(audience(cfg, "native", "n", "g@chatroom", "alice", true, true), 0)
 	check(audience(cfg, "native", "n", "other", "other", false, true), 0)
@@ -75,6 +87,12 @@ func TestReversibleOwnerRecall(t *testing.T) {
 	check(oc(), 1)
 	cfg.Admins.MemoryOwner = pair
 	check(oc(), 4)
+	// Replacing the Native endpoint cannot inherit either the old endpoint or the former pair.
+	cfg.Admins.MemoryOwner[1] = "other"
+	check(oc(), 1)
+	check(native(), 2)
+	check(audience(cfg, "native", "n", "other", "other", false, true), 1)
+	cfg.Admins.MemoryOwner = pair
 	cfg.Admins.WeixinOCIDs = nil
 	check(native(), 2)
 	cfg.Admins.WeixinOCIDs = []string{"bob"}
