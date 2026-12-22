@@ -79,7 +79,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `internal/runtime/` — model execution contracts
 
 - `runtime.go` defines session, turn and adapter types. `monitor.go` describes model, usage and quota reporting. `policy.go` evaluates host tools and records decisions.
-- `permissions.go` checks sender identity, Native administrator eligibility and task owner access for the pipeline, MCP and console.
+- `permissions.go` defines the per-input `TurnPermissions` value shared by batches, runtime sessions, MCP and host policy. It checks sender identity, Native administrator eligibility and task owner access. Keep live revocation checks at the point of use.
 - `prompt.go` selects history rows and delegates turn formatting to `internal/prompt/`. `reparse_windows.go` and `reparse_other.go` provide platform-specific path checks.
 - `internal/runtime/claude/` and `internal/runtime/codex/` contain only placeholders. Neither implements an active runtime.
 

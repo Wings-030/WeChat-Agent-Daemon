@@ -78,3 +78,19 @@ func TestScheduleAllowedForCurrentOwner(t *testing.T) {
 		t.Fatal("revoked owner still allowed")
 	}
 }
+
+func TestProactivePermissions(t *testing.T) {
+	for _, channel := range []string{"native", "weixinoc"} {
+		for _, tc := range []struct{ targetAdmin, draft, wantAdmin bool }{
+			{true, false, true},
+			{false, false, false},
+			{true, true, false},
+			{false, true, false},
+		} {
+			p := ProactivePermissions(channel, tc.targetAdmin, tc.draft)
+			if p.Channel != channel || p.SenderID != "webui_admin" || p.Admin != tc.wantAdmin || p.DraftOnly != tc.draft || p.IsNativeAdmin() {
+				t.Errorf("targetAdmin=%v draft=%v: %+v", tc.targetAdmin, tc.draft, p)
+			}
+		}
+	}
+}

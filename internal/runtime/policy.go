@@ -20,10 +20,8 @@ type AuditRecorder interface {
 
 // PermissionRequest describes a tool invocation awaiting host policy evaluation.
 type PermissionRequest struct {
-	Channel         string
+	TurnPermissions
 	ChatID          string
-	SenderID        string
-	Admin           bool
 	Engine          string
 	ToolName        string
 	ToolKind        string

@@ -38,16 +38,35 @@ func IsAdmin(admins config.AdminsConfig, channel, senderID string, isGroup bool)
 	return false
 }
 
-// NativeAdminTurn uses the verified speaker, never the destination or a prior speaker.
-func NativeAdminTurn(channel, sender string, admin, draft bool) bool {
-	return channel == "native" && admin && !draft && sender != "" && sender != "webui_admin" && !strings.HasSuffix(sender, "@chatroom")
+// TurnPermissions travels by value with a single input. Admin records the
+// effective privilege of this turn. Live revocation still uses SessionSpec.Valid.
+type TurnPermissions struct {
+	Channel   string
+	SenderID  string
+	Admin     bool
+	DraftOnly bool
+}
+
+const webUISender = "webui_admin"
+
+// ProactivePermissions uses the destination's privileges for agent actions.
+// Drafts keep their audience for reads but never run as administrators.
+func ProactivePermissions(channel string, targetAdmin, draft bool) TurnPermissions {
+	return TurnPermissions{Channel: channel, SenderID: webUISender, Admin: targetAdmin && !draft, DraftOnly: draft}
+}
+
+// IsNativeAdmin identifies an actual Native administrator speaking this turn.
+// Automated turns can have Admin privileges without an administrator speaker.
+func (p TurnPermissions) IsNativeAdmin() bool {
+	return p.Channel == "native" && p.Admin && !p.DraftOnly &&
+		p.SenderID != "" && p.SenderID != webUISender && !strings.HasSuffix(p.SenderID, "@chatroom")
 }
 
 // ScheduleAllowed decides whether a task target is authorized by its current
 // owner. The configured administrator may schedule any chat on the native
 // channel; everyone else is limited to their own conversation.
 func ScheduleAllowed(c *config.Config, t scheduler.Target) bool {
-	if t.Owner == "" || t.Chat == "" || t.Account == "" || t.Owner == "webui_admin" {
+	if t.Owner == "" || t.Chat == "" || t.Account == "" || t.Owner == webUISender {
 		return false
 	}
 	admin := IsAdmin(c.Admins, t.Channel, t.Owner, false)

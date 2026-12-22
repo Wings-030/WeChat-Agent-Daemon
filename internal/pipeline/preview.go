@@ -43,10 +43,14 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	if err != nil {
 		return out, denied
 	}
-	spec := runtime.SessionSpec{Channel: ch, ChatID: chat, Audience: &aud, SenderID: "webui_admin", Admin: admin, PreviewTools: func(name string) { out.Tools = append(out.Tools, name) }}
+	spec := runtime.SessionSpec{
+		TurnPermissions: runtime.ProactivePermissions(ch, admin, r.Mode == "draft"),
+		ChatID:          chat,
+		Audience:        &aud,
+		PreviewTools:    func(name string) { out.Tools = append(out.Tools, name) },
+	}
 	hooks := mcp.TurnHooks{}
-	if r.Mode == "draft" {
-		spec.DraftOnly, spec.Admin = true, false
+	if spec.DraftOnly {
 		out.System = draftSystem(cfg)
 	} else {
 		out.System = e.chatSystem(cfg, ch, admin)

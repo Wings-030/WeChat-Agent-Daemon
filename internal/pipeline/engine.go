@@ -229,7 +229,6 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		e.finish(ctx, ids)
 		return
 	}
-	turnAdmin := batch.Admin
 	batch.admins = cfg.Admins
 	lines, images, audio := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
@@ -270,13 +269,11 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 
 	spec := runtime.SessionSpec{
+		TurnPermissions: batch.TurnPermissions,
 		Audience:        &aud,
-		Channel:         batch.Channel,
 		ChatID:          batch.ChatID,
-		SenderID:        batch.SenderID,
-		Admin:           turnAdmin,
 		ModelID:         model,
-		SystemPrompt:    e.chatSystem(cfg, batch.Channel, turnAdmin && !batch.IsGroup),
+		SystemPrompt:    e.chatSystem(cfg, batch.Channel, batch.Admin && !batch.IsGroup),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode, patTurn := groupReplyMode(cfg.Access, *batch)
@@ -289,7 +286,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 			}
 		}
 	}
-	if turnAdmin {
+	if batch.Admin {
 		hooks.Admin = e.adminTurn(cfg, *batch, valid)
 	}
 	spec.TraceID = rand.Text()[:12]
@@ -355,7 +352,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 
-	output, err := delivery.finish(ctx, res, cfg.Pipeline, turnAdmin)
+	output, err := delivery.finish(ctx, res, cfg.Pipeline, batch.Admin)
 	if err != nil {
 		e.store.RecordIncident(store.Incident{Feature: purpose, Model: spec.ModelID, Trace: spec.TraceID, Stage: "delivery", Category: "pipeline", Reason: store.ErrorClass(err), Source: "wxagd", Outcome: "unconfirmed", Stop: res.StopReason})
 		e.logger.Error("outbound delivery stopped", "channel", batch.Channel, "chat_id", batch.ChatID)

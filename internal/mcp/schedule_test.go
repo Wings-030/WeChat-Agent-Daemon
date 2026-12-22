@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
 	"wechat-agent-daemon/internal/store"
 )
@@ -21,12 +22,20 @@ func TestScheduleToolsScope(t *testing.T) {
 	c.Admins.NativeIDs = []string{"owner"}
 	s := NewServer(ServerOptions{State: db, Config: func() *config.Config { return c }})
 	// A non-admin group member cannot manage schedules.
-	member := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "u", Admin: false, Capabilities: DefaultP0Capabilities()}
+	member := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "u", Admin: false},
+		ChatID:          "g@chatroom",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	if s.isToolPermitted(member, "schedule_create") {
 		t.Fatal("non-admin group access")
 	}
 	// The administrator ID may target a group from the private chat.
-	admin := SessionBinding{Channel: "native", ChatID: "owner", SenderID: "owner", Admin: true, Capabilities: DefaultP0Capabilities()}
+	admin := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner", Admin: true},
+		ChatID:          "owner",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	if !s.isToolPermitted(admin, "schedule_create") {
 		t.Fatal("admin schedule tools missing")
 	}
@@ -39,7 +48,11 @@ func TestScheduleToolsScope(t *testing.T) {
 		t.Fatal(task)
 	}
 	// The administrator ID has the same schedule powers when speaking in a group.
-	adminGroup := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "owner", Admin: true, Capabilities: DefaultP0Capabilities()}
+	adminGroup := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner", Admin: true},
+		ChatID:          "g@chatroom",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	if !s.isToolPermitted(adminGroup, "schedule_list") {
 		t.Fatal("admin group should manage schedules")
 	}
@@ -64,7 +77,11 @@ func TestAdminScheduleAcrossEntrypoints(t *testing.T) {
 	c.Admins.NativeIDs = []string{"owner"}
 	c.Access.DMMode = "open"
 	s := NewServer(ServerOptions{State: db, Config: func() *config.Config { return c }})
-	b := SessionBinding{Channel: "native", ChatID: "owner", SenderID: "owner", Admin: true, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner", Admin: true},
+		ChatID:          "owner",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	args := map[string]any{"chat": "friend", "prompt": "运动", "cron": "0 19 * * 1,3,5"}
 	call := func(op string) any {
 		t.Helper()

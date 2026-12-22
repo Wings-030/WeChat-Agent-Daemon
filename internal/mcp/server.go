@@ -43,8 +43,8 @@ type TurnHooks struct {
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and the verified sender's live administrator status.
 type SessionBinding struct {
+	runtime.TurnPermissions
 	patSource       string
-	DraftOnly       bool
 	Hooks           TurnHooks
 	Audience        *memory.Audience
 	Lifetime        context.Context
@@ -52,10 +52,7 @@ type SessionBinding struct {
 	Valid           func() bool
 	OutputDir       func() string
 	Token           string
-	Channel         string
 	ChatID          string
-	SenderID        string
-	Admin           bool
 	MediaSandboxDir string
 	Capabilities    Capabilities
 }
@@ -184,10 +181,15 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 	var output atomic.Pointer[string]
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
-		DraftOnly: spec.DraftOnly, Hooks: hooks, Audience: spec.Audience,
-		Channel: spec.Channel, ChatID: spec.ChatID, SenderID: spec.SenderID, Admin: spec.Admin,
-		MediaSandboxDir: spec.MediaSandboxDir, Capabilities: caps, Valid: spec.Valid,
-		Lifetime: ctx, StartedAt: time.Now(),
+		TurnPermissions: spec.TurnPermissions,
+		Hooks:           hooks,
+		Audience:        spec.Audience,
+		ChatID:          spec.ChatID,
+		MediaSandboxDir: spec.MediaSandboxDir,
+		Capabilities:    caps,
+		Valid:           spec.Valid,
+		Lifetime:        ctx,
+		StartedAt:       time.Now(),
 		OutputDir: func() string {
 			if dir := output.Load(); dir != nil {
 				return *dir
@@ -570,19 +572,15 @@ func (s *Server) isToolPermitted(b SessionBinding, toolName string) bool {
 	return false
 }
 
-func (b SessionBinding) nativeAdmin() bool {
-	return runtime.NativeAdminTurn(b.Channel, b.SenderID, b.Admin, b.DraftOnly)
-}
-
 func (b SessionBinding) targetProps(props map[string]any) map[string]any {
-	if b.nativeAdmin() {
+	if b.IsNativeAdmin() {
 		props["chat_id"] = stringProp()
 	}
 	return props
 }
 
 func (s *Server) nativeTarget(b SessionBinding, args map[string]any) (string, error) {
-	if _, ok := args["chat_id"]; ok && (!b.nativeAdmin() || strings.TrimSpace(strArg(args, "chat_id")) == "") {
+	if _, ok := args["chat_id"]; ok && (!b.IsNativeAdmin() || strings.TrimSpace(strArg(args, "chat_id")) == "") {
 		return "", errors.New("invalid administrator target")
 	}
 	chat, _, err := s.resolveTargetChatID(b, args)
