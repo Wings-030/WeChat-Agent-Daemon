@@ -68,6 +68,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 type SessionSpec struct {
 	TurnPermissions
 	Purpose          string
+	Ephemeral        bool // Start fresh and discard after this turn without touching the chat session.
 	TraceID          string
 	PreviewTools     func(string)
 	Audience         *memory.Audience

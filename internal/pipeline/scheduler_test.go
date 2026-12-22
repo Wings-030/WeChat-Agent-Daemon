@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"strings"
 	"testing"
 	"time"
 	"wechat-agent-daemon/internal/channel"
@@ -24,7 +25,13 @@ func TestDispatchScheduled(t *testing.T) {
 	reg := channel.NewRegistry()
 	ch := &stubChannel{name: "native"}
 	reg.Register(ch)
-	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: &stubRuntime{}})
+	rt := &stubRuntime{replyFn: func(spec runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+		if spec.Ephemeral {
+			return "Backup completed", nil
+		}
+		return "Follow-up reply", nil
+	}}
+	e := NewEngine(Options{Config: func() *config.Config { return c }, Store: st, Channels: reg, Runtime: rt})
 	defer e.Close()
 	target := scheduler.Target{Channel: "native", Account: "acc", Chat: "alice", Owner: "alice"}
 	now := time.Now()
@@ -50,6 +57,23 @@ func TestDispatchScheduled(t *testing.T) {
 		if len(ch.Sent()) != 1 {
 			t.Fatal(ch.Sent())
 		}
+	}
+	// Only the confirmed report should reach the recipient's next private turn.
+	c.Admins.NativeIDs = []string{"alice"}
+	e.processBatch(ctx, DebouncedBatch{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "alice", Admin: true},
+		AccountID:       "acc", ChatID: "alice", Items: []DebouncedItem{{Text: "When?", Kind: channel.KindText}},
+	})
+	if len(rt.turns) != 2 {
+		t.Fatalf("expected one task and one follow-up, got %d turns", len(rt.turns))
+	}
+	in := rt.turns[1]
+	first, cursor := in.HistoryAfter(0)
+	if strings.Count(first, "Assistant: Backup completed") != 1 || !strings.Contains(first, "When?") || strings.Contains(first, "remind") {
+		t.Fatalf("unexpected follow-up context: %q", first)
+	}
+	if next, _ := in.HistoryAfter(cursor); strings.Contains(next, "Backup completed") {
+		t.Fatalf("duplicate report: %q", next)
 	}
 }
 
@@ -86,6 +110,9 @@ func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotAdmin bool
 			rt.replyFn = func(spec runtime.SessionSpec, _ runtime.PromptInput) (string, error) {
+				if !spec.Ephemeral || spec.Purpose != "scheduled" || spec.ChatID != tc.chat {
+					t.Errorf("unexpected scheduled session: ephemeral=%v purpose=%q chat=%q", spec.Ephemeral, spec.Purpose, spec.ChatID)
+				}
 				gotAdmin = spec.Admin
 				return "ok", nil
 			}
