@@ -453,6 +453,75 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 	}
 }
 
+func TestEphemeralTurnsPreserveChatSession(t *testing.T) {
+	ctx := t.Context()
+	cfg := newTestConfig(t.TempDir())
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: st, CommandFactory: fakeCommandFactory("normal", "")})
+	defer a.Close()
+	chat := runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "friend"}
+	run := func(spec runtime.SessionSpec) runtime.TurnResult {
+		t.Helper()
+		res, err := a.RunTurn(ctx, spec, runtime.PromptInput{Text: "hello"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := run(chat)
+	task := chat
+	task.Ephemeral = true
+	task.Purpose = "scheduled"
+	var output string
+	task.SetOutputDir = func(dir string) {
+		output = dir
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{first.SessionID: true}
+	for range 2 {
+		res := run(task)
+		if seen[res.SessionID] || !strings.Contains(res.Text, "turn=1 loaded=false") {
+			t.Fatalf("expected a fresh session: %+v", res)
+		}
+		seen[res.SessionID] = true
+		if _, err := os.Stat(output); filepath.Base(output) != res.SessionID || !os.IsNotExist(err) {
+			t.Fatalf("temporary output not cleaned: %q, %v", output, err)
+		}
+		if cs, err := st.GetChatSession(ctx, chat.Channel, chat.ChatID); err != nil || cs.AgentSessionID != first.SessionID {
+			t.Fatalf("chat mapping changed: %+v, %v", cs, err)
+		}
+	}
+	cancelled := task
+	cancelled.Purpose = "test-cancel"
+	cancelled.SetOutputDir = func(dir string) {
+		task.SetOutputDir(dir)
+		if err := a.CancelTurn(ctx, chat.Channel, chat.ChatID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.RunTurn(ctx, cancelled, runtime.PromptInput{Text: "cancel"}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected temporary turn cancellation, got %v", err)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("cancelled output not cleaned: %v", err)
+	}
+	if res := run(chat); res.SessionID != first.SessionID || !strings.Contains(res.Text, "turn=2 loaded=false") {
+		t.Fatalf("warm chat interrupted: %+v", res)
+	}
+	for _, row := range a.Monitor().Usage {
+		if row.Purpose == "scheduled" && row.Calls == 2 && row.Reused == 0 {
+			return
+		}
+	}
+	t.Fatalf("unexpected usage: %+v", a.Monitor().Usage)
+}
+
 func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
