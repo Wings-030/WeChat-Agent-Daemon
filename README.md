@@ -97,6 +97,12 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and sign in with `admin` / `
 
 For administrator-only private messages, you can also use **Weixin OC**. Scan its separate QR code to link the administrator and enable the channel. Skip this if you only use Native.
 
+## Link your Native and OC memories
+
+After sending a direct message from each administrator account, pause automatic replies and open **Memory Center**. Expand **Identity details** to verify the accounts, then link them and resume replies. Existing verified pairs work after updating without relinking.
+
+Both direct chats can recall earlier personal memories. New facts belong to the pair. Corrections follow the original fact. Unlinking restores separate access and suspends shared facts until the same pair is linked again. Linking and unlinking clear related session context and pending learning samples. Group chats still exclude private memories.
+
 ## Chat commands
 
 Native checks the speaker’s WeChat ID on every turn. Administrators can target another chat from a DM or an allowed group. Specify the recipient for pats, voice, videos, albums, contact cards, shared links, group notes, stickers and group history. The destination’s sticker settings and voice limits apply.
