@@ -64,7 +64,8 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 | Files | Responsibility |
 | --- | --- |
-| `engine.go`, `access.go`, `acl.go` | Engine lifecycle, inbound messages and batch execution, channel bindings and revocation, admission and rate checks respectively. |
+| `engine.go`, `access.go`, `acl.go` | Engine lifecycle and batch execution, channel bindings and revocation, admission and rate checks respectively. |
+| `inbound.go` | Handle inbound events, local command routing, admission checkpoints and receipt transitions. |
 | `proactive.go` | Manual and scheduled turns, draft generation and one-use confirmation tickets. |
 | `debounce.go`, `queue.go`, `limits.go` | Batch related events and handle recalls, serialize work per chat and bound concurrent turns across chats. |
 | `commands.go`, `admin.go` | Parse and execute local commands, deliver control replies or bind administrator actions to the current turn. |
