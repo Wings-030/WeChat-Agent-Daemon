@@ -3,10 +3,8 @@ package mcp
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
-	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
@@ -34,29 +32,6 @@ func scheduleTools() []toolDefinition {
 	return tools
 }
 
-// ScheduleAllowed decides whether a task target is authorized by its current
-// owner. The configured administrator may schedule any chat on the native
-// channel; everyone else is limited to their own conversation.
-func ScheduleAllowed(c *config.Config, t scheduler.Target) bool {
-	if t.Owner == "" || t.Chat == "" || t.Account == "" || t.Owner == "webui_admin" {
-		return false
-	}
-	admin := runtime.IsAdmin(c.Admins, t.Channel, t.Owner, false)
-	if t.Channel == "weixinoc" {
-		return admin && c.Channels.WeixinOC.Enabled && c.Channels.WeixinOC.BotID == t.Account
-	}
-	if t.Channel != "native" || !c.Channels.Native.Enabled || c.Channels.Native.AccountID != t.Account {
-		return false
-	}
-	if admin {
-		return true
-	}
-	group := strings.HasSuffix(t.Chat, "@chatroom")
-	if group || t.Owner != t.Chat {
-		return false
-	}
-	return c.Access.DMMode == "open" || (c.Access.DMMode == "whitelist" && slices.Contains(c.Access.DMWhitelist, t.Chat))
-}
 func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 	if s.config == nil || s.state == nil || !b.Capabilities.SendText {
 		return scheduler.Target{}, false
@@ -67,7 +42,7 @@ func (s *Server) scheduleTarget(b SessionBinding) (scheduler.Target, bool) {
 		a = c.Channels.WeixinOC.BotID
 	}
 	t := scheduler.Target{Channel: b.Channel, Account: a, Chat: b.ChatID, Owner: b.SenderID}
-	return t, ScheduleAllowed(c, t)
+	return t, runtime.ScheduleAllowed(c, t)
 }
 func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string, args map[string]any) (any, string, error) {
 	target, ok := s.scheduleTarget(b)
@@ -79,7 +54,7 @@ func (s *Server) callSchedule(ctx context.Context, b SessionBinding, tool string
 			return nil, "permission_denied", errors.New("cannot change chat")
 		}
 		target.Chat = chat
-		if !ScheduleAllowed(s.config(), target) {
+		if !runtime.ScheduleAllowed(s.config(), target) {
 			return nil, "permission_denied", errors.New("target not authorized")
 		}
 	}

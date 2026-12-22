@@ -570,13 +570,8 @@ func (s *Server) isToolPermitted(b SessionBinding, toolName string) bool {
 	return false
 }
 
-// NativeAdminTurn uses the verified speaker, never the destination or a prior speaker.
-func NativeAdminTurn(channel, sender string, admin, draft bool) bool {
-	return channel == "native" && admin && !draft && sender != "" && sender != "webui_admin" && !strings.HasSuffix(sender, "@chatroom")
-}
-
 func (b SessionBinding) nativeAdmin() bool {
-	return NativeAdminTurn(b.Channel, b.SenderID, b.Admin, b.DraftOnly)
+	return runtime.NativeAdminTurn(b.Channel, b.SenderID, b.Admin, b.DraftOnly)
 }
 
 func (b SessionBinding) targetProps(props map[string]any) map[string]any {

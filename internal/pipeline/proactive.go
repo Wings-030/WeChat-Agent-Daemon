@@ -84,8 +84,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	defer func() { stop(); cancel() }()
 	cfg := e.cfgFn()
 	model = cfg.Runtime.Agy.ModelFor(chName, chatID)
-	isGroup := strings.HasSuffix(chatID, "@chatroom")
-	admin := runtime.IsAdmin(cfg.Admins, chName, chatID, isGroup)
+	isGroup, admin := proactiveTarget(cfg, chName, chatID)
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
@@ -96,8 +95,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 			return false
 		}
 		id, ok := channelAccount(current, chName)
+		_, currentAdmin := proactiveTarget(current, chName, chatID)
 		return enabled && ok && id == account && binding.Err() == nil && ctx.Err() == nil &&
-			runtime.IsAdmin(current.Admins, chName, chatID, isGroup) == admin && (chName != "weixinoc" || admin)
+			currentAdmin == admin && (chName != "weixinoc" || admin)
 	}
 	if e.channels == nil || !valid() {
 		reason = "channel_or_permission_unavailable"

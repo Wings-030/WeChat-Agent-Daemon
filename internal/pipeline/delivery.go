@@ -56,7 +56,7 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
 			d.modes = make(map[string]string)
-			d.allowTargets = mcp.NativeAdminTurn(spec.Channel, spec.SenderID, spec.Admin, spec.DraftOnly)
+			d.allowTargets = runtime.NativeAdminTurn(spec.Channel, spec.SenderID, spec.Admin, spec.DraftOnly)
 			if d.allowTargets {
 				hooks.Queue = d.queue
 				hooks.React = d.react

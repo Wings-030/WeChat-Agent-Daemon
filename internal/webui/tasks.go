@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 	"wechat-agent-daemon/internal/logging"
-	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
@@ -81,7 +80,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 		for i, t := range tasks {
 			dates[t.ID] = time.UnixMilli(t.Next).Format("2006-01-02 15:04 MST -07:00")
 			tasks[i].Prompt = filter.Redact(t.Prompt)
-			if !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
+			if !runtime.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
 				tasks[i].Prompt = "正文受限"
 			}
 		}
@@ -92,7 +91,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 	case "edit":
 		t, e := s.store.TaskByID(ctx, q.ID)
 		q.Prompt = strings.TrimSpace(q.Prompt)
-		if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) || logging.NewSecretRegistry(cfg.Secrets()...).Redact(t.Prompt) != t.Prompt || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
+		if e != nil || !runtime.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) || logging.NewSecretRegistry(cfg.Secrets()...).Redact(t.Prompt) != t.Prompt || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
 			s.logAdmin(r, "schedule_edit", false)
 			writeJSONError(w, 403, "无法编辑该任务，请检查权限与内容")
 			return
@@ -112,7 +111,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 			t.Owner = cfg.Admins.NativeIDs[0]
 		}
 		q.Prompt = strings.TrimSpace(q.Prompt)
-		if !mcp.ScheduleAllowed(cfg, t) || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
+		if !runtime.ScheduleAllowed(cfg, t) || q.Prompt == "" || len(q.Prompt) > 4096 || !memory.SafeInput(q.Prompt) {
 			s.logAdmin(r, "schedule_create", false)
 			writeJSONError(w, 403, "请检查提示词，并选择管理员私聊或已授权的会话")
 			return
@@ -121,7 +120,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) {
 	case "pause", "resume", "run", "delete":
 		if q.Action == "run" {
 			t, e := s.store.TaskByID(ctx, q.ID)
-			if e != nil || !mcp.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
+			if e != nil || !runtime.ScheduleAllowed(cfg, t.Target) || !memory.SafeInput(t.Prompt) {
 				s.logAdmin(r, "schedule_run", false)
 				writeJSONError(w, 403, "无法核对任务内容或权限")
 				return
