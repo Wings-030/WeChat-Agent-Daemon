@@ -4,5 +4,5 @@ import "embed"
 
 // Assets contains the embedded bilingual WebUI static files.
 //
-//go:embed index.html wxagd.svg style.css i18n.js app.js stargraph.js native.js
+//go:embed index.html wxagd.svg style.css i18n.js app.js stargraph.js native.js memory.js
 var Assets embed.FS
