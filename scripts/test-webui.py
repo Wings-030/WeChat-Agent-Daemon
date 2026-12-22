@@ -38,6 +38,8 @@ def exercise_language(browser, url, width, height):
             expect(loc("label[for=cfg-auto-quota]")).to_have_text("Automatic quota protection")
         if name == "memory":
             expect(loc("#memory-scope")).to_contain_text("All memories")
+            expect(loc("#owner-pairs summary")).to_have_text("Identity details")
+            expect(loc("#owner-pairs button")).to_have_text("Unlink identities")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
     loc(".tools .language").select_option("zh-CN")
     expect(loc("#refresh-quota")).to_have_text("立即刷新额度")
@@ -253,6 +255,13 @@ def exercise(browser, url, width, height):
     expect(task).to_have_count(0)
 
     tab("memory")
+    expect(loc("#memory-owner")).to_contain_text("林晚星")
+    expect(loc("#owner-pairs button")).to_have_text("拆分身份")
+    details = loc("#owner-pairs details")
+    expect(details.locator("div").first).to_be_hidden()
+    details.locator("summary").click()
+    expect(details.locator("div").first).to_contain_text("wxid_owner_demo")
+    details.locator("summary").click()
     page.click('[data-star-filter="4"]')
     page.click("#star-relayout")
     page.click("#memory-view-list")
