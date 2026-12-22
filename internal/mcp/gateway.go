@@ -103,9 +103,10 @@ type ChatSummary struct {
 
 // GatewayError represents a structured, non-retried channel error.
 type GatewayError struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Retryable bool   `json:"retryable"`
+	HTTPStatus int    `json:"-"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Retryable  bool   `json:"retryable"`
 }
 
 func (e *GatewayError) Error() string {

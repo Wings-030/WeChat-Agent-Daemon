@@ -794,3 +794,24 @@ func TestSendConfirmationWindowIsConfigurable(t *testing.T) {
 		}
 	})
 }
+
+func TestPatRejectionBeforeQueue(t *testing.T) {
+	for _, status := range []int{409, 502} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"error":{"code":"pat_reference_unavailable","reason":"private"}}`)
+		}))
+		a := New(Options{Config: config.NativeChannelConfig{Enabled: true, AccountID: "a", BaseURL: srv.URL}})
+		res, err := a.submitSend(t.Context(), map[string]any{"kind": "pat"}, "pat")
+		srv.Close()
+		want, code := "failed", "pat_reference_unavailable"
+		if status == 502 {
+			want, code = "unknown", "send_unconfirmed"
+		}
+		if calls != 1 || res.Status != want || err == nil || !strings.HasPrefix(err.Error(), code) || strings.Contains(err.Error(), "private") {
+			t.Fatal(calls, res, err)
+		}
+	}
+}

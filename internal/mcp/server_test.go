@@ -556,6 +556,11 @@ func TestToolReceiptScope(t *testing.T) {
 	for _, tc := range []struct{ chat, status string }{{"other", "sent"}, {"chat", "skipped"}, {"chat", "accepted"}, {"chat", "pending"}} {
 		_ = b.checkDelivery(tc.chat, "image", "", SendResult{Status: tc.status}, nil)
 	}
+	for _, status := range []string{"failed", "unknown"} {
+		if b.checkDelivery("chat", "pat", "", SendResult{Status: status}, nil) == nil {
+			t.Fatal("pat failure hidden")
+		}
+	}
 	if len(sent) != 2 || sent[0] != "other" || sent[1] != "chat" {
 		t.Fatal(sent)
 	}

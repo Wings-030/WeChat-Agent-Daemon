@@ -361,7 +361,7 @@ func parseNativeError(status int, body io.Reader) error {
 	}
 	if json.Unmarshal(raw, &parsed) == nil && parsed.Error != nil && parsed.Error.Code != "" {
 		return &mcp.GatewayError{
-			Code:      parsed.Error.Code,
+			HTTPStatus: status, Code: parsed.Error.Code,
 			Message:   parsed.Error.Reason,
 			Retryable: parsed.Error.Retryable,
 		}
@@ -375,7 +375,7 @@ func parseNativeError(status int, body io.Reader) error {
 		code = "auth_required"
 	}
 	return &mcp.GatewayError{
-		Code:      code,
+		HTTPStatus: status, Code: code,
 		Message:   strings.TrimSpace(string(raw)),
 		Retryable: false,
 	}
@@ -415,6 +415,15 @@ func (a *Adapter) submitSend(ctx context.Context, body map[string]any, kind stri
 	raw, err := a.doJSON(ctx, http.MethodPost, base+"/sends", body, key)
 	res := decodeSendIntent(raw)
 	res.IdempotencyKey = key
+	// Only explicit pre-queue rejections are definitive. Poll failures remain ambiguous.
+	var rejection *mcp.GatewayError
+	if ctx.Err() == nil && errors.As(err, &rejection) && rejection.HTTPStatus >= 400 && rejection.HTTPStatus < 500 {
+		switch rejection.Code {
+		case "pat_reference_unavailable", "invalid_request", "invalid_arguments", "permission_denied", "auth_required", "rate_limited", "not_found":
+			res.Status = "failed"
+			return res, &mcp.GatewayError{Code: rejection.Code}
+		}
+	}
 	if err == nil && res.TaskID != "" {
 		path := base + "/sends/" + url.PathEscape(res.TaskID)
 		// Slow WeChat acknowledgements took longer than the old fixed 5s window
