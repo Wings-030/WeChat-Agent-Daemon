@@ -108,3 +108,76 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 	slices.Reverse(page.Messages)
 	return page, "", nil
 }
+
+func (s *Server) historyTools(b SessionBinding) []toolDefinition {
+	var tools []toolDefinition
+	caps := b.Capabilities
+	if s.historyAccount(b) != "" {
+		tools = append(tools, historyTool())
+	}
+	if caps.ReadMessages {
+		tools = append(tools,
+			defineTool("wechat_list_messages", map[string]any{
+				"chat_id": stringProp(),
+				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+			}, nil),
+			defineTool("wechat_get_message", map[string]any{
+				"message_id": stringProp(),
+				"chat_id":    stringProp(),
+			}, []string{"message_id"}),
+		)
+	}
+	if caps.ListChats && b.Admin {
+		tools = append(tools, defineTool("wechat_list_chats", map[string]any{
+			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		}, nil))
+	}
+
+	return tools
+}
+
+func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	limit := intArg(args, "limit", 20)
+	msgs, err := s.gateway.ListMessages(ctx, b.Channel, chatID, limit)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	for _, msg := range msgs {
+		if msg.ChatID != chatID || chatID == "" {
+			return nil, "permission_denied", errors.New("message unavailable")
+		}
+	}
+	return map[string]any{"messages": msgs}, "", nil
+}
+
+func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	chatID, code, err := s.resolveTargetChatID(b, args)
+	if err != nil {
+		return nil, code, err
+	}
+	msgID := strings.TrimSpace(strArg(args, "message_id"))
+	if msgID == "" {
+		return nil, "invalid_arguments", errors.New("message_id is required")
+	}
+	msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, msgID)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	if msg.ChatID != chatID || msg.MessageID != msgID {
+		return nil, "permission_denied", errors.New("message unavailable")
+	}
+	return msg, "", nil
+}
+
+func (s *Server) callListChats(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
+	limit := intArg(args, "limit", 20)
+	chats, err := s.gateway.ListChats(ctx, b.Channel, limit)
+	if err != nil {
+		return nil, mapGatewayErrCode(err), err
+	}
+	return map[string]any{"chats": chats}, "", nil
+}
