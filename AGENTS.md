@@ -4,7 +4,7 @@
 
 wxagd is a modular monolith. One pure Go daemon runs the message pipeline, scheduler, local MCP server and embedded web console. It opens separate SQLite databases for operational state and long-term memory. Agent WeChat and Antigravity CLI (`agy`) run outside the daemon. Start at [main.go](cmd/wxagd/main.go) to see how the components are wired.
 
-- **Incoming chat.** The channel adapter normalizes an event into `channel.InboundEvent`. The pipeline checks admission, handles local commands, decides whether to wake, batches related messages and queues work per chat. It selects authorized history and memory and binds tools for this sender before calling `RunTurn`.
+- **Incoming chat.** The channel adapter normalizes an event into `channel.InboundEvent`. The inbox commits receipts before dispatch. The pipeline queues work per chat, checks access, handles local commands and batches messages that qualify for a reply. It selects authorized history and memory and binds tools for this sender before calling `RunTurn`. Reserve the batch with `BeginDispatch` before tools can send. Only pending receipts are replayable.
 - **Model and delivery.** The runtime assembles the turn using prompt helpers and talks to `agy` over ACP. The CLI can call local MCP tools before returning text. Follow both tool sends and final replies through delivery and the channel adapter. Record sends in the actual recipient's history, including sends to another chat.
 - **Scheduled work.** The scheduler computes due times. The store persists and claims tasks. The pipeline rechecks current permissions and dispatches through the proactive path.
 - **Console.** Browser controls call authenticated Go handlers. Follow a setting from its form through the HTTP API to configuration validation, save/reload and the consuming component. A value that saves successfully still needs a behavioral test.
@@ -29,7 +29,7 @@ wxagd is a modular monolith. One pure Go daemon runs the message pipeline, sched
 | `cmd/` | Executable entry points. The daemon and its isolated preview share `cmd/wxagd/`. |
 | `internal/` | Private Go packages organized by responsibility. Use the package map below to find the implementation. |
 | `configs/` | [config.example.yaml](configs/config.example.yaml) documents settings and example values. Keep live configuration and credentials out of Git. |
-| `docs/` | [contracts.md](docs/contracts.md) covers protocols. [memory-architecture.md](docs/memory-architecture.md) defines identity and visibility. [refactoring-plan.md](docs/refactoring-plan.md) maps proposed responsibility changes and acceptance checks. [deployment.md](docs/deployment.md) and [deployment.zh-CN.md](docs/deployment.zh-CN.md) cover manual installation, backup and rollback. |
+| `docs/` | [contracts.md](docs/contracts.md) covers protocols. [memory-architecture.md](docs/memory-architecture.md) defines identity and visibility. [deployment.md](docs/deployment.md) and [deployment.zh-CN.md](docs/deployment.zh-CN.md) cover manual installation, backup and rollback. |
 | `install.sh`, `update.sh`, `uninstall.sh` | User entry points for managed installations. Shared lifecycle logic lives in `scripts/deploy.sh`. |
 | `scripts/` | `build-linux.ps1` builds Linux binaries. `deploy.sh` manages releases. `restore.sh` stops the service and invokes offline restore. `test-webui.py` runs browser regression against its own preview. |
 | `scripts/` service files | `wxagd.service` is the user unit. `operations.conf` and `journald@wxagd.conf` configure system service operations and journal retention. Check the installation type before changing paths. |
@@ -90,9 +90,9 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/mcp/` — model tools
 
-- `server.go` handles the local protocol, session bindings, tool exposure and dispatch. Use `defineTool` to attach catalog descriptions to the schema. Keep names, types, required fields, capability checks and execution in MCP. Never infer permission from the catalog. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
+- `server.go` handles the local protocol, session bindings, tool exposure, target authorization (`resolveTargetChatID`) and dispatch. Use `defineTool` to attach catalog descriptions to the schema. Keep names, types, required fields, capability checks and execution in MCP. Never infer permission from the catalog. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
 - `admin.go` handles privileged tools, `memory.go` binds memory tools to the current audience, `history.go` scopes history, message and chat reads, and `schedule.go` checks and manages scheduled requests.
-- `native.go` routes Native tools. `native_send.go` builds Native send requests. `send.go` defines common send tools, validates targets and accounts for actual recipients. `reaction.go` handles sticker selection and queue requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
+- `native.go` routes Native tools. `native_send.go` builds Native send requests. `send.go` defines text, voice, image and file schemas and records delivery for the actual recipient through hooks. `reaction.go` handles sticker selection and queue requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
 
 #### `internal/prompt/` and `internal/prompt/templates/` — model wording
 
@@ -110,7 +110,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/memory/` — long-term memory database
 
-- `store.go` owns the memory schema, persistence, profiles and shared version filtering. `search.go` owns scoped FTS and vector retrieval, ranking and read registration. `identity.go` links verified identities. `scope.go` defines access scopes. `audience.go` checks audience, evidence and fact writes.
+- `store.go` owns the memory schema, persistence, profiles and shared version filtering. `search.go` owns scoped FTS and vector retrieval, ranking and calls to `exposure.go` for read registration. `identity.go` links verified identities. `scope.go` defines access scopes. `audience.go` checks audience, evidence and fact writes.
 - `conflict.go` flags conflicts and blocked sources. `archive.go` archives duplicates. `exposure.go` tracks reads and pending session resets.
 - `embedding.go` handles embedding requests and vector math. `tokenizer.go` builds search tokens and FTS queries. `graph.go` constructs the memory graph. `center.go` supports inspection, export and visibility changes.
 - `memory_test.go` covers core behavior, `fact_test.go` evidence and privacy, `version_test.go` corrections and forgetting, `migrate_test.go` schema changes and `acceptance_test.go` forgetting after reindexing.
@@ -138,13 +138,14 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `web/` — embedded console
 
-- `embed.go` packages assets. `index.html` owns markup and controls, `style.css` layout and appearance, and `wxagd.svg` the application icon.
+- When adding a panel script, update both the asset list in `embed.go` and the deferred script order in `index.html`. Load panel factories before `app.js`. `index.html` owns markup and controls, `style.css` layout and appearance, and `wxagd.svg` the application icon.
 - `i18n.js` selects the console language and translates UI strings. `app.js` manages shared UI state, API requests and settings. `native.js` handles Native management views. `tasks.js` manages task editing, scheduling previews and timers. `memory.js` owns the memory views, requests and editor. `stargraph.js` renders the interactive memory graph. Reuse existing controls and preserve graph interactions. Keep native HTML, CSS and JavaScript with matching Simplified Chinese and English labels.
 
 ## Invariants to test
 
 - Recheck sender identity, administrator status and tool scope in Go on every turn. A shared group session must never pass privileges between speakers. Keep financial, destructive-action and credential restrictions intact. Redact tool and denial logs.
 - Isolate sessions, media and tasks by channel, account and chat. Verify memory visibility for the whole receiving audience. Never expose private memories to a group.
+- **Known account-switch limitation.** agy `chatKey`, the `chat_sessions` primary key and `Sandbox.ChatDir` use channel and chat ID only. A fake ACP test reproduced session reuse across accounts both live and after adapter restart. Keep this in mind when testing account changes. Session migration is deferred.
 - Keep wake conditions independent of group reply mode. A per-group override wins over the global setting. Apply targeting only to the first text. Plain replies still require membership, sender and recall checks.
 - Never retry sends with unknown outcomes. Check failures and cancellations as well as successful delivery. Never test against real chats without explicit approval.
 
