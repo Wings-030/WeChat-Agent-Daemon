@@ -109,7 +109,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/store/` — operational SQLite database
 
-- `usage.go` stores usage turns, steps and collection cursors transactionally.
+- `usage.go` stores usage turns, steps and collection cursors transactionally, queries statistics and rolls expired turns into daily aggregates.
 
 - `store.go` opens and closes the database. `migrations.go` owns schema upgrades. `repositories.go` handles cursors, tokens, deduplication, sessions, chat logs and audits.
 - `inbox.go` persists receipts and transitions through admission and dispatch. `progress.go` tracks missed messages, reply positions, recalls and replay. `native_operations.go` reserves operations and records outcomes.
