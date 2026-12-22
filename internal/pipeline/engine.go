@@ -222,8 +222,9 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	if batch.IsGroup {
 		purpose = "group"
 	}
-	if e.quotaBlocked(cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID)) {
-		e.store.RecordIncident(store.Incident{Feature: purpose, Model: cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID), Category: "quota", Stage: "quota_check", Reason: "quota_paused", Source: "wxagd", Outcome: "not_sent"})
+	model := cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID)
+	if e.quotaBlocked(model) {
+		e.store.RecordIncident(store.Incident{Feature: purpose, Model: model, Category: "quota", Stage: "quota_check", Reason: "quota_paused", Source: "wxagd", Outcome: "not_sent"})
 		// Finalize the receipt without typing or sending a late reply.
 		e.finish(ctx, ids)
 		return
@@ -273,7 +274,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		ChatID:          batch.ChatID,
 		SenderID:        batch.SenderID,
 		Admin:           turnAdmin,
-		ModelID:         cfg.Runtime.Agy.ModelFor(batch.Channel, batch.ChatID),
+		ModelID:         model,
 		SystemPrompt:    e.chatSystem(cfg, batch.Channel, turnAdmin && !batch.IsGroup),
 		MediaSandboxDir: sandboxDir,
 	}
