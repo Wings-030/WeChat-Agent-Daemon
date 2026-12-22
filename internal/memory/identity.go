@@ -3,8 +3,10 @@ package memory
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -96,4 +98,31 @@ func (s *Store) PreparePairChange(ctx context.Context, v [4]string, link bool) e
 		}
 	}
 	return tx.Commit()
+}
+
+// Use the Native DM nickname first, then other direct aliases and group names.
+// Project only the verified pair. Stored attribution is never rewritten here.
+func (p OwnerPair) aliases(ctx context.Context, tx *sql.Tx) (map[string][]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT person,alias,channel,account,user FROM identities
+ WHERE person<>'' AND alias<>'' AND alias<>user
+ ORDER BY (chat=user) DESC,(channel='native') DESC,seen DESC,alias`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var person, alias string
+		var i Identity
+		if err := rows.Scan(&person, &alias, &i.Channel, &i.Account, &i.User); err != nil {
+			return nil, err
+		}
+		id := i.ID()
+		for _, k := range []string{p.Resolve(person), p.Resolve(id)} {
+			if k != "" && !slices.Contains(out[k], alias) {
+				out[k] = append(out[k], alias)
+			}
+		}
+	}
+	return out, rows.Err()
 }

@@ -49,8 +49,8 @@ func TestBuildPreviewEnvSeedsAllSubsystems(t *testing.T) {
 	}
 
 	// Memory center (verified owner, global + L1 + L4 + version chain).
-	owner := pipeline.VerifiedOwner(env.CfgMgr.Get())
-	if owner == "" {
+	owner := pipeline.VerifiedPair(env.CfgMgr.Get())
+	if owner.Shared == "" {
 		t.Fatal("expected verified dual-channel owner in preview config")
 	}
 	center, err := env.Memory.Inspect(ctx, owner, "", 0)
