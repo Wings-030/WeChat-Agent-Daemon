@@ -269,6 +269,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	}
 
 	spec := runtime.SessionSpec{
+		AccountID:       batch.AccountID,
 		TurnPermissions: batch.TurnPermissions,
 		Audience:        &aud,
 		ChatID:          batch.ChatID,

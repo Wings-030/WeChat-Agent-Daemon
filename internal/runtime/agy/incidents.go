@@ -134,7 +134,7 @@ func (a *Adapter) observeTool(m *measurement, u SessionUpdate) {
 		m.tools = make(map[string]string)
 	}
 	id := u.Tool.ID
-	if u.ToolName != "" && id != "" {
+	if id != "" && (u.ToolName != "" || m.tools[id] == "") {
 		m.tools[id] = u.ToolName
 	}
 	if u.Tool.Status != "failed" {

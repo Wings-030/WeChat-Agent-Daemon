@@ -14,6 +14,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 		return "", err
 	}
 	call := a.begin("draft", spec.ModelID)
+	call.bind(spec, true)
 	if spec.TraceID != "" {
 		call.trace = spec.TraceID
 	}
@@ -63,6 +64,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 	if e != nil {
 		return "", e
 	}
+	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
 	}

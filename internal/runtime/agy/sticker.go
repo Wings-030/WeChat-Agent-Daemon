@@ -35,6 +35,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	if e != nil {
 		return item, e
 	}
+	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
 	}

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
@@ -187,7 +188,10 @@ func run() error {
 		}
 	}()
 
+	recorder := usage.NewRecorder(coreStore, logger)
+	defer recorder.Close()
 	agyAdapter := agy.NewAdapter(agy.Options{
+		Usage:  recorder,
 		Config: cfgMgr.Get,
 		Store:  coreStore,
 		Policy: policyEngine,
