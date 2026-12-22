@@ -84,8 +84,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	defer func() { stop(); cancel() }()
 	cfg := e.cfgFn()
 	model = cfg.Runtime.Agy.ModelFor(chName, chatID)
-	isGroup := strings.HasSuffix(chatID, "@chatroom")
-	admin := runtime.IsAdmin(cfg.Admins, chName, chatID, isGroup)
+	isGroup, admin := proactiveTarget(cfg, chName, chatID)
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
@@ -96,8 +95,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 			return false
 		}
 		id, ok := channelAccount(current, chName)
+		_, currentAdmin := proactiveTarget(current, chName, chatID)
 		return enabled && ok && id == account && binding.Err() == nil && ctx.Err() == nil &&
-			runtime.IsAdmin(current.Admins, chName, chatID, isGroup) == admin && (chName != "weixinoc" || admin)
+			currentAdmin == admin && (chName != "weixinoc" || admin)
 	}
 	if e.channels == nil || !valid() {
 		reason = "channel_or_permission_unavailable"
@@ -161,7 +161,14 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
 			stage = "runtime"
-			spec := runtime.SessionSpec{TraceID: trace, DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: model, SystemPrompt: draftSystem(cfg)}
+			spec := runtime.SessionSpec{
+				TurnPermissions: runtime.ProactivePermissions(chName, admin, true),
+				TraceID:         trace,
+				ChatID:          chatID,
+				Audience:        &aud,
+				ModelID:         model,
+				SystemPrompt:    draftSystem(cfg),
+			}
 			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
 			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
 			if errors.Is(err, runtime.ErrQuotaExceeded) {
@@ -225,11 +232,9 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	}
 
 	spec := runtime.SessionSpec{
+		TurnPermissions: runtime.ProactivePermissions(chName, admin, false),
 		Audience:        &aud,
-		Channel:         chName,
 		ChatID:          chatID,
-		SenderID:        "webui_admin",
-		Admin:           admin,
 		ModelID:         model,
 		SystemPrompt:    e.chatSystem(cfg, chName, admin),
 		MediaSandboxDir: sandboxDir,

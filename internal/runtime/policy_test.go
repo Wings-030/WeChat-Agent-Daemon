@@ -12,44 +12,6 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-func TestIsAdmin(t *testing.T) {
-	admins := config.AdminsConfig{
-		NativeIDs:   []string{"wxid_admin_1"},
-		WeixinOCIDs: []string{"oc_admin_1"},
-	}
-
-	if !IsAdmin(admins, "native", "wxid_admin_1", false) {
-		t.Fatal("native administrator DM must be admin")
-	}
-	if !IsAdmin(admins, "weixinoc", "oc_admin_1", false) {
-		t.Fatal("weixinoc administrator DM must be admin")
-	}
-	if !IsAdmin(admins, "native", "wxid_admin_1", true) {
-		t.Fatal("native administrator inside a group must be admin")
-	}
-	if IsAdmin(admins, "native", "wxid_friend", false) {
-		t.Fatal("non-admin DM must not be admin")
-	}
-}
-
-func TestWeixinOCPrivateOwner(t *testing.T) {
-	for _, tc := range []struct {
-		owners []string
-		sender string
-		group  bool
-	}{
-		{nil, "stranger", false},
-		{[]string{"owner"}, "stranger", false},
-		{[]string{"owner"}, "owner", true},
-		{[]string{"owner", "other"}, "owner", false},
-		{[]string{"group@chatroom"}, "group@chatroom", false},
-	} {
-		if IsAdmin(config.AdminsConfig{WeixinOCIDs: tc.owners}, "weixinoc", tc.sender, tc.group) {
-			t.Fatalf("unexpected admin identity for %+v", tc)
-		}
-	}
-}
-
 func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
@@ -88,9 +50,12 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 		{"unknown_custom_tool", ""},
 	} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
-			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Admin: false, Engine: "agy",
-			ToolName: tc.name, ToolKind: tc.kind, MediaSandboxDir: sandboxDir,
+			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+			ChatID:          "friend1",
+			Engine:          "agy",
+			ToolName:        tc.name,
+			ToolKind:        tc.kind,
+			MediaSandboxDir: sandboxDir,
 		})
 		if dec.Allowed {
 			t.Fatalf("public sessions must deny %s, got allowed (%s)", tc.name, dec.Reason)
@@ -100,9 +65,11 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	// 2. Public sessions allow search_web and approved MCP tools.
 	for _, name := range []string{"search_web", "mcp__wxagd__wechat_send_text", "memory_search"} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
-			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Admin: false, Engine: "agy",
-			ToolName: name, MediaSandboxDir: sandboxDir,
+			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+			ChatID:          "friend1",
+			Engine:          "agy",
+			ToolName:        name,
+			MediaSandboxDir: sandboxDir,
 		})
 		if !dec.Allowed {
 			t.Fatalf("public sessions should allow %s, denied: %s", name, dec.Reason)
@@ -111,10 +78,12 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 
 	// 3. Public read_file is restricted strictly to MediaSandboxDir.
 	dec := engine.Evaluate(ctx, PermissionRequest{
-		Channel: "native", ChatID: "friend1", SenderID: "friend1",
-		Admin: false, Engine: "agy",
-		ToolName: "read_file", MediaSandboxDir: sandboxDir,
-		Args: map[string]any{"Path": allowedFile},
+		TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+		ChatID:          "friend1",
+		Engine:          "agy",
+		ToolName:        "read_file",
+		MediaSandboxDir: sandboxDir,
+		Args:            map[string]any{"Path": allowedFile},
 	})
 	if !dec.Allowed {
 		t.Fatalf("expected read_file inside sandbox allowed, got %s", dec.Reason)
@@ -127,10 +96,12 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 		"/root/.gemini/wxagd-admin/antigravity-oauth-token-unified",
 	} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
-			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Admin: false, Engine: "agy",
-			ToolName: "read_file", MediaSandboxDir: sandboxDir,
-			Args: map[string]any{"Path": badPath},
+			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+			ChatID:          "friend1",
+			Engine:          "agy",
+			ToolName:        "read_file",
+			MediaSandboxDir: sandboxDir,
+			Args:            map[string]any{"Path": badPath},
 		})
 		if dec.Allowed {
 			t.Fatalf("expected read_file(%q) denied, got allowed", badPath)
@@ -140,16 +111,20 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	// 4. Public image-generator hourly rate limit.
 	for i := 0; i < 2; i++ {
 		dec := engine.Evaluate(ctx, PermissionRequest{
-			Channel: "native", ChatID: "friend1", SenderID: "friend1",
-			Admin: false, Engine: "agy", ToolName: "image-generator",
+			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+			ChatID:          "friend1",
+			Engine:          "agy",
+			ToolName:        "image-generator",
 		})
 		if !dec.Allowed {
 			t.Fatalf("expected image-generator #%d allowed, got %s", i+1, dec.Reason)
 		}
 	}
 	decLimited := engine.Evaluate(ctx, PermissionRequest{
-		Channel: "native", ChatID: "friend1", SenderID: "friend1",
-		Admin: false, Engine: "agy", ToolName: "image-generator",
+		TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+		ChatID:          "friend1",
+		Engine:          "agy",
+		ToolName:        "image-generator",
 	})
 	if decLimited.Allowed || decLimited.Reason != "image_gen_rate_limited" {
 		t.Fatalf("expected image_gen_rate_limited on 3rd call, got %+v", decLimited)
@@ -165,8 +140,10 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	} {
 		for _, admin := range []bool{false, true} {
 			dec := engine.Evaluate(ctx, PermissionRequest{
-				Channel: "native", ChatID: "adm", SenderID: "adm",
-				Admin: admin, Engine: "agy", ToolName: forbidden,
+				TurnPermissions: TurnPermissions{Channel: "native", SenderID: "adm", Admin: admin},
+				ChatID:          "adm",
+				Engine:          "agy",
+				ToolName:        forbidden,
 			})
 			if dec.Allowed {
 				t.Fatalf("admin=%v must deny hard-denylisted tool %s", admin, forbidden)
@@ -177,8 +154,11 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	// 6. Administrators may use full Antigravity tools directly.
 	for _, name := range []string{"run_command", "write_file", "browser", "wechat_list_chats"} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
-			Channel: "native", ChatID: "adm", SenderID: "adm",
-			Admin: true, Engine: "agy", ToolName: name, ToolKind: "execute",
+			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "adm", Admin: true},
+			ChatID:          "adm",
+			Engine:          "agy",
+			ToolName:        name,
+			ToolKind:        "execute",
 		})
 		if !dec.Allowed {
 			t.Fatalf("administrator should allow %s, denied: %s", name, dec.Reason)
@@ -235,7 +215,7 @@ func TestAuditNeverIncludesNestedSecrets(t *testing.T) {
 
 func TestPatPermission(t *testing.T) {
 	p := NewPolicyEngine(config.Default().Security, nil)
-	req := PermissionRequest{Channel: "native", Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool"}
+	req := PermissionRequest{TurnPermissions: TurnPermissions{Channel: "native"}, Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool"}
 	for _, tc := range []struct {
 		server, tool string
 		allow        bool

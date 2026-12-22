@@ -19,8 +19,7 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	var out PromptPreview
 	cfg := e.cfgFn()
 	ch, chat := strings.TrimSpace(r.Channel), strings.TrimSpace(r.ChatID)
-	group := strings.HasSuffix(chat, "@chatroom")
-	admin := runtime.IsAdmin(cfg.Admins, ch, chat, group)
+	group, admin := proactiveTarget(cfg, ch, chat)
 	account, enabled := channelAccount(cfg, ch)
 	denied := errors.New("会话不可用，无法预览")
 	if !enabled || chat == "" || strings.TrimSpace(r.Prompt) == "" || e.channels == nil || (ch == "weixinoc" && !admin) || (r.Mode != "" && r.Mode != "draft") {
@@ -33,7 +32,8 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	valid := func() bool {
 		c := e.cfgFn()
 		id, ok := channelAccount(c, ch)
-		return ok && id == account && runtime.IsAdmin(c.Admins, ch, chat, group) == admin && VerifiedPair(c) == VerifiedPair(cfg) && e.recallReady(ctx, ch, chat) && e.windowReady(ctx, aud.Window)
+		_, currentAdmin := proactiveTarget(c, ch, chat)
+		return ok && id == account && currentAdmin == admin && VerifiedPair(c) == VerifiedPair(cfg) && e.recallReady(ctx, ch, chat) && e.windowReady(ctx, aud.Window)
 	}
 	if !valid() {
 		return out, denied
@@ -43,10 +43,14 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	if err != nil {
 		return out, denied
 	}
-	spec := runtime.SessionSpec{Channel: ch, ChatID: chat, Audience: &aud, SenderID: "webui_admin", Admin: admin, PreviewTools: func(name string) { out.Tools = append(out.Tools, name) }}
+	spec := runtime.SessionSpec{
+		TurnPermissions: runtime.ProactivePermissions(ch, admin, r.Mode == "draft"),
+		ChatID:          chat,
+		Audience:        &aud,
+		PreviewTools:    func(name string) { out.Tools = append(out.Tools, name) },
+	}
 	hooks := mcp.TurnHooks{}
-	if r.Mode == "draft" {
-		spec.DraftOnly, spec.Admin = true, false
+	if spec.DraftOnly {
 		out.System = draftSystem(cfg)
 	} else {
 		out.System = e.chatSystem(cfg, ch, admin)

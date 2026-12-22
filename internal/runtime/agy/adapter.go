@@ -423,10 +423,8 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 			return spec.Admin || deny("no_policy")
 		}
 		dec := a.policy.Evaluate(permCtx, runtime.PermissionRequest{
-			Channel:         spec.Channel,
+			TurnPermissions: spec.TurnPermissions,
 			ChatID:          spec.ChatID,
-			SenderID:        spec.SenderID,
-			Admin:           spec.Admin,
 			Engine:          a.Name(),
 			ToolName:        params.ToolCall.Name,
 			ToolKind:        params.ToolCall.Kind,

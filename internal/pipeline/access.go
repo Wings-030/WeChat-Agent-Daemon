@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"strings"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -68,6 +69,13 @@ func channelAccount(cfg *config.Config, ch string) (string, bool) {
 		return cfg.Channels.WeixinOC.BotID, cfg.Channels.WeixinOC.Enabled
 	}
 	return "", false
+}
+
+// Proactive turns use the destination for access checks. The task owner
+// is checked separately and does not grant privileges to the destination.
+func proactiveTarget(cfg *config.Config, channel, chat string) (group, admin bool) {
+	group = strings.HasSuffix(chat, "@chatroom")
+	return group, runtime.IsAdmin(cfg.Admins, channel, chat, group)
 }
 
 func (e *Engine) access(cfg *config.Config, ev channel.InboundEvent, admin bool) bool {

@@ -64,7 +64,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 | Files | Responsibility |
 | --- | --- |
-| `engine.go`, `access.go`, `acl.go` | Engine lifecycle and batch execution, channel bindings and revocation, admission and rate checks respectively. |
+| `engine.go`, `access.go`, `acl.go` | Engine lifecycle and batch execution, channel bindings, proactive target checks and revocation, admission and rate checks respectively. |
 | `inbound.go` | Handle inbound events, local command routing, admission checkpoints and receipt transitions. |
 | `proactive.go` | Manual and scheduled turns, draft generation and one-use confirmation tickets. |
 | `debounce.go`, `queue.go`, `limits.go` | Batch related events and handle recalls, serialize work per chat and bound concurrent turns across chats. |
@@ -78,7 +78,8 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/runtime/` — model execution contracts
 
-- `runtime.go` defines session, turn and adapter types. `monitor.go` describes model, usage and quota reporting. `policy.go` evaluates privileges and tool restrictions and records decisions.
+- `runtime.go` defines session, turn and adapter types. `monitor.go` describes model, usage and quota reporting. `policy.go` evaluates host tools and records decisions.
+- `permissions.go` defines the per-input `TurnPermissions` value shared by batches, runtime sessions, MCP and host policy. It checks sender identity, Native administrator eligibility and task owner access. Keep live revocation checks at the point of use.
 - `prompt.go` selects history rows and delegates turn formatting to `internal/prompt/`. `reparse_windows.go` and `reparse_other.go` provide platform-specific path checks.
 - `internal/runtime/claude/` and `internal/runtime/codex/` contain only placeholders. Neither implements an active runtime.
 
@@ -91,7 +92,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `internal/mcp/` — model tools
 
 - `server.go` handles the local protocol, session bindings, tool exposure, target authorization (`resolveTargetChatID`) and dispatch. Use `defineTool` to attach catalog descriptions to the schema. Keep names, types, required fields, capability checks and execution in MCP. Never infer permission from the catalog. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
-- `admin.go` handles privileged tools, `memory.go` binds memory tools to the current audience, `history.go` scopes history, message and chat reads, and `schedule.go` checks and manages scheduled requests.
+- `admin.go` handles privileged tools, `memory.go` binds memory tools to the current audience, `history.go` scopes history, message and chat reads, and `schedule.go` manages task tools using the shared runtime rules.
 - `native.go` routes Native tools. `native_send.go` builds Native send requests. `send.go` defines text, voice, image and file schemas and records delivery for the actual recipient through hooks. `reaction.go` handles sticker selection and queue requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
 
 #### `internal/prompt/` and `internal/prompt/templates/` — model wording

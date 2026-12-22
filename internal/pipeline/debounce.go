@@ -8,6 +8,7 @@ import (
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
 )
 
 // DebouncedItem captures one message within a coalesced sender window.
@@ -26,17 +27,15 @@ type DebouncedItem struct {
 
 // DebouncedBatch represents sequential messages coalesced from one sender in one chat.
 type DebouncedBatch struct {
+	runtime.TurnPermissions
 	admins     config.AdminsConfig // Display metadata only, populated after admission.
 	passive    bool                // Never merge incidental chatter with a privileged request.
 	AccountID  string
 	binding    context.Context
 	generation uint64
-	Channel    string
 	ChatID     string
-	SenderID   string
 	SenderName string
 	IsGroup    bool
-	Admin      bool
 	Items      []DebouncedItem
 }
 

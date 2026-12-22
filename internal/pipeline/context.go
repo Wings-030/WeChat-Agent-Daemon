@@ -31,7 +31,7 @@ func (e *Engine) scopedInput(ctx context.Context, a memory.Audience, query strin
 func (e *Engine) composeInput(ctx context.Context, cfg *config.Config, a memory.Audience, account string, req ProactiveRequest) (runtime.PromptInput, error) {
 	in := e.scopedInput(ctx, a, req.Prompt, req.preview)
 	p := cfg.Pipeline
-	batch := DebouncedBatch{AccountID: account, IsGroup: a.Group, Channel: req.Channel, admins: cfg.Admins}
+	batch := DebouncedBatch{TurnPermissions: runtime.TurnPermissions{Channel: req.Channel}, AccountID: account, IsGroup: a.Group, admins: cfg.Admins}
 	var logs []store.ChatLog
 	if e.store != nil && req.scheduled == nil && p.GroupContextLimit > 0 {
 		since := time.Time{}
@@ -100,7 +100,7 @@ func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, lo
 		if len(delta) == 0 {
 			return task, next
 		}
-		return prompt.Join(groupTimeline(DebouncedBatch{admins: b.admins, Channel: b.Channel, IsGroup: b.IsGroup}, nil, delta, p), task), next
+		return prompt.Join(groupTimeline(DebouncedBatch{TurnPermissions: runtime.TurnPermissions{Channel: b.Channel}, admins: b.admins, IsGroup: b.IsGroup}, nil, delta, p), task), next
 	}
 	in.Text, _ = in.HistoryAfter(0)
 }
