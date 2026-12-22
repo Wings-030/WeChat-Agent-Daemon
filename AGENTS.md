@@ -150,6 +150,12 @@ Each heading names a directory. File names are relative to that directory. Look 
 - Keep wake conditions independent of group reply mode. A per-group override wins over the global setting. Apply targeting only to the first text. Plain replies still require membership, sender and recall checks.
 - Never retry sends with unknown outcomes. Check failures and cancellations as well as successful delivery. Never test against real chats without explicit approval.
 
+## Commit messages
+
+- Use Conventional Commits for every commit. Write the subject as `type(scope): summary` or `type: summary` when the change spans several areas.
+- Use a lowercase type such as `feat`, `fix`, `refactor`, `test` or `docs`. Choose a short lowercase scope for the affected component. Start the English summary with a lowercase imperative verb and omit the final period.
+- Check recent subjects with `git log -10 --oneline` before committing. For example, `feat(prompt): check recent chat history when context is missing` follows this convention.
+
 ## Verification and delivery
 
 - Format Go edits with `gofmt` and extend focused tests. For broad changes run `go test ./...`, `go vet ./...` and `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...` unless the user narrows the scope.
