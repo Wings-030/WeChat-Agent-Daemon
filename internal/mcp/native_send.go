@@ -12,7 +12,7 @@ type NativeMedia struct{ Kind, Path string }
 func sendTools(b SessionBinding) []toolDefinition {
 	var defs []toolDefinition
 	add := func(name string, props map[string]any, required ...string) {
-		defs = append(defs, defineTool("wechat_"+name, props, required))
+		defs = append(defs, defineTool("wechat_"+name, b.targetProps(props), required))
 	}
 	if b.Capabilities.SendFile {
 		add("send_video", map[string]any{"path": stringProp()}, "path")
@@ -21,18 +21,20 @@ func sendTools(b SessionBinding) []toolDefinition {
 	add("send_share", map[string]any{"title": stringProp(), "url": stringProp(), "description": stringProp()}, "title", "url")
 	add("pat", map[string]any{"user_id": stringProp()}, "user_id")
 	add("send_contact_card", map[string]any{"contact_id": stringProp()}, "contact_id")
-	if strings.HasSuffix(b.ChatID, "@chatroom") {
+	if b.privateAdmin() || strings.HasSuffix(b.ChatID, "@chatroom") {
 		add("group_note", map[string]any{"text": stringProp(), "title": stringProp(), "join_message_id": stringProp()}, "text")
 	}
 	return defs
 }
 func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]any) error {
 	bad := errors.New("invalid send arguments")
-	if _, ok := args["chat_id"]; ok {
-		return bad
+	chat, err := s.privateTarget(b, args)
+	if err != nil {
+		return err
 	}
+	r.Chat = chat
 	get := func(k string) string { return strings.TrimSpace(strArg(args, k)) }
-	body := map[string]string{"threadId": b.ChatID}
+	body := map[string]string{"threadId": chat}
 	switch r.Tool {
 	case "wechat_send_share":
 		u, err := url.Parse(get("url"))
@@ -47,7 +49,7 @@ func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]a
 		}
 	case "wechat_pat":
 		id := get("user_id")
-		if !safeID(id) || (!strings.HasSuffix(b.ChatID, "@chatroom") && id != b.ChatID) {
+		if !safeID(id) || strings.HasSuffix(id, "@chatroom") || (!strings.HasSuffix(chat, "@chatroom") && id != chat) {
 			return bad
 		}
 		body["kind"] = "pat"
@@ -61,7 +63,7 @@ func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]a
 		body["contactId"] = id
 	case "wechat_group_note":
 		title, join, text := get("title"), get("join_message_id"), get("text")
-		if !strings.HasSuffix(b.ChatID, "@chatroom") || text == "" || strings.ContainsAny(text, "\r\n") || (title == "") == (join == "") {
+		if !strings.HasSuffix(chat, "@chatroom") || text == "" || strings.ContainsAny(text, "\r\n") || (title == "") == (join == "") {
 			return bad
 		}
 		body["kind"] = "group_note"

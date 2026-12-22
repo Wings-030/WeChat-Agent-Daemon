@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"wechat-agent-daemon/internal/mcp"
 )
 
@@ -28,6 +29,11 @@ func (a *Adapter) NativeAction(ctx context.Context, r mcp.NativeRequest) (any, e
 	case "wechat_send_video", "wechat_send_media_batch":
 		return a.sendAlbum(ctx, r)
 	case "wechat_send_share", "wechat_send_contact_card", "wechat_group_note", "wechat_pat":
+		if r.Tool == "wechat_pat" && strings.HasSuffix(r.Chat, "@chatroom") {
+			if !a.groupMember(ctx, r.Chat, r.Body["userId"]) || !r.Valid() {
+				return nil, denied
+			}
+		}
 		body := map[string]any{}
 		for k, v := range r.Body {
 			body[k] = v
