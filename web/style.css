@@ -240,6 +240,8 @@ dialog a { color: inherit; overflow-wrap: anywhere; }
 
 .memory-summary { grid-template-columns: 1.35fr 1fr 1fr; border-top: 2px solid; padding-bottom: 14px; }
 .memory-summary .badge { white-space: normal; font: 15px/1.5 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; }
+#owner-pairs details { min-width: 0; overflow-wrap: anywhere; color: var(--dim); font-size: 13px; line-height: 1.7; }
+#owner-pairs summary { cursor: pointer; color: var(--ink); }
 #memory-owner { padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .memory-toolbar { align-items: center; flex-wrap: wrap; }
 #memory-form { display: flex; gap: 8px; width: min(100%, 360px); scroll-margin-top: 94px; }

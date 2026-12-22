@@ -128,7 +128,7 @@ window.memoryPanel = ({$, all, node, api, adminPost, showToast, dateTime, isPaus
       const expired = entry.Expires > 0 && entry.Expires <= Date.now();
       const shareable = entry.Level === 4 && entry.Window.startsWith("webui:") &&
         /^(我)?(喜欢|爱喝|不喜欢|偏好)[一-龥a-zA-Z ]{1,16}$/.test(entry.Content);
-      if (memoryBound && !entry.Previous && !expired && !entry.Disputed && !n.superseded && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
+      if (memoryBound && n.isOwner && !entry.Previous && !expired && !entry.Disputed && !n.superseded && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
         const btn = node("button", shareable ? tr("授权社交使用") : tr("收回至私聊"));
         btn.type = "button";
         btn.onclick = async () => {
@@ -144,7 +144,7 @@ window.memoryPanel = ({$, all, node, api, adminPost, showToast, dateTime, isPaus
         };
         actions.append(btn);
       }
-      if (memoryBound && entry.Level === 4 && !expired && !n.superseded) {
+      if (memoryBound && n.isOwner && [3, 4].includes(entry.Level) && !expired && !n.superseded) {
         const btn = node("button", tr("更正"));
         btn.type = "button";
         btn.onclick = () => editMemory("correct", entry);
@@ -163,24 +163,29 @@ window.memoryPanel = ({$, all, node, api, adminPost, showToast, dateTime, isPaus
     $("owner-pairs").replaceChildren();
     for (const pair of pairs || []) {
       const label = paired ? tr("拆分身份") : tr("合并本人身份");
-      const btn = node("button", label + " · " + pair[1] + " / " + pair[3]);
+      const suffix = pairs.length > 1 ? " · …" + pair[1].slice(-5) : "";
+      const btn = node("button", label + suffix);
+      const details = node("details");
+      details.append(node("summary", tr("身份详情") + suffix),
+        node("div", "Native · " + pair[0] + " / " + pair[1]),
+        node("div", "OC · " + pair[2] + " / " + pair[3]));
       btn.onclick = async () => {
         if (!isPaused()) return showToast(tr("请先在顶部暂停自动回复"), true);
-        if (!confirm(label + tr("？请核实这两个私聊账号均属于本人。\nNative ") + pair[0] + " / " + pair[1] + "\nOC " + pair[2] + " / " + pair[3] + tr("\n清理相关会话上下文和待整理样本，历史事实保留原归属。拆分后共享事实暂停使用，重新合并同一对身份可恢复访问。"))) return;
+        if (!confirm(label + tr("？请核实这两个私聊账号均属于本人。\nNative ") + pair[0] + " / " + pair[1] + "\nOC " + pair[2] + " / " + pair[3] + tr("\n合并后，两端私聊都能读取本人此前的私密记忆。旧记忆及其更正保留原归属。拆分后各端仅保留自己的访问权限，共享记忆暂停使用，重新合并同一对身份后恢复。操作会清理相关会话上下文和待整理样本。"))) return;
         btn.disabled = true;
         try {
           await adminPost("memory/pair", { action: paired ? "split" : "link", pair });
           if (request === memoryRequest) refreshMemoryView();
         } catch (err) { btn.disabled = false; showToast(err.message, true); }
       };
-      $("owner-pairs").append(btn);
+      $("owner-pairs").append(btn, details);
     }
     $("memory-scope").className = "badge badge-ok";
     $("memory-scope").textContent = tr("全量记忆（含联系人与群聊）");
     $("memory-pending").textContent = pending + tr(" 条");
     $("memory-resets").textContent = pendingResets + tr(" 个");
     $("memory-owner").textContent = bound
-      ? [tr("Native 与 OC 管理员身份已核验"), ...(aliases || [])].join(" · ")
+      ? [tr("Native 与 OC 管理员身份已核验"), aliases?.[0] || tr("管理员本人")].join(" · ")
       : tr("核验 Native 与 OC 管理员绑定后，可管理本人私密记忆。");
     $("memory-add").hidden = !bound;
   }
@@ -316,7 +321,7 @@ window.memoryPanel = ({$, all, node, api, adminPost, showToast, dateTime, isPaus
     }
     const shareable = entry.Level === 4 && entry.Window.startsWith("webui:") &&
       /^(我)?(喜欢|爱喝|不喜欢|偏好)[一-龥a-zA-Z ]{1,16}$/.test(entry.Content);
-    if (bound && !entry.Previous && !expired && !entry.Disputed && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
+    if (bound && entry.IsOwner && !entry.Previous && !expired && !entry.Disputed && entry.Kind === "person" && (entry.Level === 1 || shareable)) {
       const button = node("button", shareable ? tr("授权社交使用") : tr("收回至私聊"));
       button.onclick = async () => {
         if (!confirm(shareable ? tr("允许在你参与的群聊中使用这条偏好？") : tr("将这条偏好收回至管理员私聊，并清理相关窗口的旧上下文？"))) return;
@@ -329,7 +334,7 @@ window.memoryPanel = ({$, all, node, api, adminPost, showToast, dateTime, isPaus
       };
       find(".actions").append(button);
     }
-    if (bound && entry.Level === 4 && !expired) {
+    if (bound && entry.IsOwner && [3, 4].includes(entry.Level) && !expired) {
       const button = document.createElement("button");
       button.textContent = tr("更正");
       button.onclick = () => editMemory("correct", entry);
