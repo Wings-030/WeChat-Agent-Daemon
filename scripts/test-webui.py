@@ -1,4 +1,5 @@
 """Optional integration test. Requires Python Playwright, Chromium and Go."""
+import calendar
 import os
 import shutil
 import socket
@@ -7,6 +8,35 @@ import tempfile
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+
+
+def exercise_usage(page):
+    loc = page.locator
+    expect(loc("#u-summary")).to_contain_text("40")
+    expect(loc("#u-heat button")).to_have_count(366 if calendar.isleap(int(loc("#u-year").input_value())) else 365)
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
+    page.click("#u-next")
+    expect(loc("#u-turns tbody tr")).to_have_count(10)
+    page.click("#u-prev")
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
+    loc("#u-turns button").first.click()
+    expect(loc("#u-detail")).to_contain_text("sample-00")
+    page.click("#u-close")
+    loc("#u-shape").select_option("line")
+    expect(loc("#u-trend circle").first).to_be_visible()
+    loc("#u-dimension").select_option("purpose")
+    expect(loc("#u-ranking tbody tr")).to_have_count(2)
+    loc("#u-ranking th button").first.click()
+    expect(loc("#u-ranking th button").first).to_contain_text("↑")
+    loc("#u-dimension").select_option("task")
+    expect(loc("#u-ranking")).to_contain_text("demo-task")
+    loc("#u-ranking tbody button").first.click()
+    expect(loc("#u-turns tbody tr")).to_have_count(14)
+    with page.expect_download() as dl:
+        page.click("#u-export")
+    assert len(dl.value.path().read_text(encoding="utf-8").splitlines()) == 15
+    page.click("#u-reset")
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
 
 
 def exercise_language(browser, url, width, height):
@@ -28,11 +58,13 @@ def exercise_language(browser, url, width, height):
     page.click("#login-form button")
     expect(loc("#usage-breakdown")).to_contain_text("Reused sessions")
     expect(loc("#health-alert")).to_contain_text("15% or less")
-    for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+    for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]:
         if loc("#menu-toggle").is_visible():
             page.click("#menu-toggle")
         page.click("[data-tab=" + name + "]")
         expect(loc("#tab-" + name + " h1")).to_be_visible()
+        if name == "usage":
+            exercise_usage(page)
         if name == "config":
             page.click("[data-group='5']")
             expect(loc("label[for=cfg-auto-quota]")).to_have_text("Automatic quota protection")
