@@ -161,7 +161,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 			draftCtx, stop := context.WithTimeout(ctx, 90*time.Second)
 			defer stop()
 			stage = "runtime"
-			spec := runtime.SessionSpec{TraceID: trace, DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: cfg.Runtime.Agy.ModelFor(chName, chatID), SystemPrompt: draftSystem(cfg)}
+			spec := runtime.SessionSpec{TraceID: trace, DraftOnly: true, Channel: chName, ChatID: chatID, SenderID: "webui_admin", Audience: &aud, ModelID: model, SystemPrompt: draftSystem(cfg)}
 			e.bindTools(draftCtx, &spec, valid, mcp.TurnHooks{})
 			text, err := writer.Draft(draftCtx, spec, runtime.BuildTurnPrompt(input))
 			if errors.Is(err, runtime.ErrQuotaExceeded) {
@@ -230,7 +230,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 		ChatID:          chatID,
 		SenderID:        "webui_admin",
 		Admin:           admin,
-		ModelID:         cfg.Runtime.Agy.ModelFor(chName, chatID),
+		ModelID:         model,
 		SystemPrompt:    e.chatSystem(cfg, chName, admin),
 		MediaSandboxDir: sandboxDir,
 	}
