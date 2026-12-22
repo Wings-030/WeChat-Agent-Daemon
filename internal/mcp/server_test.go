@@ -703,3 +703,20 @@ func TestToolCatalogBindings(t *testing.T) {
 		t.Errorf("unregistered tool or parameter: %s %v", name, d.Parameters)
 	}
 }
+
+func TestParticipantRoles(t *testing.T) {
+	cfg := config.Default()
+	cfg.Admins.NativeIDs = []string{"one", "two"}
+	s := Server{config: func() *config.Config { return cfg }}
+	b := SessionBinding{Channel: "native", SenderID: "one"}
+	msg := MessageSummary{ChatID: "g@chatroom", SenderID: "one", QuoteSenderID: "two"}
+	s.labelMessage(b, &msg)
+	if !msg.IsAdmin || !msg.IsCurrentRequester || !msg.QuoteRole.IsAdmin || msg.QuoteRole.IsCurrentRequester {
+		t.Fatal(msg)
+	}
+	cfg.Admins.NativeIDs = nil
+	s.labelMessage(b, &msg)
+	if msg.IsAdmin || msg.QuoteRole.IsAdmin {
+		t.Fatal("stale admin")
+	}
+}

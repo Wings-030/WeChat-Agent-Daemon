@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 )
 
 func (s *Server) historyAccount(b SessionBinding) string {
@@ -38,7 +39,29 @@ func historyTool() toolDefinition {
 	}, nil)
 }
 
+func (s *Server) participant(b SessionBinding, id string) ParticipantRole {
+	role := ParticipantRole{IsCurrentRequester: id != "" && id == b.SenderID}
+	if s.config != nil {
+		if cfg := s.config(); cfg != nil {
+			role.IsAdmin = runtime.IsAdmin(cfg.Admins, b.Channel, id, true)
+		}
+	}
+	return role
+}
+
+func (s *Server) labelMessage(b SessionBinding, msg *MessageSummary) {
+	if !strings.HasSuffix(msg.ChatID, "@chatroom") {
+		return
+	}
+	msg.ParticipantRole = s.participant(b, msg.SenderID)
+	if msg.QuoteSenderID != "" {
+		role := s.participant(b, msg.QuoteSenderID)
+		msg.QuoteRole = &role
+	}
+}
+
 type historyLine struct {
+	ParticipantRole
 	At     string `json:"at"`
 	Sender string `json:"sender"`
 	Text   string `json:"text"`
@@ -100,7 +123,7 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 			break
 		}
 		left -= len(text)
-		page.Messages = append(page.Messages, historyLine{l.OccurredAt.Local().Format(time.RFC3339), sender, string(text)})
+		page.Messages = append(page.Messages, historyLine{s.participant(b, l.SenderID), l.OccurredAt.Local().Format(time.RFC3339), sender, string(text)})
 	}
 	if ctx.Err() != nil || !b.Valid() || s.historyAccount(b) != account {
 		return nil, "permission_denied", denied
@@ -146,7 +169,8 @@ func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args ma
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
-	for _, msg := range msgs {
+	for i, msg := range msgs {
+		s.labelMessage(b, &msgs[i])
 		if msg.ChatID != chatID || chatID == "" {
 			return nil, "permission_denied", errors.New("message unavailable")
 		}
@@ -170,6 +194,7 @@ func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[
 	if msg.ChatID != chatID || msg.MessageID != msgID {
 		return nil, "permission_denied", errors.New("message unavailable")
 	}
+	s.labelMessage(b, &msg)
 	return msg, "", nil
 }
 
