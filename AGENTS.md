@@ -110,7 +110,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/memory/` — long-term memory database
 
-- `store.go` owns the memory schema, persistence, profiles and shared version filtering. `search.go` owns scoped FTS and vector retrieval, ranking and calls to `exposure.go` for read registration. `identity.go` links verified identities. `scope.go` defines access scopes. `audience.go` checks audience, evidence and fact writes.
+- `store.go` owns the memory schema, persistence, profiles and shared version filtering. `search.go` owns scoped FTS and vector retrieval, ranking and calls to `exposure.go` for read registration. `identity.go` projects verified owner pairs and their aliases without migrating facts. Keep private recall and grouped display tied to the current verified pair. `scope.go` defines access scopes. `audience.go` checks audience, evidence and fact writes.
 - `conflict.go` flags conflicts and blocked sources. `archive.go` archives duplicates. `exposure.go` tracks reads and pending session resets.
 - `embedding.go` handles embedding requests and vector math. `tokenizer.go` builds search tokens and FTS queries. `graph.go` constructs the memory graph. `center.go` supports inspection, export and visibility changes.
 - `memory_test.go` covers core behavior, `fact_test.go` evidence and privacy, `version_test.go` corrections and forgetting, `migrate_test.go` schema changes and `acceptance_test.go` forgetting after reindexing.
