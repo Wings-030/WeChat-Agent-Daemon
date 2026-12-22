@@ -21,6 +21,7 @@ import (
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/prompt"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -797,5 +798,74 @@ func TestCrossChatSchemaFollowsGroupSpeaker(t *testing.T) {
 				t.Fatal(speaker, name, listed)
 			}
 		}
+	}
+}
+
+// A reused endpoint must use the new turn's permissions even if the client
+// cached an administrator's tool schema.
+func TestReboundTurnTargets(t *testing.T) {
+	gw := &fakeGateway{}
+	s := NewServer(ServerOptions{Gateway: gw})
+	var previous string
+	for _, tc := range []struct {
+		name, sender, target string
+		admin, draft         bool
+		textOK, nativeOK     bool
+	}{
+		{"admin in group", "owner", "other", true, false, true, true},
+		{"next member", "friend", "other", false, false, false, false},
+		{"explicit same group", "friend", "g@chatroom", false, false, true, false},
+		{"implicit same group", "friend", "", false, false, true, true},
+		{"proactive owner", "webui_admin", "other", true, false, true, false},
+		{"proactive friend", "webui_admin", "other", false, false, false, false},
+		{"draft in current chat", "webui_admin", "", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := runtime.SessionSpec{Channel: "native", ChatID: "g@chatroom", SenderID: tc.sender, Admin: tc.admin, DraftOnly: tc.draft}
+			if tc.sender == "webui_admin" {
+				spec.ChatID = "friend"
+				if tc.admin {
+					spec.ChatID = "owner"
+				}
+			}
+			active := true
+			spec.Valid = func() bool { return active }
+			s.AttachTurn(t.Context(), &spec, Capabilities{SendText: true}, TurnHooks{})
+			token, _, release, err := spec.BindMCP(previous)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if previous != "" && token != previous {
+				t.Fatal("endpoint changed")
+			}
+			previous = token
+			b := s.sessions[token]
+			args := map[string]any{"text": "hello"}
+			dest := spec.ChatID
+			if tc.target != "" {
+				args["chat_id"] = tc.target
+				dest = tc.target
+			}
+			// Native target resolution alone does not grant access to a tool.
+			if got, err := s.nativeTarget(b, args); (err == nil) != tc.nativeOK || err == nil && got != dest {
+				t.Fatalf("native target %q: %v", got, err)
+			}
+			before := len(gw.sentTexts)
+			result := s.executeToolCall(t.Context(), b, "wechat_send_text", args)
+			if result.IsError == tc.textOK {
+				t.Fatalf("text result: %+v", result)
+			}
+			if tc.textOK {
+				if len(gw.sentTexts) != before+1 || gw.sentTexts[before].ChatID != dest {
+					t.Fatal("wrong recipient")
+				}
+				before++
+			}
+			active = false
+			if !s.executeToolCall(t.Context(), b, "wechat_send_text", args).IsError || len(gw.sentTexts) != before {
+				t.Fatal("denied or revoked turn sent text")
+			}
+		})
 	}
 }
