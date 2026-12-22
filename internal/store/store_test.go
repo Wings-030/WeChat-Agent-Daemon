@@ -332,3 +332,51 @@ func TestGroupWindowAfterReply(t *testing.T) {
 		t.Fatal(logs, err)
 	}
 }
+
+func TestDispatchRestartBoundary(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cur := ChannelCursor{Channel: "native", AccountID: "a"}
+	page := []Receipt{{EventKey: "pending", ChatID: "same", Payload: []byte("keep")}, {EventKey: "started", ChatID: "same", Payload: []byte("never replay")}}
+	ids, err := db.Receive(ctx, cur, page, nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AdmitReceipt(ctx, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.BeginDispatch(ctx, ids[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, account := range []string{"b", "a"} {
+		rows, err := db.Pending(ctx, cur.Channel, account, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if account == "b" {
+			if len(rows) != 0 {
+				t.Fatal("receipt crossed accounts")
+			}
+			continue
+		}
+		if len(rows) != 1 || rows[0].ID != ids[0] || !rows[0].Admitted || string(rows[0].Payload) != "keep" {
+			t.Fatalf("replay: %+v", rows)
+		}
+	}
+	if err = db.BeginDispatch(ctx, ids[1:]); err == nil {
+		t.Fatal("started receipt dispatched twice")
+	}
+}
