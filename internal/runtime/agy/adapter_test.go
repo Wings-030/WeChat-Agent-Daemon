@@ -47,6 +47,8 @@ func TestHelperACPServer(t *testing.T) {
 	turnCount := 0
 	currentSID := "fake-sid-1"
 	loaded := false
+	var model string
+	var modelSets int
 
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -120,6 +122,7 @@ func TestHelperACPServer(t *testing.T) {
 			}
 			currentSID = p.SessionID
 			loaded = true
+			model = "cli-default"
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
@@ -127,6 +130,12 @@ func TestHelperACPServer(t *testing.T) {
 			})
 
 		case "session/set_model":
+			var p struct {
+				ModelID string `json:"modelId"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			model = p.ModelID
+			modelSets++
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
@@ -246,7 +255,7 @@ func TestHelperACPServer(t *testing.T) {
 					},
 				},
 			})
-			reply := fmt.Sprintf("sid=%s turn=%d loaded=%v text=%s", p.SessionID, turnCount, loaded, promptText)
+			reply := fmt.Sprintf("sid=%s turn=%d loaded=%v model=%s sets=%d text=%s", p.SessionID, turnCount, loaded, model, modelSets, promptText)
 			if mode == "sticker" && len(p.Prompt) == 2 && p.Prompt[1].Type == "image" {
 				b, _ := json.Marshal(map[string]string{"Description": p.Prompt[1].MimeType + ":" + p.Prompt[1].Data})
 				reply = string(b)
@@ -452,6 +461,7 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg := newTestConfig(dir)
+	cfg.Runtime.Agy.DefaultModel = "helium-low"
 
 	st, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -508,7 +518,7 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunTurn #2 failed: %v", err)
 	}
-	if !strings.Contains(res2.Text, spec.SystemPrompt) || !strings.Contains(res2.Text, "turn=2") || res2.SessionID != res1.SessionID {
+	if !strings.Contains(res2.Text, "model=helium-low sets=1") || !strings.Contains(res2.Text, spec.SystemPrompt) || !strings.Contains(res2.Text, "turn=2") || res2.SessionID != res1.SessionID {
 		t.Fatalf("expected warm session reuse, got %+v", res2)
 	}
 
@@ -533,6 +543,9 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 	if strings.Contains(res3.Text, spec.SystemPrompt) || strings.Contains(res3.Text, "[System update]") ||
 		!strings.Contains(res3.Text, "text=resumed") || !strings.Contains(res3.Text, "loaded=true") || res3.SessionID != "stable-sid-1" {
 		t.Fatalf("expected session/load recovery, got %+v", res3)
+	}
+	if !strings.Contains(res3.Text, "model=helium-low sets=1") {
+		t.Fatalf("expected configured model before first resumed prompt, got %q", res3.Text)
 	}
 	if cs, err := st.GetChatSession(ctx, "native", "friend1"); err != nil || cs.PromptHash != promptDigest(spec.SystemPrompt) {
 		t.Fatalf("expected persisted prompt hash, got %+v err=%v", cs, err)
