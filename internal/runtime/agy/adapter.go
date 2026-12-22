@@ -169,7 +169,7 @@ func (a *Adapter) RunTurn(
 	defer mp.active.Store(nil)
 
 	call.stage = "session"
-	recovered, err := a.ensureSession(turnCtx, cfg, spec, mp, cwd)
+	recovered, err := a.ensureSession(turnCtx, spec, mp, cwd, model)
 	if err != nil {
 		if errors.Is(err, runtime.ErrProcessExited) {
 			a.evictProcess(spec.Channel, spec.ChatID, mp)
@@ -449,21 +449,22 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 	return mp, nil
 }
 
-func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec runtime.SessionSpec, mp *managedProc, cwd string) (recovered bool, err error) {
-	desiredModel := strings.TrimSpace(spec.ModelID)
-	if desiredModel == "" {
-		desiredModel = strings.TrimSpace(cfg.Runtime.Agy.DefaultModel)
+func (a *Adapter) ensureSession(ctx context.Context, spec runtime.SessionSpec, mp *managedProc, cwd, desiredModel string) (recovered bool, err error) {
+	applyModel := func() error {
+		if desiredModel == "" || desiredModel == mp.modelID {
+			return nil
+		}
+		if err := mp.client.SessionSetModel(ctx, mp.sessionID, desiredModel); err != nil {
+			return fmt.Errorf("agy: set model %q: %w", desiredModel, err)
+		}
+		mp.modelID = desiredModel
+		a.logger.Debug("agy session model set", "channel", spec.Channel, "chat_id", spec.ChatID, "model", desiredModel)
+		return nil
 	}
 
 	mp.reused = mp.sessionID != ""
-	if mp.sessionID != "" {
-		if desiredModel != "" && desiredModel != mp.modelID {
-			if setErr := mp.client.SessionSetModel(ctx, mp.sessionID, desiredModel); setErr != nil {
-				return false, fmt.Errorf("agy: set model %q: %w", desiredModel, setErr)
-			}
-			mp.modelID = desiredModel
-		}
-		return false, nil
+	if mp.reused {
+		return false, applyModel()
 	}
 
 	if a.store != nil {
@@ -473,17 +474,12 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 				if loadErr == nil {
 					mp.reused = true
 					mp.sessionID = cs.AgentSessionID
-					mp.modelID = cs.ModelID
+					// Only trust model selections acknowledged by this process.
+					mp.modelID = ""
 					if cs.PromptHash == promptDigest(spec.SystemPrompt) {
 						mp.systemPrompt = spec.SystemPrompt
 					}
-					if desiredModel != "" && desiredModel != mp.modelID {
-						if setErr := mp.client.SessionSetModel(ctx, mp.sessionID, desiredModel); setErr != nil {
-							return false, fmt.Errorf("agy: set model %q: %w", desiredModel, setErr)
-						}
-						mp.modelID = desiredModel
-					}
-					return false, nil
+					return false, applyModel()
 				}
 				if errors.Is(loadErr, runtime.ErrQuotaExceeded) || errors.Is(loadErr, runtime.ErrAuthRequired) || ctx.Err() != nil {
 					return false, loadErr
@@ -503,11 +499,8 @@ func (a *Adapter) ensureSession(ctx context.Context, cfg *config.Config, spec ru
 	}
 	mp.sessionID = sid
 	mp.systemPrompt = spec.SystemPrompt
-	if desiredModel != "" {
-		if setErr := mp.client.SessionSetModel(ctx, sid, desiredModel); setErr != nil {
-			return false, fmt.Errorf("agy: set model %q: %w", desiredModel, setErr)
-		}
-		mp.modelID = desiredModel
+	if err := applyModel(); err != nil {
+		return false, err
 	}
 
 	if a.store != nil {
