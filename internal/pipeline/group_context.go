@@ -20,9 +20,13 @@ type groupLine struct {
 	prefixSize int
 }
 
-func chatLine(at time.Time, name, id, mark, body string) groupLine {
+func (batch DebouncedBatch) chatLine(at time.Time, name, id, mark, body string) groupLine {
+	current := mark != ""
+	if batch.IsGroup && runtime.IsAdmin(batch.admins, batch.Channel, id, true) {
+		mark += prompts.AdminMarker
+	}
 	prefix, content := prompts.ChatLine(at, name, id, mark, body)
-	return groupLine{at: at.UnixMilli(), current: mark != "", prefixSize: utf8.RuneCountInString(prefix), text: prefix + content}
+	return groupLine{at: at.UnixMilli(), current: current, prefixSize: utf8.RuneCountInString(prefix), text: prefix + content}
 }
 
 // Replace logged placeholders with the actual input, including quotes and media.
@@ -45,13 +49,13 @@ func groupTimeline(batch DebouncedBatch, bodies []string, logs []store.ChatLog, 
 		if batch.Items[i].FollowUp {
 			mark = prompts.FollowUp
 		}
-		lines = append(lines, chatLine(at, batch.SenderName, batch.SenderID, mark, bodies[i]))
+		lines = append(lines, batch.chatLine(at, batch.SenderName, batch.SenderID, mark, bodies[i]))
 	}
 	for _, l := range logs {
 		if i, ok := current[l.MessageID]; ok {
 			add(i, l.OccurredAt)
 		} else if strings.TrimSpace(l.Content) != "" {
-			lines = append(lines, chatLine(l.OccurredAt, l.SenderName, l.SenderID, "", l.Content))
+			lines = append(lines, batch.chatLine(l.OccurredAt, l.SenderName, l.SenderID, "", l.Content))
 		}
 	}
 	for i, it := range batch.Items {

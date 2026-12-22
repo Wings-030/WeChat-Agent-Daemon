@@ -288,3 +288,12 @@ func TestGroupPatTurn(t *testing.T) {
 		t.Fatalf("pat reply targeted the sender: %+v", sent)
 	}
 }
+
+func TestGroupAdminLabelsUseIDs(t *testing.T) {
+	b := DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "other", SenderName: "owner", admins: config.AdminsConfig{NativeIDs: []string{"owner", "second"}}, Items: []DebouncedItem{{Quote: &channel.QuoteInfo{SenderID: "second", SenderName: "alias", Text: "hi"}}}}
+	lines, _, _ := assembleBatchInput(b)
+	got := groupTimeline(b, lines, []store.ChatLog{{SenderID: "owner", SenderName: "new name", Content: "old"}}, config.Default().Pipeline)
+	if !strings.Contains(got, "[Admin] new name") || !strings.Contains(got, "[Admin] alias") || strings.Contains(got, ">[Admin]") || b.Admin {
+		t.Fatal(got)
+	}
+}

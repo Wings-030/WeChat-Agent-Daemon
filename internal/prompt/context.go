@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	AdminMarker            = "[Admin] "
 	Assistant              = "Assistant"
 	User                   = "User"
 	Member                 = "Member"
