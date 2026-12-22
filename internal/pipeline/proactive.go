@@ -243,6 +243,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	spec.Purpose = "proactive"
 	if req.scheduled != nil {
 		spec.Purpose = "scheduled"
+		spec.Ephemeral = true
 	}
 	hooks := mcp.TurnHooks{}
 	delivery := e.newDelivery(ctx, &spec, account, valid, &hooks)
