@@ -2,21 +2,19 @@ package pipeline
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
-	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/scheduler"
 	"wechat-agent-daemon/internal/store"
 )
 
 func (e *Engine) taskAllowed(c *config.Config, t scheduler.Target) bool {
-	ev := channel.InboundEvent{Channel: t.Channel, AccountID: t.Account, ChatID: t.Chat, SenderID: t.Chat, IsGroup: strings.HasSuffix(t.Chat, "@chatroom")}
-	admin := runtime.IsAdmin(c.Admins, ev.Channel, ev.ChatID, ev.IsGroup)
-	return !e.IsPaused() && mcp.ScheduleAllowed(c, t) && e.access(c, ev, admin)
+	group, admin := proactiveTarget(c, t.Channel, t.Chat)
+	ev := channel.InboundEvent{Channel: t.Channel, AccountID: t.Account, ChatID: t.Chat, SenderID: t.Chat, IsGroup: group}
+	return !e.IsPaused() && runtime.ScheduleAllowed(c, t) && e.access(c, ev, admin)
 }
 func (e *Engine) dispatchTask(ctx context.Context, t *scheduler.Task) error {
 	status := "denied"

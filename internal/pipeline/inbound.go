@@ -200,13 +200,13 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		OccurredAt:  ev.OccurredAt,
 	}
 	meta := DebouncedBatch{
-		AccountID: ev.AccountID, binding: binding, generation: e.generation(ev.Channel, ev.ChatID, false),
-		Channel:    ev.Channel,
-		ChatID:     ev.ChatID,
-		SenderID:   ev.SenderID,
-		SenderName: ev.SenderName,
-		IsGroup:    ev.IsGroup,
-		Admin:      admin,
+		TurnPermissions: runtime.TurnPermissions{Channel: ev.Channel, SenderID: ev.SenderID, Admin: admin},
+		AccountID:       ev.AccountID,
+		binding:         binding,
+		generation:      e.generation(ev.Channel, ev.ChatID, false),
+		ChatID:          ev.ChatID,
+		SenderName:      ev.SenderName,
+		IsGroup:         ev.IsGroup,
 	}
 	enqueue := func() bool {
 		return e.debouncer.Add(meta, item, cfg.Pipeline.DebounceWindow.Std(), func(batch DebouncedBatch) {

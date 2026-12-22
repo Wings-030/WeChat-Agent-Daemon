@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"testing"
+
+	"wechat-agent-daemon/internal/runtime"
 )
 
 func TestNativeSendBoundary(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	b := SessionBinding{ChatID: "g@chatroom", SenderID: "alice", Admin: false}
+	b := SessionBinding{TurnPermissions: runtime.TurnPermissions{SenderID: "alice", Admin: false}, ChatID: "g@chatroom"}
 	for _, tc := range []struct {
 		tool string
 		args map[string]any
@@ -30,11 +32,11 @@ func TestNativeSendBoundary(t *testing.T) {
 func TestAdminSenderTargets(t *testing.T) {
 	s := &Server{}
 	for _, b := range []SessionBinding{
-		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "owner"},
-		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "g@chatroom"},
-		{Channel: "native", SenderID: "owner", ChatID: "owner"},
-		{Channel: "native", SenderID: "other", ChatID: "g@chatroom"},
-		{Channel: "native", Admin: true, SenderID: "webui_admin", ChatID: "owner"},
+		{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: true, SenderID: "owner"}, ChatID: "owner"},
+		{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: true, SenderID: "owner"}, ChatID: "g@chatroom"},
+		{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner"}, ChatID: "owner"},
+		{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "other"}, ChatID: "g@chatroom"},
+		{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: true, SenderID: "webui_admin"}, ChatID: "owner"},
 	} {
 		r := NativeRequest{Tool: "wechat_pat"}
 		err := s.buildSend(b, &r, map[string]any{"chat_id": "other@chatroom", "user_id": "member"})

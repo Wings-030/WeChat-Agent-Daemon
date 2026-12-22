@@ -6,6 +6,7 @@ import (
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -27,7 +28,13 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	s := NewServer(ServerOptions{State: db, Memory: mem, Config: func() *config.Config { return cfg }})
 	chat := "g@chatroom"
 	a := memory.Audience{Window: memory.Window("native", "a", chat), Group: true, Person: "alice", Source: "gone", Text: "我喜欢抹茶"}
-	b := SessionBinding{Channel: "native", ChatID: chat, SenderID: "alice", Admin: false, Valid: func() bool { return true }, Audience: &a, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "alice", Admin: false},
+		ChatID:          chat,
+		Valid:           func() bool { return true },
+		Audience:        &a,
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	at := time.Now().Truncate(time.Second)
 	add := func(account, group, text string) {
 		if _, err := db.AppendChatLog(ctx, store.ChatLog{AccountID: account, Channel: "native", ChatID: group, SenderName: "alice", MessageID: text, Content: text, OccurredAt: at, Direction: "incoming", Recalled: text == "recalled"}); err != nil {

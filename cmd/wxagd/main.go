@@ -460,10 +460,8 @@ func runSmokeTurn(
 	}
 
 	spec := runtime.SessionSpec{
-		Channel:         "native",
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "smoke-user", Admin: admin},
 		ChatID:          chatID,
-		SenderID:        "smoke-user",
-		Admin:           admin,
 		ModelID:         modelID,
 		SystemPrompt:    runtime.BuildSystemPrompt(cfg.Persona.SystemPrompt, admin),
 		MediaSandboxDir: chatSandbox,

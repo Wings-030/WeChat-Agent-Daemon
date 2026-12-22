@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -67,7 +68,12 @@ func TestVoiceDelivery(t *testing.T) {
 			defer st.Close()
 			g := &voiceFake{status: tc.status}
 			s := NewServer(ServerOptions{Gateway: g, State: st, Config: func() *config.Config { return cfg }})
-			b := SessionBinding{Channel: "native", ChatID: "chat", Admin: false, Capabilities: Capabilities{SendVoice: true, SendText: true}, Valid: func() bool { return !revoked.Load() }}
+			b := SessionBinding{
+				TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: false},
+				ChatID:          "chat",
+				Capabilities:    Capabilities{SendVoice: true, SendText: true},
+				Valid:           func() bool { return !revoked.Load() },
+			}
 			var outcomes []error
 			b.Hooks.OnDelivery = func(err error) { outcomes = append(outcomes, err) }
 			const tool = "wechat_send_voice"

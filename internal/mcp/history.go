@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) historyAccount(b SessionBinding) string {
-	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.nativeAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
+	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.IsNativeAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
 		return ""
 	}
 	cfg := s.config()
@@ -38,7 +38,7 @@ func historyTool(b SessionBinding) toolDefinition {
 		"until":   stringProp(),
 	})
 	var required []string
-	if b.nativeAdmin() && !strings.HasSuffix(b.ChatID, "@chatroom") {
+	if b.IsNativeAdmin() && !strings.HasSuffix(b.ChatID, "@chatroom") {
 		required = []string{"chat_id"}
 	}
 	return defineTool("wechat_group_history", props, required)
@@ -66,7 +66,7 @@ func (s *Server) labelMessage(b SessionBinding, msg *MessageSummary) {
 }
 
 func (s *Server) patResults(ctx context.Context, b SessionBinding, chat string) map[string]string {
-	if !b.nativeAdmin() || s.state == nil || s.config == nil || !strings.HasSuffix(chat, "@chatroom") {
+	if !b.IsNativeAdmin() || s.state == nil || s.config == nil || !strings.HasSuffix(chat, "@chatroom") {
 		return nil
 	}
 	results, _ := s.state.RecentPatResults(ctx, chat)

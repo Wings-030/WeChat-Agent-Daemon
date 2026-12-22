@@ -20,10 +20,8 @@ type AuditRecorder interface {
 
 // PermissionRequest describes a tool invocation awaiting host policy evaluation.
 type PermissionRequest struct {
-	Channel         string
+	TurnPermissions
 	ChatID          string
-	SenderID        string
-	Admin           bool
 	Engine          string
 	ToolName        string
 	ToolKind        string
@@ -35,36 +33,6 @@ type PermissionRequest struct {
 type PermissionDecision struct {
 	Allowed bool
 	Reason  string
-}
-
-// IsAdmin reports whether the verified sender is the configured administrator.
-// It uses the channel's sender identity, never the room ID or nickname.
-func IsAdmin(admins config.AdminsConfig, channel, senderID string, isGroup bool) bool {
-	sender := strings.TrimSpace(senderID)
-	if sender == "" || strings.HasSuffix(sender, "@chatroom") {
-		return false
-	}
-
-	var list []string
-	switch strings.ToLower(strings.TrimSpace(channel)) {
-	case "native":
-		list = admins.NativeIDs
-	case "weixinoc", "weixin_oc":
-		// QR login binds one private owner. Group members never elevate.
-		if isGroup || len(admins.WeixinOCIDs) != 1 {
-			return false
-		}
-		list = admins.WeixinOCIDs
-	default:
-		return false
-	}
-
-	for _, id := range list {
-		if strings.TrimSpace(id) == sender {
-			return true
-		}
-	}
-	return false
 }
 
 // SlidingWindowLimiter enforces per-key count limits over a rolling time window.

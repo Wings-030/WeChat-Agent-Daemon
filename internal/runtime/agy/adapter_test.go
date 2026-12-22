@@ -347,11 +347,9 @@ func TestAgySendsAudioPromptBlock(t *testing.T) {
 	defer a.Close()
 
 	spec := runtime.SessionSpec{
-		Channel:      "native",
-		ChatID:       "voice-chat",
-		SenderID:     "voice-user",
-		Admin:        true,
-		SystemPrompt: "persona",
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "voice-user", Admin: true},
+		ChatID:          "voice-chat",
+		SystemPrompt:    "persona",
 	}
 	audio := []byte("RIFFfakewav")
 	res, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{
@@ -385,11 +383,9 @@ func TestAgyPromptHashSkipsUnchangedReload(t *testing.T) {
 		})
 	}
 	spec := runtime.SessionSpec{
-		Channel:      "native",
-		ChatID:       "hashchat",
-		SenderID:     "u",
-		Admin:        false,
-		SystemPrompt: "persona",
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "u", Admin: false},
+		ChatID:          "hashchat",
+		SystemPrompt:    "persona",
 	}
 
 	a1 := newAdapter()
@@ -481,11 +477,9 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 
 	// 1. A public first turn uses the shared CLI flags and live permission callback.
 	spec := runtime.SessionSpec{
-		Channel:      "native",
-		ChatID:       "friend1",
-		SenderID:     "friend1",
-		Admin:        false,
-		SystemPrompt: "persona",
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+		ChatID:          "friend1",
+		SystemPrompt:    "persona",
 	}
 	var previousKeys []string
 	releases := 0
@@ -596,8 +590,8 @@ func TestAgyPermissionStringIDAndPolicyAudit(t *testing.T) {
 	defer adapter.Close()
 
 	res, err := adapter.RunTurn(ctx, runtime.SessionSpec{
-		Channel: "native", ChatID: "friend1", SenderID: "friend1",
-		Admin: false,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
+		ChatID:          "friend1",
 	}, runtime.PromptInput{Text: "check"}, nil)
 	if err != nil {
 		t.Fatalf("RunTurn permission_check failed: %v", err)
@@ -617,8 +611,8 @@ func TestAgyPermissionStringIDAndPolicyAudit(t *testing.T) {
 
 	// Also verify the administrator turn launches with default customizations.
 	if _, err := adapter.RunTurn(ctx, runtime.SessionSpec{
-		Channel: "native", ChatID: "adminDM", SenderID: "admin",
-		Admin: true,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "admin", Admin: true},
+		ChatID:          "adminDM",
 	}, runtime.PromptInput{Text: "admin"}, nil); err != nil {
 		t.Fatalf("admin RunTurn failed: %v", err)
 	}
@@ -660,8 +654,8 @@ func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
 	defer adapterFailLoad.Close()
 
 	res, err := adapterFailLoad.RunTurn(ctx, runtime.SessionSpec{
-		Channel: "native", ChatID: "chatR", SenderID: "u1",
-		Admin: false,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "u1", Admin: false},
+		ChatID:          "chatR",
 	}, runtime.PromptInput{Text: "follow up", RecoverText: func(logs []store.ChatLog) string { return runtime.FormatColdStartHistory(logs) + "\nmerged follow up" }}, nil)
 	if err != nil {
 		t.Fatalf("expected cold-start fallback to succeed, got %v", err)
@@ -683,8 +677,8 @@ func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
 
 	start := time.Now()
 	_, err = adapterHang.RunTurn(ctx, runtime.SessionSpec{
-		Channel: "native", ChatID: "chatHang", SenderID: "u1",
-		Admin: false,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "u1", Admin: false},
+		ChatID:          "chatHang",
 	}, runtime.PromptInput{Text: "hang"}, nil)
 	if !errors.Is(err, runtime.ErrTurnTimeout) {
 		t.Fatalf("expected ErrTurnTimeout, got %v", err)
@@ -703,8 +697,8 @@ func TestAgyColdStartFallbackTimeoutAndAuthRequired(t *testing.T) {
 	defer adapterAuth.Close()
 
 	_, err = adapterAuth.RunTurn(ctx, runtime.SessionSpec{
-		Channel: "native", ChatID: "chatAuth", SenderID: "u1",
-		Admin: false,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "u1", Admin: false},
+		ChatID:          "chatAuth",
 	}, runtime.PromptInput{Text: "hi"}, nil)
 	if !errors.Is(err, runtime.ErrAuthRequired) {
 		t.Fatalf("expected ErrAuthRequired, got %v", err)
@@ -740,7 +734,11 @@ func TestGroupPermissionChangesWithoutChangingSession(t *testing.T) {
 	var sid string
 	var process *managedProc
 	for _, sender := range []string{"friend", "owner", "other", "owner"} {
-		spec := runtime.SessionSpec{Channel: "native", ChatID: "room@chatroom", SenderID: sender, Admin: runtime.IsAdmin(cfg.Admins, "native", sender, true), Valid: func() bool { return true }}
+		spec := runtime.SessionSpec{
+			TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: sender, Admin: runtime.IsAdmin(cfg.Admins, "native", sender, true)},
+			ChatID:          "room@chatroom",
+			Valid:           func() bool { return true },
+		}
 		result, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{Text: "check"}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -774,9 +772,15 @@ func TestDraftIncidents(t *testing.T) {
 			defer db.Close()
 			a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: db, CommandFactory: fakeCommandFactory(mode, "")})
 			defer a.Close()
-			spec := runtime.SessionSpec{ModelID: "test", DraftOnly: true, TraceID: "trial", Valid: func() bool { return true }, BindMCP: func(string) (string, runtime.MCPServerSpec, func(), error) {
-				return "", runtime.MCPServerSpec{}, func() {}, nil
-			}}
+			spec := runtime.SessionSpec{
+				TurnPermissions: runtime.TurnPermissions{DraftOnly: true},
+				ModelID:         "test",
+				TraceID:         "trial",
+				Valid:           func() bool { return true },
+				BindMCP: func(string) (string, runtime.MCPServerSpec, func(), error) {
+					return "", runtime.MCPServerSpec{}, func() {}, nil
+				},
+			}
 			_, err = a.Draft(t.Context(), spec, "private-prompt")
 			if err == nil || a.Monitor().Failures != 1 {
 				t.Fatalf("draft result: %v", err)

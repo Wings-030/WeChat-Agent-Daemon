@@ -21,6 +21,7 @@ import (
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/prompt"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -138,11 +139,9 @@ func TestMCPAuthLifecycleToolsFilteringAndNoRetry(t *testing.T) {
 	caps := DefaultP0Capabilities()
 	caps.SendSticker = false
 	pubTok, pubURL, err := srv.RegisterSession(SessionBinding{
-		Channel:      "native",
-		ChatID:       "chatA",
-		SenderID:     "userA",
-		Admin:        false,
-		Capabilities: caps,
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "userA", Admin: false},
+		ChatID:          "chatA",
+		Capabilities:    caps,
 	})
 	if err != nil {
 		t.Fatalf("RegisterSession failed: %v", err)
@@ -266,13 +265,16 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 	defer srv.Close(context.Background())
 
 	pubTok, pubURL, _ := srv.RegisterSession(SessionBinding{
-		Channel: "native", ChatID: "chatA", SenderID: "userA",
-		Admin: false, MediaSandboxDir: sandboxDir, OutputDir: func() string { return allowDir },
-		Capabilities: DefaultP0Capabilities(),
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "userA", Admin: false},
+		ChatID:          "chatA",
+		MediaSandboxDir: sandboxDir,
+		OutputDir:       func() string { return allowDir },
+		Capabilities:    DefaultP0Capabilities(),
 	})
 	admTok, admURL, _ := srv.RegisterSession(SessionBinding{
-		Channel: "native", ChatID: "admDM", SenderID: "adm",
-		Admin: true, Capabilities: DefaultP0Capabilities(),
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "adm", Admin: true},
+		ChatID:          "admDM",
+		Capabilities:    DefaultP0Capabilities(),
 	})
 
 	// 1. Allowed nanobanana image succeeds and is auto-cleaned after send.
@@ -354,7 +356,7 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 
 func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	s := NewServer(ServerOptions{})
-	binding := SessionBinding{Channel: "native", ChatID: "room", SenderID: "first", Admin: false}
+	binding := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "first", Admin: false}, ChatID: "room"}
 	token, endpoint, release, err := s.BindTurn(binding)("")
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +435,7 @@ func TestBridgeRequiresSessionOwnership(t *testing.T) {
 
 func TestToolErrorDoesNotEchoCredentials(t *testing.T) {
 	srv := NewServer(ServerOptions{Gateway: &fakeGateway{sendTextErr: &GatewayError{Code: "secret-marker", Message: "secret-marker"}}})
-	b := SessionBinding{Channel: "native", ChatID: "a", Admin: false, Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: false}, ChatID: "a", Capabilities: DefaultP0Capabilities()}
 	res := srv.executeToolCall(t.Context(), b, "wechat_send_text", map[string]any{"text": "test"})
 	raw, _ := json.Marshal(res)
 	if !res.IsError || bytes.Contains(raw, []byte("secret-marker")) {
@@ -453,7 +455,12 @@ func TestUnconfirmedImageIsRetained(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(ServerOptions{Gateway: &pendingImageGateway{}, Images: NewImageBridge(ImageBridgeConfig{AllowlistDirs: []string{root}, AutoCleanup: true})})
-	b := SessionBinding{Channel: "native", ChatID: "a", Admin: false, Capabilities: DefaultP0Capabilities(), OutputDir: func() string { return root }}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: false},
+		ChatID:          "a",
+		Capabilities:    DefaultP0Capabilities(),
+		OutputDir:       func() string { return root },
+	}
 	_, code, err := srv.callSendImage(t.Context(), b, map[string]any{"path": path})
 	if err == nil || code != "send_unconfirmed" {
 		t.Fatal(code, err)
@@ -530,7 +537,11 @@ func TestSendTextSkipsSilenceSentinel(t *testing.T) {
 	ctx := t.Context()
 	gw := &fakeGateway{}
 	srv := NewServer(ServerOptions{Gateway: gw})
-	b := SessionBinding{Channel: "native", ChatID: "chat", SenderID: "user", Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "user"},
+		ChatID:          "chat",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	for _, text := range []string{"[SKIP]", " skip ", "[Skip]"} {
 		res, code, err := srv.callSendText(ctx, b, map[string]any{"text": text})
 		if err != nil || code != "" {
@@ -596,7 +607,7 @@ func TestToolSchemaBudget(t *testing.T) {
 func TestToolDescriptionsAndScopedParameters(t *testing.T) {
 	s := &Server{}
 	for _, admin := range []bool{false, true} {
-		b := SessionBinding{Channel: "native", Admin: admin, Capabilities: DefaultP0Capabilities()}
+		b := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: admin}, Capabilities: DefaultP0Capabilities()}
 		b.Capabilities.SendText = true
 		b.Capabilities.SendImage = true
 		tools := append(s.listToolsForBinding(b), sendTools(b)...)
@@ -644,10 +655,11 @@ type catalogGateway struct {
 	NativeGateway
 }
 
-func TestToolCatalogBindings(t *testing.T) {
+func catalogFixture() (*Server, Capabilities, TurnHooks) {
 	cfg := config.Default()
 	cfg.Channels.Native.Enabled = true
 	cfg.Channels.Native.AccountID = "account"
+	cfg.Admins.NativeIDs = []string{"owner"}
 	cfg.Access.DMMode = "open"
 	cfg.Peripherals.TTS.Enabled = true
 	s := &Server{gateway: &catalogGateway{}, state: &store.Store{}, memory: &memory.Store{}, config: func() *config.Config { return cfg }}
@@ -655,12 +667,25 @@ func TestToolCatalogBindings(t *testing.T) {
 	caps.SendVoice = true
 	valid := func() bool { return true }
 	hooks := TurnHooks{Admin: &AdminTurn{Write: "wechat_forward", Valid: valid}, Queue: func(context.Context, SendStickerRequest) error { return nil }, React: func(context.Context, Reaction) error { return nil }}
+	return s, caps, hooks
+}
+
+func TestToolCatalogBindings(t *testing.T) {
+	s, caps, hooks := catalogFixture()
+	valid := hooks.Admin.Valid
 	var all [][]toolDefinition
 	for _, ch := range []string{"native", "weixinoc"} {
 		for _, chat := range []string{"peer", "g@chatroom"} {
 			for _, admin := range []bool{true, false} {
 				for _, draft := range []bool{false, true} {
-					b := SessionBinding{Channel: ch, ChatID: chat, SenderID: "peer", Admin: admin, DraftOnly: draft, Capabilities: caps, Hooks: hooks, Valid: valid, Audience: &memory.Audience{Group: chat != "peer", Window: memory.Window(ch, "account", chat)}}
+					b := SessionBinding{
+						TurnPermissions: runtime.TurnPermissions{Channel: ch, SenderID: "peer", Admin: admin, DraftOnly: draft},
+						ChatID:          chat,
+						Capabilities:    caps,
+						Hooks:           hooks,
+						Valid:           valid,
+						Audience:        &memory.Audience{Group: chat != "peer", Window: memory.Window(ch, "account", chat)},
+					}
 					all = append(all, s.listToolsForBinding(b))
 				}
 			}
@@ -668,7 +693,7 @@ func TestToolCatalogBindings(t *testing.T) {
 	}
 	for _, write := range []string{"wechat_add_friend", "wechat_accept_friend"} {
 		hooks.Admin.Write = write
-		all = append(all, adminTools(SessionBinding{Admin: true, Hooks: hooks}))
+		all = append(all, adminTools(SessionBinding{TurnPermissions: runtime.TurnPermissions{Admin: true}, Hooks: hooks}))
 	}
 	unseen := prompt.ToolDefaults()
 	for _, list := range all {
@@ -708,7 +733,7 @@ func TestParticipantRoles(t *testing.T) {
 	cfg := config.Default()
 	cfg.Admins.NativeIDs = []string{"one", "two"}
 	s := Server{config: func() *config.Config { return cfg }}
-	b := SessionBinding{Channel: "native", SenderID: "one"}
+	b := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "one"}}
 	msg := MessageSummary{ChatID: "g@chatroom", SenderID: "one", QuoteSenderID: "two"}
 	s.labelMessage(b, &msg)
 	if !msg.IsAdmin || !msg.IsCurrentRequester || !msg.QuoteRole.IsAdmin || msg.QuoteRole.IsCurrentRequester {
@@ -730,7 +755,11 @@ func (*rejectedPatGateway) NativeAction(context.Context, NativeRequest) (any, er
 func TestRejectedPatAllowsText(t *testing.T) {
 	gw := &rejectedPatGateway{}
 	s := NewServer(ServerOptions{Gateway: gw})
-	b := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "member", Capabilities: DefaultP0Capabilities()}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "member"},
+		ChatID:          "g@chatroom",
+		Capabilities:    DefaultP0Capabilities(),
+	}
 	var failed bool
 	b.Hooks.OnDelivery = func(err error) { failed = failed || err != nil }
 	r := s.executeToolCall(t.Context(), b, "wechat_pat", map[string]any{"user_id": "member"})
@@ -754,7 +783,13 @@ func TestPatHistoryCorrelation(t *testing.T) {
 	gw := &rejectedPatGateway{}
 	s := NewServer(ServerOptions{Gateway: gw, State: db, Audit: db, Config: func() *config.Config { return cfg }})
 	chat := "g@chatroom"
-	b := SessionBinding{Channel: "native", ChatID: chat, SenderID: "member", Capabilities: DefaultP0Capabilities(), Audience: &memory.Audience{Window: memory.Window("native", "a", chat), Group: true, Source: "followup"}, Hooks: TurnHooks{PatMessageID: "original"}}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "member"},
+		ChatID:          chat,
+		Capabilities:    DefaultP0Capabilities(),
+		Audience:        &memory.Audience{Window: memory.Window("native", "a", chat), Group: true, Source: "followup"},
+		Hooks:           TurnHooks{PatMessageID: "original"},
+	}
 	s.executeToolCall(ctx, b, "wechat_pat", map[string]any{"user_id": "member"})
 	msgs := []MessageSummary{{Type: "pat", ChatID: chat, MessageID: "original"}, {Type: "pat", ChatID: chat, MessageID: "different"}}
 	s.labelMessages(ctx, b, chat, msgs)
@@ -782,7 +817,13 @@ func TestCrossChatSchemaFollowsGroupSpeaker(t *testing.T) {
 	cfg.Peripherals.TTS.Enabled = true
 	s := &Server{gateway: &catalogGateway{}, config: func() *config.Config { return cfg }, state: &store.Store{}, memory: &memory.Store{}}
 	chat := "g@chatroom"
-	b := SessionBinding{Channel: "native", ChatID: chat, Valid: func() bool { return true }, Audience: &memory.Audience{Group: true, Window: memory.Window("native", "a", chat)}, Capabilities: Capabilities{SendText: true, SendFile: true, SendVoice: true, SendSticker: true, ReadMessages: true}}
+	b := SessionBinding{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native"},
+		ChatID:          chat,
+		Valid:           func() bool { return true },
+		Audience:        &memory.Audience{Group: true, Window: memory.Window("native", "a", chat)},
+		Capabilities:    Capabilities{SendText: true, SendFile: true, SendVoice: true, SendSticker: true, ReadMessages: true},
+	}
 	b.Hooks.Queue = func(context.Context, SendStickerRequest) error { return nil }
 	b.Hooks.React = func(context.Context, Reaction) error { return nil }
 	for _, speaker := range []string{"owner", "guest", "owner"} {
@@ -797,5 +838,108 @@ func TestCrossChatSchemaFollowsGroupSpeaker(t *testing.T) {
 				t.Fatal(speaker, name, listed)
 			}
 		}
+	}
+}
+
+// A reused endpoint must use the new turn's permissions even if the client
+// cached an administrator's tool schema.
+func TestReboundTurnTargets(t *testing.T) {
+	gw := &fakeGateway{}
+	s := NewServer(ServerOptions{Gateway: gw})
+	var previous string
+	for _, tc := range []struct {
+		name, sender, target string
+		admin, draft         bool
+		textOK, nativeOK     bool
+	}{
+		{"admin in group", "owner", "other", true, false, true, true},
+		{"next member", "friend", "other", false, false, false, false},
+		{"explicit same group", "friend", "g@chatroom", false, false, true, false},
+		{"implicit same group", "friend", "", false, false, true, true},
+		{"proactive owner", "webui_admin", "other", true, false, true, false},
+		{"proactive friend", "webui_admin", "other", false, false, false, false},
+		{"draft in current chat", "webui_admin", "", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := runtime.SessionSpec{
+				TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: tc.sender, Admin: tc.admin, DraftOnly: tc.draft},
+				ChatID:          "g@chatroom",
+			}
+			if tc.sender == "webui_admin" {
+				spec.ChatID = "friend"
+				if tc.admin {
+					spec.ChatID = "owner"
+				}
+			}
+			active := true
+			spec.Valid = func() bool { return active }
+			s.AttachTurn(t.Context(), &spec, Capabilities{SendText: true}, TurnHooks{})
+			token, _, release, err := spec.BindMCP(previous)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if previous != "" && token != previous {
+				t.Fatal("endpoint changed")
+			}
+			previous = token
+			b := s.sessions[token]
+			if b.TurnPermissions != spec.TurnPermissions {
+				t.Fatal("MCP received different turn permissions")
+			}
+			args := map[string]any{"text": "hello"}
+			dest := spec.ChatID
+			if tc.target != "" {
+				args["chat_id"] = tc.target
+				dest = tc.target
+			}
+			// Native target resolution alone does not grant access to a tool.
+			if got, err := s.nativeTarget(b, args); (err == nil) != tc.nativeOK || err == nil && got != dest {
+				t.Fatalf("native target %q: %v", got, err)
+			}
+			before := len(gw.sentTexts)
+			result := s.executeToolCall(t.Context(), b, "wechat_send_text", args)
+			if result.IsError == tc.textOK {
+				t.Fatalf("text result: %+v", result)
+			}
+			if tc.textOK {
+				if len(gw.sentTexts) != before+1 || gw.sentTexts[before].ChatID != dest {
+					t.Fatal("wrong recipient")
+				}
+				before++
+			}
+			active = false
+			if !s.executeToolCall(t.Context(), b, "wechat_send_text", args).IsError || len(gw.sentTexts) != before {
+				t.Fatal("denied or revoked turn sent text")
+			}
+		})
+	}
+}
+
+// With all capabilities enabled, the same administrator must retain the
+// full tool catalog in both a private chat and an admitted group. Each
+// management write is bound to a separate explicit instruction.
+func TestAdminToolCatalogByChat(t *testing.T) {
+	s, caps, hooks := catalogFixture()
+	cfg := s.config()
+	for _, chat := range []string{"owner", "g@chatroom"} {
+		t.Run(chat, func(t *testing.T) {
+			missing := prompt.ToolDefaults()
+			group := chat != "owner"
+			for _, write := range []string{"wechat_forward", "wechat_add_friend", "wechat_accept_friend"} {
+				spec := runtime.SessionSpec{
+					TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner", Admin: runtime.IsAdmin(cfg.Admins, "native", "owner", group)},
+					ChatID:          chat,
+					Valid:           hooks.Admin.Valid,
+					Audience:        &memory.Audience{Group: group, Window: memory.Window("native", "account", chat)},
+					PreviewTools:    func(name string) { delete(missing, name) },
+				}
+				hooks.Admin.Write = write
+				s.AttachTurn(t.Context(), &spec, caps, hooks)
+			}
+			for name := range missing {
+				t.Errorf("administrator missing %s", name)
+			}
+		})
 	}
 }

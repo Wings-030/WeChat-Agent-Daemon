@@ -7,6 +7,7 @@ import (
 	"time"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -290,7 +291,13 @@ func TestGroupPatTurn(t *testing.T) {
 }
 
 func TestGroupAdminLabelsUseIDs(t *testing.T) {
-	b := DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "other", SenderName: "owner", admins: config.AdminsConfig{NativeIDs: []string{"owner", "second"}}, Items: []DebouncedItem{{Quote: &channel.QuoteInfo{SenderID: "second", SenderName: "alias", Text: "hi"}}}}
+	b := DebouncedBatch{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "other"},
+		IsGroup:         true,
+		SenderName:      "owner",
+		admins:          config.AdminsConfig{NativeIDs: []string{"owner", "second"}},
+		Items:           []DebouncedItem{{Quote: &channel.QuoteInfo{SenderID: "second", SenderName: "alias", Text: "hi"}}},
+	}
 	lines, _, _ := assembleBatchInput(b)
 	got := groupTimeline(b, lines, []store.ChatLog{{SenderID: "owner", SenderName: "new name", Content: "old"}}, config.Default().Pipeline)
 	if !strings.Contains(got, "[Admin] new name") || !strings.Contains(got, "[Admin] alias") || strings.Contains(got, ">[Admin]") || b.Admin {

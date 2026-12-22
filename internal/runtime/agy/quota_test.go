@@ -28,10 +28,10 @@ func TestQuotaGateRecovery(t *testing.T) {
 		}, true, time.Now())
 	}
 	sample(0, 1)
-	spec := runtime.SessionSpec{Channel: "native", ChatID: "one"}
+	spec := runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "one"}
 	_, chat := a.RunTurn(ctx, spec, runtime.PromptInput{}, nil)
 	_, learning := a.SelectFacts(ctx, []string{"test"})
-	_, draft := a.Draft(ctx, runtime.SessionSpec{ModelID: "gemini-4-carbon-medium", DraftOnly: true}, "draft")
+	_, draft := a.Draft(ctx, runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{DraftOnly: true}, ModelID: "gemini-4-carbon-medium"}, "draft")
 	_, sticker := a.DescribeSticker(ctx, "gemini-4-neon-high", nil)
 	for _, err := range []error{chat, learning, draft, sticker} {
 		if !errors.Is(err, runtime.ErrQuotaExceeded) {
@@ -70,7 +70,7 @@ func TestQuotaRejectionAndBackoff(t *testing.T) {
 	defer a.Close()
 	a.stats.wake = make(chan struct{}, 1)
 	a.stats.applyQuota([]runtime.QuotaBucket{{Group: "Claude and GPT models", Window: "5h", Remaining: 1}}, true, time.Now())
-	_, err := a.Draft(t.Context(), runtime.SessionSpec{DraftOnly: true, ModelID: "claude-opus"}, "test")
+	_, err := a.Draft(t.Context(), runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{DraftOnly: true}, ModelID: "claude-opus"}, "test")
 	if !errors.Is(err, runtime.ErrQuotaExceeded) || strings.Contains(err.Error(), "private") {
 		t.Fatal(err)
 	}
