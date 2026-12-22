@@ -774,3 +774,28 @@ func TestPatHistoryCorrelation(t *testing.T) {
 		t.Fatal("account leak")
 	}
 }
+
+func TestCrossChatSchemaFollowsGroupSpeaker(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "a"
+	cfg.Peripherals.TTS.Enabled = true
+	s := &Server{gateway: &catalogGateway{}, config: func() *config.Config { return cfg }, state: &store.Store{}, memory: &memory.Store{}}
+	chat := "g@chatroom"
+	b := SessionBinding{Channel: "native", ChatID: chat, Valid: func() bool { return true }, Audience: &memory.Audience{Group: true, Window: memory.Window("native", "a", chat)}, Capabilities: Capabilities{SendText: true, SendFile: true, SendVoice: true, SendSticker: true, ReadMessages: true}}
+	b.Hooks.Queue = func(context.Context, SendStickerRequest) error { return nil }
+	b.Hooks.React = func(context.Context, Reaction) error { return nil }
+	for _, speaker := range []string{"owner", "guest", "owner"} {
+		b.SenderID = speaker
+		b.Admin = speaker == "owner"
+		listed := map[string]bool{}
+		for _, tool := range s.listToolsForBinding(b) {
+			_, listed[tool.Name] = tool.InputSchema["properties"].(map[string]any)["chat_id"]
+		}
+		for _, name := range []string{"pat", "send_voice", "send_video", "send_media_batch", "send_contact_card", "send_share", "group_note", "send_sticker", "react_sticker", "group_history"} {
+			if ok, seen := listed["wechat_"+name]; !seen || ok != b.Admin {
+				t.Fatal(speaker, name, listed)
+			}
+		}
+	}
+}
