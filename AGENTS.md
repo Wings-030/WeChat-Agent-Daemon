@@ -66,10 +66,10 @@ Each heading names a directory. File names are relative to that directory. Look 
 | --- | --- |
 | `engine.go`, `access.go`, `acl.go` | Engine lifecycle, inbound and proactive turns, channel bindings and revocation, admission and rate checks respectively. |
 | `debounce.go`, `queue.go`, `limits.go` | Batch related events and handle recalls, serialize work per chat and bound concurrent turns across chats. |
-| `commands.go`, `admin.go` | Parse and execute local commands or bind administrator actions to the current turn. |
+| `commands.go`, `admin.go` | Parse and execute local commands, deliver control replies or bind administrator actions to the current turn. |
 | `person.go`, `privacy.go` | Resolve identities and audiences, then enforce resets for forgotten or recalled content. |
-| `context.go`, `group_context.go`, `preview.go` | Compose history, memory and system input, render group timelines and recovery context, and preview assembled prompts. |
-| `delivery.go`, `reply.go`, `humanize.go` | Coordinate tool sends, receipts and queued stickers, apply group targeting to the first text, and clean or split model output into bubbles. |
+| `context.go`, `group_context.go`, `preview.go` | Assemble batch media, administrator profiles, history, memory and system input, render group timelines and recovery context, and preview assembled prompts. |
+| `delivery.go`, `reply.go`, `humanize.go` | Coordinate tool sends, receipts and queued stickers, resolve group overrides and apply targeting to the first text, and clean or split model output into bubbles. |
 | `analysis.go`, `reaction.go`, `learning.go` | Run sticker analysis jobs, choose eligible reactions and process conversation samples into facts. |
 | `scheduler.go` | Check task eligibility, dispatch due work and record outcomes. |
 | `pipeline_test.go`, `group_test.go`, `profile_test.go` | Shared engine fixtures and integration cases, group behavior and administrator profile isolation. |

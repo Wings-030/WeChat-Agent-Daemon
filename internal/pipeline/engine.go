@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -167,22 +165,7 @@ type ProactiveResult struct {
 	LatencyMS int64    `json:"latencyMs"`
 }
 
-// TriggerProactive executes a single manual proactive generation turn from WebUI
-// for the target channel and chat, applying humanization rules.
-// adminProfileContext returns the administrator's long-term profile only for
-// administrator turns. It travels with the user message so profile updates do
-// not change the stable system prompt hash.
-func (e *Engine) adminProfileContext(ctx context.Context, admin bool) string {
-	if e.memory == nil || !admin {
-		return ""
-	}
-	prof, err := e.memory.GetProfile(ctx)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(prof.Content)
-}
-
+// TriggerProactive handles manual and scheduled turns.
 func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (result ProactiveResult, failure error) {
 	trace := rand.Text()[:12]
 	started := time.Now()
@@ -706,22 +689,6 @@ func ensureVoicePlaceholder(ev channel.InboundEvent) channel.InboundEvent {
 	return ev
 }
 
-func (e *Engine) deliverControlReply(ctx context.Context, ev channel.InboundEvent, reply string) {
-	if e.channels == nil {
-		return
-	}
-	ch, ok := e.channels.Get(ev.Channel)
-	if !ok {
-		return
-	}
-	if err := sendText(ctx, ch, mcp.SendTextRequest{
-		ChatID: ev.ChatID,
-		Text:   reply,
-	}); err != nil {
-		e.logger.Warn("send local command reply failed", "channel", ev.Channel, "chat_id", ev.ChatID, "error", err)
-	}
-}
-
 func (e *Engine) processBatch(ctx context.Context, batch DebouncedBatch) {
 	if ctx.Err() != nil || e.rt == nil {
 		return
@@ -855,15 +822,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		SystemPrompt:    e.chatSystem(cfg, batch.Channel, turnAdmin && !batch.IsGroup),
 		MediaSandboxDir: sandboxDir,
 	}
-	mode := cfg.Access.GroupReply
-	if override := cfg.Access.GroupReplies[batch.ChatID]; override != "" {
-		mode = override
-	}
-	patTurn := batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention })
-	if patTurn {
-		// A later text in the same batch must not reintroduce targeting.
-		mode = "plain"
-	}
+	mode, patTurn := groupReplyMode(cfg.Access, *batch)
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply}
 	if turnAdmin {
@@ -951,84 +910,6 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		}
 	}
 	e.finish(ctx, ids)
-}
-
-func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, []runtime.AudioInput) {
-	lines := make([]string, len(batch.Items))
-	var images []runtime.ImageInput
-	var audio []runtime.AudioInput
-
-	for i, it := range batch.Items {
-		var parts []string
-		if it.Kind == channel.KindSticker {
-			parts = append(parts, prompt.Sticker)
-		}
-		if q := it.Quote; q != nil && !q.Recalled && q.ImagePath != "" {
-			if data, err := os.ReadFile(q.ImagePath); err == nil && len(data) > 0 {
-				images = append(images, runtime.ImageInput{MimeType: http.DetectContentType(data), Data: data})
-				parts = append(parts, prompt.QuotedImage)
-			} else {
-				parts = append(parts, prompt.QuotedImageUnavailable)
-			}
-		}
-		if it.Quote != nil && !it.Quote.Recalled && strings.TrimSpace(it.Quote.Text) != "" {
-			qSender := strings.TrimSpace(it.Quote.SenderName)
-			if qSender == "" {
-				qSender = it.Quote.SenderID
-			}
-			parts = append(parts, prompt.Quote(qSender, it.Quote.Text))
-		}
-		if txt := strings.TrimSpace(it.Text); txt != "" {
-			parts = append(parts, txt)
-		}
-		for _, att := range it.Attachments {
-			if att.Kind == channel.KindImage {
-				if att.LocalPath != "" {
-					if data, err := os.ReadFile(att.LocalPath); err == nil && len(data) > 0 {
-						images = append(images, runtime.ImageInput{
-							MimeType: att.MimeType,
-							Data:     data,
-						})
-						parts = append(parts, prompt.Image(att.LocalPath))
-					}
-				} else if att.DownloadErr != "" {
-					parts = append(parts, prompt.ImageUnavailable)
-				}
-			} else if att.Kind == channel.KindFile {
-				if att.LocalPath != "" {
-					parts = append(parts, prompt.File(att.LocalPath))
-				} else {
-					parts = append(parts, prompt.FileUnavailable)
-				}
-			} else if att.Kind == channel.KindVoice {
-				switch {
-				case att.LocalPath == "":
-					parts = append(parts, prompt.VoiceUnavailable)
-				default:
-					data, err := os.ReadFile(att.LocalPath)
-					if err != nil || len(data) == 0 {
-						parts = append(parts, prompt.VoiceUnreadable)
-					} else if contentType := audioContentType(att.MimeType, data); contentType == "" {
-						parts = append(parts, prompt.VoiceUnsupported)
-					} else {
-						audio = append(audio, runtime.AudioInput{MimeType: contentType, Data: data})
-					}
-				}
-			}
-		}
-		lines[i] = strings.Join(parts, " ")
-	}
-	return lines, images, audio
-}
-
-func audioContentType(declared string, data []byte) string {
-	if t := strings.TrimSpace(declared); strings.HasPrefix(strings.ToLower(t), "audio/") {
-		return t
-	}
-	if t := http.DetectContentType(data); strings.HasPrefix(strings.ToLower(t), "audio/") {
-		return t
-	}
-	return ""
 }
 
 func (e *Engine) lockForChat(ch, chatID string) *sync.Mutex {

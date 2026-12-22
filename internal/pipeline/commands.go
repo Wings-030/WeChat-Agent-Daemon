@@ -9,6 +9,7 @@ import (
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
 )
 
@@ -233,4 +234,20 @@ func (e *Engine) RefreshModels(ctx context.Context) error {
 		return rt.RefreshModels(ctx)
 	}
 	return fmt.Errorf("runtime does not support model refresh")
+}
+
+func (e *Engine) deliverControlReply(ctx context.Context, ev channel.InboundEvent, reply string) {
+	if e.channels == nil {
+		return
+	}
+	ch, ok := e.channels.Get(ev.Channel)
+	if !ok {
+		return
+	}
+	if err := sendText(ctx, ch, mcp.SendTextRequest{
+		ChatID: ev.ChatID,
+		Text:   reply,
+	}); err != nil {
+		e.logger.Warn("send local command reply failed", "channel", ev.Channel, "chat_id", ev.ChatID, "error", err)
+	}
 }
