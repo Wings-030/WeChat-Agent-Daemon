@@ -191,6 +191,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/backups", s.requireAuth(s.snapshots))
 	mux.HandleFunc("/api/tasks", s.requireAuth(s.tasks))
 	mux.HandleFunc("/api/activity", s.requireAuth(s.activity))
+	mux.HandleFunc("/api/usage/", s.requireAuth(s.usage))
 	mux.HandleFunc("/api/quota", s.requireAuth(s.handleQuota))
 	mux.HandleFunc("/api/models", s.requireAuth(s.refreshModels))
 	mux.HandleFunc("/api/overview", s.requireAuth(s.handleOverview))
