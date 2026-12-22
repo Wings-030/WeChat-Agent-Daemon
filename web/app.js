@@ -293,6 +293,7 @@
     clearOps();
     session++;
     tasksPanel.clear();
+    usagePanel.clear();
     clearActivity();
     setMenu(false);
     memoryPanel.reset();
@@ -745,6 +746,7 @@
     if (cachedChats.length) return;
     try { cachedChats = (await api("/api/chats")).chats || []; } catch { /* fall back to raw ids */ }
   }
+  const usagePanel = window.usagePanel({$, node, api, ensureChatCache, getChats: () => cachedChats});
   const tasksPanel = window.tasksPanel({
     $, all, node, adminPost, showToast, dateTime, fillChats, ensureChatCache,
     getChats: () => cachedChats,
@@ -821,6 +823,8 @@
     if (name === "ops") snapshots("list");
     tasksPanel.clear();
     if (name === "tasks") tasksPanel.load();
+    usagePanel.clear();
+    if (name === "usage") usagePanel.load();
     clearActivity();
     if (name === "activity") loadActivity(false, contact);
     if (name !== "memory") memoryPanel.clear();
