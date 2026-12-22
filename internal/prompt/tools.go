@@ -82,7 +82,7 @@ var tools = map[string]ToolDescription{
 	"wechat_list_stickers": {Description: "List Saved stickers or the contents of an added official pack.", Parameters: map[string]string{
 		"pack_id": "Optional added pack ID",
 	}},
-	"wechat_pat": {Description: "Pat a participant in this chat.", Parameters: map[string]string{
+	"wechat_pat": {Description: "Pat a participant.", Parameters: map[string]string{
 		"user_id": "Participant ID",
 	}},
 	"wechat_prepare_sticker": {Description: "Prepare an image or GIF, or check a returned preparation ID. Supply exactly one field. Send only after success.", Parameters: map[string]string{
@@ -115,10 +115,10 @@ var tools = map[string]ToolDescription{
 		"chat_id": "Defaults to this chat.",
 		"path":    "Local image file path.",
 	}},
-	"wechat_send_media_batch": {Description: "Send an ordered image/video album to this chat.", Parameters: map[string]string{
+	"wechat_send_media_batch": {Description: "Send an ordered image/video album.", Parameters: map[string]string{
 		"paths[]": "Local path",
 	}},
-	"wechat_send_share": {Description: "Share a web link in this chat.", Parameters: map[string]string{
+	"wechat_send_share": {Description: "Share a web link.", Parameters: map[string]string{
 		"description": "Short description",
 		"title":       "Title",
 		"url":         "HTTP(S) link",
@@ -134,7 +134,7 @@ var tools = map[string]ToolDescription{
 		"quote_message_id": "Message to quote.",
 		"text":             "Text.",
 	}},
-	"wechat_send_video": {Description: "Send a local video to this chat.", Parameters: map[string]string{
+	"wechat_send_video": {Description: "Send a local video.", Parameters: map[string]string{
 		"path": "Video path",
 	}},
 	"wechat_send_voice": {Description: "Speak here, with text fallback. Never repeat or retry uncertain sends.", Parameters: map[string]string{
@@ -143,6 +143,9 @@ var tools = map[string]ToolDescription{
 }
 
 func init() {
+	for _, name := range []string{"pat", "send_video", "send_media_batch", "send_share", "send_contact_card", "group_note", "send_voice"} {
+		tools["wechat_"+name].Parameters["chat_id"] = "Target chat ID. Defaults to this chat."
+	}
 	for _, name := range []string{"wechat_add_friend", "wechat_accept_friend", "wechat_forward"} {
 		tools[name] = ToolDescription{Description: "Execute only the owner's exact instruction in this turn. Target and content are already bound. Never retry an unknown result."}
 	}

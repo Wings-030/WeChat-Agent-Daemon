@@ -562,6 +562,29 @@ func (s *Server) isToolPermitted(b SessionBinding, toolName string) bool {
 	return false
 }
 
+// Extra Native targets belong only to an administrator speaking in their own DM.
+func (b SessionBinding) privateAdmin() bool {
+	return b.Admin && !b.DraftOnly && b.Channel == "native" && b.ChatID != "" && b.SenderID == b.ChatID && !strings.HasSuffix(b.ChatID, "@chatroom") && (b.Audience == nil || !b.Audience.Group)
+}
+
+func (b SessionBinding) targetProps(props map[string]any) map[string]any {
+	if b.privateAdmin() {
+		props["chat_id"] = stringProp()
+	}
+	return props
+}
+
+func (s *Server) privateTarget(b SessionBinding, args map[string]any) (string, error) {
+	if _, ok := args["chat_id"]; ok && (!b.privateAdmin() || strings.TrimSpace(strArg(args, "chat_id")) == "") {
+		return "", errors.New("invalid private target")
+	}
+	chat, _, err := s.resolveTargetChatID(b, args)
+	if err != nil || !safeID(chat) {
+		return "", errors.New("invalid target")
+	}
+	return chat, nil
+}
+
 func (s *Server) resolveTargetChatID(b SessionBinding, args map[string]any) (string, string, error) {
 	reqChat := strings.TrimSpace(strArg(args, "chat_id"))
 	if reqChat == "" {

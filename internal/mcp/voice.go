@@ -16,7 +16,13 @@ type voiceGateway interface {
 
 func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
 	text := strings.TrimSpace(strArg(args, "text"))
-	if len(args) != 1 || text == "" || len(text) > 8192 || b.ChatID == "" {
+	chat, targetErr := s.privateTarget(b, args)
+	for k := range args {
+		if k != "text" && k != "chat_id" {
+			return nil, "invalid_arguments", errors.New("invalid voice argument")
+		}
+	}
+	if targetErr != nil || text == "" || len(text) > 8192 || b.ChatID == "" {
 		return nil, "invalid_arguments", errors.New("invalid voice request")
 	}
 	if !memory.SafeInput(text) {
@@ -32,7 +38,7 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 		if !valid() {
 			return denied()
 		}
-		res, err := s.sendTurnText(ctx, b, SendTextRequest{ChatID: b.ChatID, Text: text})
+		res, err := s.sendTurnText(ctx, b, SendTextRequest{ChatID: chat, Text: text})
 		if err == nil {
 			err = res.Check()
 		}
@@ -55,7 +61,7 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 	if !memory.SafeInput(speech) {
 		return denied()
 	}
-	window := memory.Window(b.Channel, cfg.Channels.Native.AccountID, b.ChatID)
+	window := memory.Window(b.Channel, cfg.Channels.Native.AccountID, chat)
 	allowed, err := s.state.ReserveVoice(ctx, window, time.Now(), c.Cooldown.Std(), c.DailyLimit)
 	if err != nil || !allowed {
 		return fallback("quota")
@@ -70,11 +76,11 @@ func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[s
 	if !valid() {
 		return denied()
 	}
-	res, err := sender.SendVoice(ctx, b.Channel, b.ChatID, audio, valid)
+	res, err := sender.SendVoice(ctx, b.Channel, chat, audio, valid)
 	if res.Status == "failed" || res.Status == "cancelled" {
 		return fallback("send_failed")
 	}
-	if err = b.checkDelivery(b.ChatID, "voice", text, res, err); err != nil {
+	if err = b.checkDelivery(chat, "voice", text, res, err); err != nil {
 		return nil, "send_unconfirmed", err
 	}
 	return res, "", nil

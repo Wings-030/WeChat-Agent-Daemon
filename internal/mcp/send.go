@@ -19,7 +19,7 @@ func (s *Server) sendTools(b SessionBinding) []toolDefinition {
 		}, []string{"text"}))
 	}
 	if caps.SendText && caps.SendVoice && s.config != nil && s.state != nil && s.config().Peripherals.TTS.Enabled {
-		tools = append(tools, defineTool("wechat_send_voice", map[string]any{"text": stringProp()}, []string{"text"}))
+		tools = append(tools, defineTool("wechat_send_voice", b.targetProps(map[string]any{"text": stringProp()}), []string{"text"}))
 	}
 	if caps.SendImage {
 		tools = append(tools, defineTool("wechat_send_image", map[string]any{

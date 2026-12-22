@@ -26,3 +26,23 @@ func TestNativeSendBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateAdminTargets(t *testing.T) {
+	s := &Server{}
+	for _, b := range []SessionBinding{
+		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "owner"},
+		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "g@chatroom"},
+		{Channel: "native", SenderID: "owner", ChatID: "owner"},
+		{Channel: "native", Admin: true, SenderID: "webui_admin", ChatID: "owner"},
+	} {
+		r := NativeRequest{Tool: "wechat_pat"}
+		err := s.buildSend(b, &r, map[string]any{"chat_id": "other@chatroom", "user_id": "member"})
+		want := b.Admin && b.ChatID == "owner" && b.SenderID == "owner"
+		if (err == nil) != want || want && (r.Chat != "other@chatroom" || r.Body["threadId"] != r.Chat) {
+			t.Fatal(b, r, err)
+		}
+		if s.buildSend(b, &r, map[string]any{"chat_id": "another", "user_id": "member"}) == nil {
+			t.Fatal("wrong DM peer")
+		}
+	}
+}

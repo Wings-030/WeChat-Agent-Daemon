@@ -17,12 +17,7 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 	if !a.cfg.Enabled || account != a.cfg.AccountID || !safeID(chat) || !strings.HasSuffix(chat, "@chatroom") || !safeID(sender) || !config.ValidGroupReply(mode) {
 		return req, denied
 	}
-	raw, e := a.doJSON(ctx, "GET", a.root()+"groups/"+url.PathEscape(chat)+"/members/"+url.PathEscape(sender), nil, "")
-	var lookup struct {
-		GroupID, State string
-		Member         struct{ ID string }
-	}
-	if e != nil || json.Unmarshal(raw, &lookup) != nil || lookup.GroupID != chat || lookup.State != "present" || lookup.Member.ID != sender {
+	if !a.groupMember(ctx, chat, sender) {
 		return req, denied
 	}
 	for i := len(ids) - 1; i >= 0; i-- {
@@ -54,4 +49,16 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 		return req, nil
 	}
 	return req, denied
+}
+
+func (a *Adapter) groupMember(ctx context.Context, chat, sender string) bool {
+	raw, e := a.doJSON(ctx, "GET", a.root()+"groups/"+url.PathEscape(chat)+"/members/"+url.PathEscape(sender), nil, "")
+	var lookup struct {
+		GroupID, State string
+		Member         struct{ ID string }
+	}
+	if e != nil || json.Unmarshal(raw, &lookup) != nil || lookup.GroupID != chat || lookup.State != "present" || lookup.Member.ID != sender {
+		return false
+	}
+	return true
 }
