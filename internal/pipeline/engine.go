@@ -230,6 +230,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		return
 	}
 	turnAdmin := batch.Admin
+	batch.admins = cfg.Admins
 	lines, images, audio := assembleBatchInput(*batch)
 	userText := strings.Join(lines, "\n")
 	if strings.TrimSpace(userText) == "" && len(images) == 0 && len(audio) == 0 {
