@@ -57,10 +57,11 @@ type Adapter struct {
 	procMu    sync.Mutex
 	processes map[string]*managedProc
 
-	stopReap chan struct{}
-	reapDone chan struct{}
-	closeMu  sync.Mutex
-	closed   bool
+	stopReap  chan struct{}
+	reapDone  chan struct{}
+	closeMu   sync.Mutex
+	closed    bool
+	temporary map[string]context.CancelFunc // Per-chat lock permits one active turn.
 }
 
 // NewAdapter constructs an Adapter and launches its background idle-process reaper.
@@ -77,6 +78,7 @@ func NewAdapter(opts Options) *Adapter {
 		cmdFactory: opts.CommandFactory,
 		chatLocks:  make(map[string]*sync.Mutex),
 		processes:  make(map[string]*managedProc),
+		temporary:  make(map[string]context.CancelFunc),
 		stopReap:   make(chan struct{}),
 		reapDone:   make(chan struct{}),
 	}
@@ -128,19 +130,12 @@ func (a *Adapter) RunTurn(
 			a.finish(call, turnErr)
 		}
 	}()
-	if a.isClosed() {
-		return runtime.TurnResult{}, runtime.ErrSessionClosed
+	turnCtx, cancel, err := a.turnContext(ctx, spec, cfg.Runtime.TurnTimeout.Std())
+	if err != nil {
+		return runtime.TurnResult{}, err
 	}
+	defer cancel()
 
-	turnCtx := ctx
-	var cancel context.CancelFunc
-	if cfg.Runtime.TurnTimeout.Std() > 0 {
-		turnCtx, cancel = context.WithTimeout(ctx, cfg.Runtime.TurnTimeout.Std())
-		defer cancel()
-	}
-
-	// One ACP session per chat. Tool permissions come from the live permission
-	// callback, which only elevates the configured administrator ID.
 	turn := spec
 	turn.TraceID, turn.Purpose, turn.ModelID = call.trace, purpose, model
 	cwd := a.resolveCWD(cfg)
@@ -154,7 +149,16 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
-	defer a.setBusy(mp, false)
+	if spec.Ephemeral {
+		defer func() {
+			mp.closeSession()
+			if isSafeSessionID(mp.sessionID) {
+				a.cleanSessionCache(cfg, mp.sessionID)
+			}
+		}()
+	} else {
+		defer a.setBusy(mp, false)
+	}
 	if spec.BindMCP != nil {
 		call.stage = "mcp_bind"
 		key, server, release, bindErr := spec.BindMCP(mp.mcpKey)
@@ -207,6 +211,9 @@ func (a *Adapter) RunTurn(
 	// instructions on load and on the first turn after a persona change.
 	if mp.systemPrompt != spec.SystemPrompt {
 		promptText = prompt.SystemUpdate(spec.SystemPrompt, promptText)
+	}
+	if err := turnCtx.Err(); err != nil {
+		return runtime.TurnResult{}, err
 	}
 	if spec.Valid != nil && !spec.Valid() {
 		return runtime.TurnResult{}, context.Canceled
@@ -276,7 +283,7 @@ func (a *Adapter) RunTurn(
 	mp.systemPrompt = spec.SystemPrompt
 	a.procMu.Unlock()
 
-	if a.store != nil {
+	if !spec.Ephemeral && a.store != nil {
 		_ = a.store.UpsertChatSession(context.Background(), store.ChatSession{
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
@@ -328,12 +335,7 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 		if sessionID == "" {
 			sessionID = mp.sessionID
 		}
-		if mp.sessionID != "" && mp.client.IsAlive() {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = mp.client.SessionClose(closeCtx, mp.sessionID)
-			cancel()
-		}
-		_ = mp.client.Close()
+		mp.closeSession()
 	}
 
 	if a.store != nil {
@@ -351,6 +353,13 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 // CancelTurn requests cancellation of an active turn without acquiring the per-chat turn lock.
 func (a *Adapter) CancelTurn(ctx context.Context, channel, chatID string) error {
 	key := chatKey(channel, chatID)
+	a.closeMu.Lock()
+	stop := a.temporary[key]
+	a.closeMu.Unlock()
+	if stop != nil {
+		stop()
+		return nil
+	}
 	a.procMu.Lock()
 	mp := a.processes[key]
 	a.procMu.Unlock()
@@ -368,6 +377,9 @@ func (a *Adapter) Close() error {
 		return nil
 	}
 	a.closed = true
+	for _, stop := range a.temporary {
+		stop()
+	}
 	a.closeMu.Unlock()
 
 	close(a.stopReap)
@@ -387,7 +399,19 @@ func (a *Adapter) Close() error {
 	return nil
 }
 
+func (mp *managedProc) closeSession() {
+	if mp.sessionID != "" && mp.client.IsAlive() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = mp.client.SessionClose(closeCtx, mp.sessionID)
+		cancel()
+	}
+	_ = mp.client.Close()
+}
+
 func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec runtime.SessionSpec, cwd string) (*managedProc, error) {
+	if spec.Ephemeral {
+		return a.startProcess(ctx, cfg, cwd)
+	}
 	key := chatKey(spec.Channel, spec.ChatID)
 
 	a.procMu.Lock()
@@ -405,6 +429,17 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 		a.evictProcess(spec.Channel, spec.ChatID, existing)
 	}
 
+	mp, err := a.startProcess(ctx, cfg, cwd)
+	if err != nil {
+		return nil, err
+	}
+	a.procMu.Lock()
+	a.processes[key] = mp
+	a.procMu.Unlock()
+	return mp, nil
+}
+
+func (a *Adapter) startProcess(ctx context.Context, cfg *config.Config, cwd string) (*managedProc, error) {
 	args := buildCLIArgs(cfg.Runtime.Agy)
 	geminiDataDir := filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir)
 	_ = os.MkdirAll(geminiDataDir, 0o750)
@@ -440,10 +475,6 @@ func (a *Adapter) ensureProcess(ctx context.Context, cfg *config.Config, spec ru
 	}
 
 	mp.client = client
-
-	a.procMu.Lock()
-	a.processes[key] = mp
-	a.procMu.Unlock()
 	return mp, nil
 }
 
@@ -465,7 +496,7 @@ func (a *Adapter) ensureSession(ctx context.Context, spec runtime.SessionSpec, m
 		return false, applyModel()
 	}
 
-	if a.store != nil {
+	if !spec.Ephemeral && a.store != nil {
 		if cs, getErr := a.store.GetChatSession(ctx, spec.Channel, spec.ChatID); getErr == nil {
 			if cs.Engine == a.Name() && strings.TrimSpace(cs.AgentSessionID) != "" {
 				loadErr := mp.client.SessionLoad(ctx, cs.AgentSessionID, cwd, spec.MCPServers)
@@ -501,7 +532,7 @@ func (a *Adapter) ensureSession(ctx context.Context, spec runtime.SessionSpec, m
 		return false, err
 	}
 
-	if a.store != nil {
+	if !spec.Ephemeral && a.store != nil {
 		now := time.Now().UTC()
 		_ = a.store.UpsertChatSession(ctx, store.ChatSession{
 			Channel:        spec.Channel,
@@ -590,10 +621,30 @@ func (a *Adapter) lockForChat(channel, chatID string) *sync.Mutex {
 	return m
 }
 
-func (a *Adapter) isClosed() bool {
+// Temporary processes stay out of the reusable pool, but must remain cancellable.
+func (a *Adapter) turnContext(ctx context.Context, spec runtime.SessionSpec, timeout time.Duration) (context.Context, context.CancelFunc, error) {
 	a.closeMu.Lock()
 	defer a.closeMu.Unlock()
-	return a.closed
+	if a.closed {
+		return nil, nil, runtime.ErrSessionClosed
+	}
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
+	if !spec.Ephemeral {
+		return ctx, cancel, nil
+	}
+	key := chatKey(spec.Channel, spec.ChatID)
+	a.temporary[key] = cancel
+	return ctx, func() {
+		cancel()
+		a.closeMu.Lock()
+		delete(a.temporary, key)
+		a.closeMu.Unlock()
+	}, nil
 }
 
 func (a *Adapter) resolveCWD(cfg *config.Config) string {

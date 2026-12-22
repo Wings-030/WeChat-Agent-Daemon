@@ -21,7 +21,7 @@ The console follows your browser language on first use. Choose English or Simpli
 | Personality and models | Set the tone, choose a model and reasoning level available in `agy`, or select different models for individual chats. Under Prompt Management, inspect built-in templates, context formats and MCP tool descriptions. |
 | Chat commands | Use six built-in commands or add shortcuts for common replies, such as `/hours` for opening times. |
 | Long-term memory | Search, inspect and export memories. Open the star map in full screen, select a person to focus or zoom in to see memory labels. Correct or forget records you can manage. Group chats retrieve only memories allowed for that audience. |
-| Messages and reminders | Review and edit drafts before sending. Schedule a one-time reminder or a recurring one, such as a meeting reminder every Monday at 9 a.m. server time. |
+| Messages and reminders | Review and edit drafts before sending. Schedule a one-time reminder or a recurring one, such as a meeting reminder every Monday at 9 a.m. server time. Each scheduled run uses a fresh AI session. The assistant can follow up on recent reports sent to the chat without loading the task’s intermediate steps. |
 | WeChat management | Manage contacts, friend requests, labels and stickers, and review previous actions. |
 | Voice messages | Let `agy` listen to incoming voice messages directly. Add a text-to-speech service for spoken replies. |
 | Monitoring and backups | Check message history, connection status and remaining AI quota. Pause replies, schedule backups and get email alerts when WeChat goes offline. |

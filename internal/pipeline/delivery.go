@@ -32,6 +32,7 @@ type delivery struct {
 	valid                 func() bool
 	group                 mcp.TextSender
 	closed, wrote         bool
+	replayFinal           bool
 	failed                error
 	stickers              []mcp.SendStickerRequest
 	modes                 map[string]string
@@ -40,11 +41,11 @@ type delivery struct {
 }
 
 func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, account string, valid func() bool, hooks *mcp.TurnHooks) *delivery {
-	d := &delivery{e: e, account: account, chat: spec.ChatID, sender: spec.SenderID, valid: valid, group: hooks.Text}
+	d := &delivery{e: e, account: account, chat: spec.ChatID, sender: spec.SenderID, valid: valid, group: hooks.Text, replayFinal: spec.Ephemeral}
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
 	}
-	hooks.OnSent = d.rememberToolSend
+	hooks.OnSent = d.rememberReplayable
 	hooks.OnDelivery = func(err error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -103,15 +104,15 @@ func (e *Engine) rememberOutgoing(account, ch, chat, id, kind, body string) {
 	}
 }
 
-func (d *delivery) rememberToolSend(chat, kind, body string, res mcp.SendResult) {
+func (d *delivery) rememberReplayable(chat, kind, body string, res mcp.SendResult) {
 	if d.ch == nil {
 		return
 	}
-	// Ordinary reply bubbles are already in the live model session. Tool
-	// deliveries, including cross-chat sends, need a replayable history entry.
+	// A nonempty ID lets the recipient's chat cursor pick up sends outside
+	// its own model response, even when the channel returns no message ID.
 	id := res.MessageID
 	if id == "" {
-		id = "tool:" + cryptorand.Text()
+		id = "outgoing:" + cryptorand.Text()
 	}
 	d.e.rememberOutgoing(d.account, d.ch.Name(), chat, id, kind, body)
 }
@@ -134,7 +135,7 @@ func (d *delivery) toolText(ctx context.Context, r mcp.SendTextRequest) (mcp.Sen
 		err = res.Check()
 	}
 	if err == nil && res.Status != "skipped" {
-		d.rememberToolSend(r.ChatID, "text", r.Text, res)
+		d.rememberReplayable(r.ChatID, "text", r.Text, res)
 	}
 	if r.ChatID == d.chat && res.Status != "skipped" {
 		d.recordDelivery(err)
@@ -256,7 +257,7 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 		audit.Decision, audit.Reason = "allowed", "skipped"
 		return nil
 	}
-	d.rememberToolSend(r.ChatID, "sticker", prompts.Sticker, res)
+	d.rememberReplayable(r.ChatID, "sticker", prompts.Sticker, res)
 	audit.Decision, audit.Reason = "allowed", "accepted"
 	if r.ChatID == d.chat {
 		d.wrote = true
@@ -306,7 +307,11 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 			continue
 		}
 		d.wrote = true
-		d.e.rememberOutgoing(d.account, d.ch.Name(), d.chat, "", "text", bubble)
+		if d.replayFinal {
+			d.rememberReplayable(d.chat, "text", bubble, sent)
+		} else {
+			d.e.rememberOutgoing(d.account, d.ch.Name(), d.chat, "", "text", bubble)
+		}
 	}
 	for i, r := range d.stickers {
 		if d.wrote {
