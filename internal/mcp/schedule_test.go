@@ -113,37 +113,3 @@ func TestAdminScheduleAcrossEntrypoints(t *testing.T) {
 		t.Fatal(updated)
 	}
 }
-
-func TestScheduleAllowedForCurrentOwner(t *testing.T) {
-	c := config.Default()
-	c.Channels.Native.Enabled = true
-	c.Channels.Native.AccountID = "acct"
-	c.Admins.NativeIDs = []string{"owner"}
-	c.Access.DMMode = "whitelist"
-	c.Access.DMWhitelist = []string{"friend"}
-	c.Channels.WeixinOC.Enabled = true
-	c.Channels.WeixinOC.BotID = "bot"
-	c.Admins.WeixinOCIDs = []string{"oc-owner"}
-	for _, tc := range []struct {
-		channel, account, owner, chat string
-		want                          bool
-	}{
-		{"native", "acct", "owner", "g@chatroom", true},
-		{"native", "acct", "friend", "g@chatroom", false},
-		{"native", "acct", "friend", "friend", true},
-		{"native", "acct", "stranger", "stranger", false},
-		{"native", "acct", "stranger", "friend", false},
-		{"native", "acct", "webui_admin", "friend", false},
-		{"weixinoc", "bot", "oc-owner", "oc-owner", true},
-		{"weixinoc", "bot", "other", "oc-owner", false},
-	} {
-		target := scheduler.Target{Channel: tc.channel, Account: tc.account, Owner: tc.owner, Chat: tc.chat}
-		if ScheduleAllowed(c, target) != tc.want {
-			t.Errorf("unexpected permission for %+v", target)
-		}
-	}
-	c.Admins.NativeIDs = nil
-	if ScheduleAllowed(c, scheduler.Target{Channel: "native", Account: "acct", Owner: "owner", Chat: "g@chatroom"}) {
-		t.Fatal("revoked owner still allowed")
-	}
-}

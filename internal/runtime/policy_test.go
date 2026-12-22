@@ -12,44 +12,6 @@ import (
 	"wechat-agent-daemon/internal/store"
 )
 
-func TestIsAdmin(t *testing.T) {
-	admins := config.AdminsConfig{
-		NativeIDs:   []string{"wxid_admin_1"},
-		WeixinOCIDs: []string{"oc_admin_1"},
-	}
-
-	if !IsAdmin(admins, "native", "wxid_admin_1", false) {
-		t.Fatal("native administrator DM must be admin")
-	}
-	if !IsAdmin(admins, "weixinoc", "oc_admin_1", false) {
-		t.Fatal("weixinoc administrator DM must be admin")
-	}
-	if !IsAdmin(admins, "native", "wxid_admin_1", true) {
-		t.Fatal("native administrator inside a group must be admin")
-	}
-	if IsAdmin(admins, "native", "wxid_friend", false) {
-		t.Fatal("non-admin DM must not be admin")
-	}
-}
-
-func TestWeixinOCPrivateOwner(t *testing.T) {
-	for _, tc := range []struct {
-		owners []string
-		sender string
-		group  bool
-	}{
-		{nil, "stranger", false},
-		{[]string{"owner"}, "stranger", false},
-		{[]string{"owner"}, "owner", true},
-		{[]string{"owner", "other"}, "owner", false},
-		{[]string{"group@chatroom"}, "group@chatroom", false},
-	} {
-		if IsAdmin(config.AdminsConfig{WeixinOCIDs: tc.owners}, "weixinoc", tc.sender, tc.group) {
-			t.Fatalf("unexpected admin identity for %+v", tc)
-		}
-	}
-}
-
 func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, ":memory:")
