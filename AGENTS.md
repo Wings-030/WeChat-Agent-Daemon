@@ -102,7 +102,13 @@ Each heading names a directory. File names are relative to that directory. Look 
 - `context.go` formats turn sections, history, learning samples, chat lines, quotes and attachments. Callers select authorized data. `tools.go` owns MCP descriptions, parameter wording and model-facing failure guidance. Use `tools_test.go` and the binding tests in `internal/mcp/server_test.go` to check catalog coverage.
 - Write all built-in model instructions and descriptions in English in this package. Keep it independent of application packages. Preserve literal confirmation commands, original messages and user settings. Chinese console labels and the three editable quick-message presets stay in the frontend.
 
+#### `internal/usage/` — runtime-independent accounting
+
+- `usage.go` owns nullable token counters, turns, steps, collection checkpoints and storage contracts. Keep provider parsing in its runtime adapter.
+
 #### `internal/store/` — operational SQLite database
+
+- `usage.go` stores usage turns, steps and collection cursors transactionally.
 
 - `store.go` opens and closes the database. `migrations.go` owns schema upgrades. `repositories.go` handles cursors, tokens, deduplication, sessions, chat logs and audits.
 - `inbox.go` persists receipts and transitions through admission and dispatch. `progress.go` tracks missed messages, reply positions, recalls and replay. `native_operations.go` reserves operations and records outcomes.
