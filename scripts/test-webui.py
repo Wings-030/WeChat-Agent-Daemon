@@ -279,6 +279,17 @@ def exercise(browser, url, width, height):
     expect(entry).to_have_count(0)
     with page.expect_download():
         page.click("#memory-export")
+    # The isolated preview has two observed owner DMs. Exercise both transitions.
+    page.click("#btn-toggle-pause")
+    expect(loc("#btn-toggle-pause")).to_have_text("恢复自动回复")
+    page.click("#owner-pairs button")
+    expect(loc("#owner-pairs button").first).to_contain_text("合并本人身份")
+    expect(loc("#memory-add")).to_be_hidden()
+    page.click("#owner-pairs button")
+    expect(loc("#owner-pairs button")).to_have_text("拆分身份")
+    expect(loc("#memory-add")).to_be_visible()
+    page.click("#btn-toggle-pause")
+    expect(loc("#btn-toggle-pause")).to_have_text("紧急暂停")
     page.click("#memory-view-graph")
     expect(loc("#star-empty")).to_be_hidden()
     page.click("#star-fullscreen")
@@ -294,6 +305,15 @@ def exercise(browser, url, width, height):
     page.keyboard.press("Escape")
     expect(loc("#star-fullscreen")).to_have_attribute("aria-pressed", "false")
 
+    # A real turn consumes the pending session reset. The read-only prompt preview cannot.
+    tab("proactive")
+    page.select_option("#proactive-chat-select", owner)
+    page.fill("#proactive-prompt", "重新绑定后检查草稿")
+    page.click("#draft-create")
+    expect(loc("#draft-box")).to_be_visible()
+    page.click("#draft-cancel")
+    expect(loc("#draft-box")).to_be_hidden()
+
     tab("ops")
     page.check("#backup-auto")
     page.fill("#backup-hours", "1.5")
@@ -304,7 +324,10 @@ def exercise(browser, url, width, height):
     loc("#backup-list button").first.click()
     expect(loc("#backup-status")).to_contain_text("校验通过")
     tab("activity")
+    # The owner's history has been fenced. Unrelated chats must remain intact.
+    page.select_option("#activity-chat", '["native","wxid_friend_alice"]')
     expect(loc("#activity-rows article").first).to_be_visible()
+    expect(loc("#activity-rows")).to_contain_text("羽毛球")
     page.select_option("#activity-view", "errors")
     page.select_option("#error-feature", "draft")
     page.select_option("#error-category", "permission")
