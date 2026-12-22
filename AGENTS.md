@@ -90,7 +90,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 - `server.go` handles the local protocol, session bindings, tool exposure and dispatch. Use `defineTool` to attach catalog descriptions to the schema. Keep names, types, required fields, capability checks and execution in MCP. Never infer permission from the catalog. `gateway.go` defines capability and request/result contracts. `image_bridge.go` validates outbound media paths and cleans temporary files.
 - `admin.go` handles privileged tools, `memory.go` binds memory tools to the current audience, `history.go` scopes history, message and chat reads, and `schedule.go` checks and manages scheduled requests.
-- `native.go` routes Native tools. `native_send.go` builds send requests. `reaction.go` handles sticker selection and queue requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
+- `native.go` routes Native tools. `native_send.go` builds Native send requests. `send.go` defines common send tools, validates targets and accounts for actual recipients. `reaction.go` handles sticker selection and queue requests. `voice.go` handles speech sends. Keep provider wire details in the adapter.
 
 #### `internal/prompt/` and `internal/prompt/templates/` — model wording
 
