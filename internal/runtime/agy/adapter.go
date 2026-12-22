@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 	"wechat-agent-daemon/internal/prompt"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/runtime"
@@ -21,6 +22,7 @@ import (
 
 // Options configures the Antigravity ACP runtime adapter.
 type Options struct {
+	Usage          usage.Sink
 	Config         func() *config.Config
 	Store          *store.Store
 	Policy         *runtime.PolicyEngine
@@ -44,6 +46,7 @@ type managedProc struct {
 
 // Adapter implements runtime.AgentRuntime for Antigravity CLI (`agy acp --stdio`).
 type Adapter struct {
+	sink       usage.Sink
 	stats      monitor
 	cfgFn      func() *config.Config
 	store      *store.Store
@@ -71,6 +74,7 @@ func NewAdapter(opts Options) *Adapter {
 		logger = slog.Default()
 	}
 	a := &Adapter{
+		sink:       opts.Usage,
 		cfgFn:      opts.Config,
 		store:      opts.Store,
 		policy:     opts.Policy,
@@ -120,6 +124,7 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 	call := a.begin(purpose, model)
+	call.bind(spec, spec.Ephemeral)
 	if spec.TraceID != "" {
 		call.trace = spec.TraceID
 	}
@@ -149,9 +154,11 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	var window *transcriptWindow
 	if spec.Ephemeral {
 		defer func() {
 			mp.closeSession()
+			window.collect(call)
 			if isSafeSessionID(mp.sessionID) {
 				a.cleanSessionCache(cfg, mp.sessionID)
 			}
@@ -181,6 +188,7 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	call.turn.Session = mp.sessionID
 	call.reused, call.model = mp.reused, mp.modelID
 	if spec.SetOutputDir != nil && isSafeSessionID(mp.sessionID) {
 		spec.SetOutputDir(filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", mp.sessionID))
@@ -222,6 +230,10 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, errQuotaPaused
 	}
 	call.stage = "prompt"
+	window = a.startUsage(cfg, call)
+	if !spec.Ephemeral {
+		defer window.collect(call)
+	}
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, input.Audio, func(u SessionUpdate) {
 		a.observeTool(call, u)
 		switch u.Type {
@@ -339,6 +351,7 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 	}
 
 	if a.store != nil {
+		a.recoverTail(ctx, cfg, sessionID)
 		if err := a.store.DeleteChatSession(ctx, channel, chatID); err != nil {
 			return err
 		}

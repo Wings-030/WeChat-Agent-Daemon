@@ -86,6 +86,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `internal/runtime/agy/` — Antigravity CLI adapter
 
 - `acp_client.go` handles subprocess communication and ACP requests. `adapter.go` manages processes, sessions, turns, cancellation and recovery. `cursor.go` tracks context already sent to a live session.
+- `usage.go` reads bounded per-turn agy transcript windows and reconciles response steps with ACP totals before cleanup.
 - `monitor.go` discovers models and usage. `quota.go` checks and refreshes quota. `quota_schedule.go` schedules checks, persists the cache and handles release. `incidents.go` classifies runtime and tool failures.
 - `draft.go`, `learning.go` and `sticker.go` run draft generation, fact selection and sticker description respectively. Discover models and reasoning levels from the CLI.
 
@@ -102,7 +103,13 @@ Each heading names a directory. File names are relative to that directory. Look 
 - `context.go` formats turn sections, history, learning samples, chat lines, quotes and attachments. Callers select authorized data. `tools.go` owns MCP descriptions, parameter wording and model-facing failure guidance. Use `tools_test.go` and the binding tests in `internal/mcp/server_test.go` to check catalog coverage.
 - Write all built-in model instructions and descriptions in English in this package. Keep it independent of application packages. Preserve literal confirmation commands, original messages and user settings. Chinese console labels and the three editable quick-message presets stay in the frontend.
 
+#### `internal/usage/` — runtime-independent accounting
+
+- `usage.go` owns nullable token counters, turns, steps, collection checkpoints, the bounded asynchronous recorder and storage contracts. Keep provider parsing in its runtime adapter.
+
 #### `internal/store/` — operational SQLite database
+
+- `usage.go` stores usage turns, steps and collection cursors transactionally, queries statistics and rolls expired turns into daily aggregates.
 
 - `store.go` opens and closes the database. `migrations.go` owns schema upgrades. `repositories.go` handles cursors, tokens, deduplication, sessions, chat logs and audits.
 - `inbox.go` persists receipts and transitions through admission and dispatch. `progress.go` tracks missed messages, reply positions, recalls and replay. `native_operations.go` reserves operations and records outcomes.
@@ -135,12 +142,13 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 - `server.go` owns routes, overview, proactive actions and model controls. `settings.go` owns configuration forms, protected fields and secret preservation. `weixinoc_login.go` handles OC QR binding and toggles. `account.go` handles console credentials, authentication and session checks. `identity.go` manages owner identity pairing.
 - `native.go` handles Native management requests. `native_login.go` handles account selection, connection controls and QR login and polling. `stickers.go` handles sticker settings and analysis requests.
+- `usage.go` validates usage queries and serves authenticated metrics, drill-downs and CSV exports.
 - `activity.go` serves activity. `memory.go` handles memory inspection, graph, edits and exports. `backups.go` exposes snapshots. `tasks.go` handles task operations and administrative logging. `incidents_test.go` checks incident reporting.
 
 #### `web/` — embedded console
 
 - When adding a panel script, update both the asset list in `embed.go` and the deferred script order in `index.html`. Load panel factories before `app.js`. `index.html` owns markup and controls, `style.css` shared layout and appearance, `glass.css` and `lake.webp` the twilight theme, and `wxagd.svg` the application icon.
-- `i18n.js` selects the console language and translates UI strings. `app.js` manages shared UI state, API requests and settings. `native.js` handles Native management views. `tasks.js` manages task editing, scheduling previews and timers. `memory.js` owns the memory views, requests and editor. `stargraph.js` renders the interactive memory graph. Reuse existing controls and preserve graph interactions. Keep native HTML, CSS and JavaScript with matching Simplified Chinese and English labels.
+- `i18n.js` selects the console language and translates UI strings. `app.js` manages shared UI state, API requests and settings. `native.js` handles Native management views. `usage.js` manages usage filters, charts, rankings and turn details. `tasks.js` manages task editing, scheduling previews and timers. `memory.js` owns the memory views, requests and editor. `stargraph.js` renders the interactive memory graph. Reuse existing controls and preserve graph interactions. Keep native HTML, CSS and JavaScript with matching Simplified Chinese and English labels.
 
 ## Invariants to test
 
@@ -149,6 +157,12 @@ Each heading names a directory. File names are relative to that directory. Look 
 - **Known account-switch limitation.** agy `chatKey`, the `chat_sessions` primary key and `Sandbox.ChatDir` use channel and chat ID only. A fake ACP test reproduced session reuse across accounts both live and after adapter restart. Keep this in mind when testing account changes. Session migration is deferred.
 - Keep wake conditions independent of group reply mode. A per-group override wins over the global setting. Apply targeting only to the first text. Plain replies still require membership, sender and recall checks.
 - Never retry sends with unknown outcomes. Check failures and cancellations as well as successful delivery. Never test against real chats without explicit approval.
+
+## Commit messages
+
+- Use Conventional Commits for every commit. Write the subject as `type(scope): summary` or `type: summary` when the change spans several areas.
+- Use a lowercase type such as `feat`, `fix`, `refactor`, `test` or `docs`. Choose a short lowercase scope for the affected component. Start the English summary with a lowercase imperative verb and omit the final period.
+- Check recent subjects with `git log -10 --oneline` before committing. For example, `feat(prompt): check recent chat history when context is missing` follows this convention.
 
 ## Verification and delivery
 

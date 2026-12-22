@@ -11,6 +11,7 @@ func TestBuildSystemPromptIncludesToolUseRules(t *testing.T) {
 		prompt := BuildSystemPrompt("persona", admin)
 		for _, want := range []string{
 			"auto-sends", "[SKIP]", "wechat_send_voice", "memory_*", "retry uncertain sends", "local paths",
+			"check recent chat history before guessing or asking",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Fatalf("admin=%v prompt missing %q:\n%s", admin, want, prompt)

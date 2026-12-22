@@ -57,6 +57,7 @@ var immutableCredentialDenylist = []string{
 
 // Config holds the complete runtime configuration for wxagd.
 type Config struct {
+	Usage       UsageConfig       `yaml:"usage"`
 	Prompts     PromptConfig      `yaml:"prompts"`
 	Mail        MailConfig        `yaml:"mail"`
 	Daemon      DaemonConfig      `yaml:"daemon"`
@@ -70,6 +71,13 @@ type Config struct {
 	Peripherals PeripheralsConfig `yaml:"peripherals"`
 	WebUI       WebUIConfig       `yaml:"webui"`
 	MCP         MCPConfig         `yaml:"mcp"`
+}
+
+type UsageConfig struct {
+	Enabled     bool `yaml:"enabled"`
+	StepDetails bool `yaml:"step_details"`
+	DetailDays  int  `yaml:"detail_retention_days"`
+	StepDays    int  `yaml:"step_retention_days"`
 }
 
 // DaemonConfig controls process paths, logging, and global pause state.
@@ -278,6 +286,7 @@ type MCPConfig struct {
 // Default returns a Config populated with safe Stage 1 defaults.
 func Default() *Config {
 	return &Config{
+		Usage:   UsageConfig{Enabled: true, StepDetails: true, DetailDays: 90, StepDays: 30},
 		Persona: PersonaConfig{SystemPrompt: prompt.Text("persona")},
 		Mail:    MailConfig{Provider: "smtp", OfflineMinutes: 3, Recovery: true, SMTP: SMTPConfig{Port: 465, Encryption: "tls"}},
 		Daemon: DaemonConfig{
@@ -461,6 +470,9 @@ func ValidGroupReply(mode string) bool {
 // Validate verifies configuration invariants and safety boundaries.
 func (c *Config) Validate() error {
 	var errs []error
+	if u := c.Usage; u.DetailDays < 1 || u.DetailDays > 3650 || u.StepDays < 1 || u.StepDays > u.DetailDays {
+		errs = append(errs, errors.New("usage: require 1 <= step_retention_days <= detail_retention_days <= 3650"))
+	}
 	if err := c.Mail.validate(); err != nil {
 		errs = append(errs, err)
 	}

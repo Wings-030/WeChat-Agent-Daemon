@@ -7,6 +7,7 @@ import (
 	"strings"
 	prompts "wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/usage"
 )
 
 // SelectFacts returns classifier-proposed facts with the item indices they
@@ -19,6 +20,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 		return nil, err
 	}
 	call := a.begin("learning", model)
+	call.turn.Target = usage.TargetFrom(ctx)
 	defer func() { a.finish(call, callErr) }()
 	cwd, err := os.MkdirTemp("", "wxagd-memory-")
 	if err != nil {
@@ -36,8 +38,10 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if err != nil {
 		return nil, err
 	}
+	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
+		defer a.startUsage(cfg, call).collect(call)
 	}
 	defer c.SessionClose(ctx, sid)
 	call.stage = "set_model"

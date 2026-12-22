@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
@@ -187,7 +188,10 @@ func run() error {
 		}
 	}()
 
+	recorder := usage.NewRecorder(coreStore, logger)
+	defer recorder.Close()
 	agyAdapter := agy.NewAdapter(agy.Options{
+		Usage:  recorder,
 		Config: cfgMgr.Get,
 		Store:  coreStore,
 		Policy: policyEngine,
@@ -203,6 +207,29 @@ func run() error {
 		return runSmokeTurn(ctx, cfg, memStore, mcpSrv, agyAdapter, *smokePrompt, *smokeAdmin, *smokeChat, *smokeModel)
 	}
 
+	retentionCtx, stopRetention := context.WithCancel(ctx)
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		tick := time.NewTicker(time.Hour)
+		defer tick.Stop()
+		for {
+			if u := cfgMgr.Get().Usage; u.Enabled {
+				if err := coreStore.PruneUsage(retentionCtx, time.Now(), u.DetailDays, u.StepDays); err != nil && retentionCtx.Err() == nil {
+					logger.Warn("usage retention failed")
+				}
+			}
+			select {
+			case <-retentionCtx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	defer func() { stopRetention(); <-retentionDone }()
+	recoverCtx, stopRecovery := context.WithTimeout(ctx, 2*time.Second)
+	agyAdapter.RecoverUsage(recoverCtx)
+	stopRecovery()
 	stopMonitor := agyAdapter.StartMonitor(ctx)
 	defer stopMonitor()
 	pipeEngine := pipeline.NewEngine(pipeline.Options{

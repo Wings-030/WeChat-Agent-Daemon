@@ -296,6 +296,7 @@
     clearOps();
     session++;
     tasksPanel.clear();
+    usagePanel.clear();
     clearActivity();
     setMenu(false);
     memoryPanel.reset();
@@ -748,6 +749,7 @@
     if (cachedChats.length) return;
     try { cachedChats = (await api("/api/chats")).chats || []; } catch { /* fall back to raw ids */ }
   }
+  const usagePanel = window.usagePanel({$, node, api, ensureChatCache, getChats: () => cachedChats});
   const tasksPanel = window.tasksPanel({
     $, all, node, adminPost, showToast, dateTime, fillChats, ensureChatCache,
     getChats: () => cachedChats,
@@ -834,6 +836,8 @@
     if (name === "ops") snapshots("list");
     tasksPanel.clear();
     if (name === "tasks") tasksPanel.load();
+    usagePanel.clear();
+    if (name === "usage") usagePanel.load();
     clearActivity();
     if (name === "activity") loadActivity(false, contact);
     if (name !== "memory") memoryPanel.clear();
@@ -1180,6 +1184,9 @@
 
   const form = $("config-form");
   const fields = all("#config-form [data-path]");
+  $("cfg-usage-days").addEventListener("input", () => {
+    $("cfg-usage-step-days").max = $("cfg-usage-days").value || "3650";
+  });
   $("save-presets").onclick = async () => {
     const field = $("cfg-presets");
     $("save-presets").disabled = true;
@@ -1308,6 +1315,7 @@
       return;
     }
     if (field.dataset.unit && typeof v === "string" && /[a-z]/i.test(v)) v = Number((seconds(v)/Number(field.dataset.unit)).toPrecision(12));
+    if (field.id === "cfg-usage-days") $("cfg-usage-step-days").max = String(v);
     if (field.type === "checkbox") field.checked = String(v) === "true";
     else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
     if (field.id === "cfg-agy-model") syncModelControls();

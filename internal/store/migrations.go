@@ -153,6 +153,40 @@ ALTER TABLE audit_logs DROP COLUMN profile;
 `}, {version: 16, sql: `
 CREATE TABLE incidents(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, payload TEXT NOT NULL);
 CREATE INDEX incidents_time ON incidents(at DESC,id DESC);
+`}, {version: 17, sql: `
+CREATE TABLE usage_turns(
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, trace TEXT NOT NULL,
+ engine TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL, session TEXT NOT NULL,
+ mode TEXT NOT NULL, status TEXT NOT NULL, channel TEXT NOT NULL, account TEXT NOT NULL,
+ chat TEXT NOT NULL, chat_type TEXT NOT NULL, task TEXT NOT NULL,
+ started INTEGER NOT NULL, finished INTEGER NOT NULL, elapsed INTEGER NOT NULL,
+ tools INTEGER NOT NULL, reused INTEGER NOT NULL, steps INTEGER NOT NULL,
+ input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, total INTEGER,
+ reported INTEGER, step_total INTEGER, source TEXT NOT NULL, quality TEXT NOT NULL, known_input INTEGER
+);
+CREATE INDEX usage_time ON usage_turns(started,seq);
+CREATE INDEX usage_chat ON usage_turns(channel,account,chat,started);
+CREATE INDEX usage_task ON usage_turns(task,started);
+CREATE TABLE usage_steps(
+ turn_id TEXT NOT NULL REFERENCES usage_turns(id) ON DELETE CASCADE,
+ engine TEXT NOT NULL,session TEXT NOT NULL,generation TEXT NOT NULL,step INTEGER NOT NULL,
+ model TEXT NOT NULL,input INTEGER,output INTEGER,cache_read INTEGER,cache_write INTEGER,total INTEGER,
+ PRIMARY KEY(turn_id,step), UNIQUE(engine,session,generation,step)
+);
+CREATE TABLE usage_cursors(
+ engine TEXT NOT NULL,session TEXT NOT NULL,generation TEXT NOT NULL,
+ offset_bytes INTEGER NOT NULL,last_step INTEGER NOT NULL,updated INTEGER NOT NULL,
+ PRIMARY KEY(engine,session)
+);
+CREATE TABLE usage_daily(
+ started INTEGER NOT NULL,engine TEXT NOT NULL,model TEXT NOT NULL,purpose TEXT NOT NULL,
+ mode TEXT NOT NULL,status TEXT NOT NULL,channel TEXT NOT NULL,account TEXT NOT NULL,
+ chat TEXT NOT NULL,chat_type TEXT NOT NULL,task TEXT NOT NULL,
+ calls INTEGER,failures INTEGER,reused INTEGER,elapsed INTEGER,steps INTEGER,tools INTEGER,
+ input INTEGER,output INTEGER,cache_read INTEGER,cache_write INTEGER,total INTEGER,
+ reports INTEGER,known_input INTEGER,known_read INTEGER,known_count INTEGER,peak INTEGER,
+ PRIMARY KEY(started,engine,model,purpose,mode,status,channel,account,chat,chat_type,task)
+);
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {
