@@ -11,6 +11,7 @@
   <script defer src="/stargraph.js"></script>
   <script defer src="/native.js"></script>
   <script defer src="/memory.js"></script>
+  <script defer src="/usage.js"></script>
   <script defer src="/tasks.js"></script>
   <script defer src="/app.js"></script>
 </head>
@@ -51,8 +52,9 @@
         <button class="tab" data-tab="memory"><b>04</b>记忆中心</button>
         <button class="tab" data-tab="activity"><b>05</b>活动记录</button>
         <button class="tab" data-tab="tasks"><b>06</b>定时任务</button>
-        <button class="tab" data-tab="ops"><b>07</b>数据与备份</button>
-        <button class="tab" data-tab="native"><b>08</b>微信管理</button>
+        <button class="tab" data-tab="usage"><b>07</b>用量统计</button>
+        <button class="tab" data-tab="ops"><b>08</b>数据与备份</button>
+        <button class="tab" data-tab="native"><b>09</b>微信管理</button>
       </nav>
       <details class="preferences">
         <summary><span aria-hidden="true">☷</span> <span>管理员</span></summary>
@@ -330,7 +332,7 @@
         </div>
       </section>
       <section id="tab-native" class="tab-panel hidden">
-        <header class="heading"><div><small>08 / Native</small><h1>微信管理</h1></div><button id="native-refresh">刷新</button></header>
+        <header class="heading"><div><small>09 / Native</small><h1>微信管理</h1></div><button id="native-refresh">刷新</button></header>
         <div class="surface panel-body">
           <div class="ops-toolbar"><div id="wx-categories" class="actions"></div><div id="wx-pages" class="actions"></div>
             <select hidden id="native-section" aria-label="管理类型">
@@ -394,8 +396,48 @@
           </dialog>
         </div>
       </section>
+      <section id="tab-usage" class="tab-panel hidden">
+        <header class="heading"><div><small>07 / Usage</small><h1>用量统计</h1></div>
+          <div class="actions"><button id="u-refresh">刷新</button><button id="u-export">导出明细 CSV</button></div>
+        </header>
+        <div class="surface panel-body">
+          <form id="u-filters">
+            <label>统计周期<select id="u-range"><option value="1">今天</option><option value="yesterday">昨天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="month">本月</option><option value="custom">自定义</option></select></label>
+            <label>开始日期<input id="u-from" name="from" type="date" required></label>
+            <label>结束日期<input id="u-to" name="to" type="date" required></label>
+            <label>模型<select name="model" id="u-model"></select></label>
+            <label>用途<select name="purpose" id="u-purpose"></select></label>
+            <label>渠道<select name="channel" id="u-channel"></select></label>
+            <label>会话类型<select name="session_mode"><option value="">全部</option><option value="persistent">持久会话</option><option value="ephemeral">一次性会话</option></select></label>
+            <label>调用状态<select name="status" id="u-state"></select></label>
+            <label>账号 ID<input name="account"></label><label>聊天 ID<input name="chat_id"></label><label>任务 ID<input name="task_id"></label>
+            <div class="actions"><button class="primary">查询</button><button type="button" id="u-reset">重置筛选</button></div>
+          </form>
+          <p id="u-note" role="status"></p>
+          <div id="u-data" hidden>
+            <dl id="u-summary" class="u-grid"></dl>
+            <div class="section-title"><h2>用量趋势</h2><div class="actions">
+              <select id="u-unit" aria-label="时间粒度"><option value="hour">按小时</option><option value="day" selected>按天</option><option value="month">按月</option></select>
+              <select id="u-shape" aria-label="图表类型"><option value="bars">堆叠柱状图</option><option value="line">折线图</option></select>
+            </div></div>
+            <div id="u-legend"></div><div id="u-trend" class="u-scroll"></div>
+            <div class="section-title"><h2>年度热力图</h2><div class="actions"><select id="u-year" aria-label="年份"></select>
+              <select id="u-intensity" aria-label="热力图指标"><option value="totalTokens">总 Token</option><option value="Calls">业务调用</option><option value="Steps">模型响应步骤</option></select>
+            </div></div>
+            <div class="u-scroll"><div id="u-heat"></div></div><p id="u-scale"></p>
+            <div class="section-title"><h2>消耗排行</h2><select id="u-dimension" aria-label="排名维度">
+              <option value="model">模型</option><option value="purpose">用途</option><option value="channel">渠道</option><option value="dm">私聊</option><option value="group">群聊</option><option value="task">定时任务</option><option value="mode">会话类型</option>
+            </select></div>
+            <div class="u-scroll" id="u-ranking"></div>
+            <div class="section-title"><h2>调用明细</h2><span id="u-retention" class="hint"></span></div>
+            <div class="u-scroll" id="u-turns"></div>
+            <div class="footer"><div id="u-page"></div><button id="u-prev">上一页</button><button id="u-next">下一页</button></div>
+          </div>
+          <dialog id="u-detail"><div class="section-title"><h2>调用详情</h2><button id="u-close">关闭</button></div><div id="u-body"></div></dialog>
+        </div>
+      </section>
       <section id="tab-ops" class="tab-panel hidden">
-        <header class="heading"><div><small>07 / Operations</small><h1>数据与备份</h1></div><button class="primary" id="backup-create">立即备份</button></header>
+        <header class="heading"><div><small>08 / Operations</small><h1>数据与备份</h1></div><button class="primary" id="backup-create">立即备份</button></header>
         <div class="surface panel-body">
           <dl class="runtime memory-summary">
             <div><dt>聊天数据</dt><dd id="core-size">—</dd></div>
@@ -655,6 +697,23 @@
                     <label for="cfg-auto-quota">自动额度熔断</label>
                   </div>
                   <p class="hint" id="quota-policy">5 小时或周额度用完时暂停对应模型池，重置后自动复查并恢复。关闭后仍显示额度，但不拦截调用。</p>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-usage" type="checkbox" data-path="usage.enabled" data-default="true">
+                    <label for="cfg-usage">保存 Token 用量统计</label>
+                  </div>
+                  <div class="row checkbox-inline">
+                    <input id="cfg-usage-steps" type="checkbox" data-path="usage.step_details" data-default="true">
+                    <label for="cfg-usage-steps">从 agy 日志采集模型步骤</label>
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-usage-days">调用明细保留天数</label>
+                    <input id="cfg-usage-days" type="number" min="1" max="3650" required data-path="usage.detail_retention_days" data-default="90">
+                  </div>
+                  <div class="row field">
+                    <label for="cfg-usage-step-days">步骤保留天数（不超过调用明细）</label>
+                    <input id="cfg-usage-step-days" type="number" min="1" max="3650" required data-path="usage.step_retention_days" data-default="30">
+                  </div>
+                  <p class="hint">缩短保留期会清理过期明细，每日汇总保留。</p>
                   <div class="row checkbox-inline">
                     <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
                     <label for="cfg-tts-enabled">使用语音回复</label>

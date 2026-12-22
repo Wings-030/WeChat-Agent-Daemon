@@ -59,6 +59,12 @@ channels:
     bot_id: ""
     poll_timeout: 40s
 
+usage:
+  enabled: true
+  step_details: true
+  detail_retention_days: 90
+  step_retention_days: 30
+
 runtime:
   default_engine: agy
   global_concurrency: 5

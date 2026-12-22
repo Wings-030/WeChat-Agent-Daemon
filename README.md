@@ -103,6 +103,16 @@ After sending a direct message from each administrator account, pause automatic 
 
 Both direct chats can recall earlier personal memories. New facts belong to the pair. Corrections follow the original fact. Unlinking restores separate access and suspends shared facts until the same pair is linked again. Linking and unlinking clear related session context and pending learning samples. Group chats still exclude private memories.
 
+## Usage
+
+Filter **Usage** by server date, model, purpose, channel, account, chat, scheduled task or session type. Select a ranking entry to narrow the results. Select a turn timestamp to inspect its response steps and trace ID. The annual heatmap has its own year selector. Turn timestamps use browser time. CSV exports include retained turns matching the filters.
+
+One turn can include several model responses. The ACP total takes precedence, including when transcript counts disagree. Steps provide a cross-check and can supply a derived total when no upstream total is available. The two sources never add together. A dash means unavailable. Columns sum available values only. Coverage is the fraction of turns with totals. Cache hit rate requires complete, separable input and cache counters. Token volume does not predict subscription quota or billing.
+
+Adjust collection and retention in the model settings under **Agent settings** or edit `usage` in the [example configuration](configs/config.example.yaml). Defaults are 90 days of turns and 30 days of steps. Expired turns roll up into retained daily summaries using server dates. Shortening retention removes expired details at cleanup. Turn off `step_details` to stop reading step logs. Turning off `enabled` pauses persistence and pruning. Existing history and the live overview remain available.
+
+Tracking starts when enabled. It does not import entire prior conversations. The `/reset` command keeps usage records. Only new log data from managed sessions is read. Statistics store counters, models, timestamps, status and identifiers for accounts, chats, tasks and sessions. Message text, prompts and tool arguments are excluded. Protect databases, backups and CSV files. Missing or delayed logs, crashes and a full write queue can leave gaps.
+
 ## Chat commands
 
 Native checks the speaker’s WeChat ID on every turn. Administrators can target another chat from a DM or an allowed group. Specify the recipient for pats, voice, videos, albums, contact cards, shared links, group notes, stickers and group history. The destination’s sticker settings and voice limits apply.

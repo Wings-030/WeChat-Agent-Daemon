@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
@@ -175,7 +176,12 @@ func (e *Engine) learnBatch(ctx context.Context, c classifier, cfg *config.Confi
 		if !e.slots.acquire(ctx) {
 			return ctx.Err()
 		}
-		facts, err = c.SelectFacts(ctx, texts)
+		sample := batch[0]
+		target := usage.Target{Channel: sample.Channel, Account: sample.Account, Chat: sample.Chat, ChatType: "dm"}
+		if strings.HasSuffix(sample.Chat, "@chatroom") {
+			target.ChatType = "group"
+		}
+		facts, err = c.SelectFacts(usage.WithTarget(ctx, target), texts)
 		e.slots.release()
 		if err != nil {
 			return err

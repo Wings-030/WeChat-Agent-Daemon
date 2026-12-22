@@ -664,8 +664,8 @@ input[type=search] + select { margin-top: 6px; }
 /* The shared status bar sits between the active heading and its content. */
 .shell { width: min(1140px, 92%); margin: auto; padding: 26px 0; }
 aside { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#main-nav { display: flex; padding: 5px; gap: 2px; border-radius: 30px; background: var(--rail); }
-.tab { flex: auto; padding: 9px clamp(8px, 1vw, 16px); border: none; background: none; border-radius: 24px; font-weight: 500; }
+#main-nav { display: flex; flex-wrap: wrap; padding: 5px; gap: 2px; border-radius: 30px; background: var(--rail); }
+.tab { flex: auto; padding: 9px clamp(8px, .8vw, 12px); border: none; background: none; border-radius: 24px; font-weight: 500; }
 .tab b, #menu-toggle, .heading > div > small { display: none; }
 .tab.active, .tab.active:hover:enabled { background: var(--ink); color: var(--paper); font-weight: 650; }
 .preferences { position: relative; z-index: 4; }
@@ -781,4 +781,51 @@ aside { display: flex; align-items: center; justify-content: space-between; gap:
   .quota-row { gap: 10px; font-size: 12px; }
   .quota-row b { font-size: 12px; }
   .service .runtime div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
+}
+
+/* Usage reports */
+#tab-usage :is(.section-title,.heading,.actions) { flex-wrap:wrap; }
+#tab-usage .section-title { margin:32px 0 14px; border-top:1px solid var(--ink); padding-top:15px; }
+#tab-usage .section-title .actions { flex-wrap:nowrap; max-width:100%; }
+#tab-usage .section-title select { width:auto; min-width:0; max-width:100%; }
+#u-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr)); gap:12px; align-items:end; }
+#u-filters label { display:grid; gap:5px; font-size:13px; color:var(--dim); min-width:0; }
+#u-filters :is(input,select) { width:100%; color:var(--ink); }
+#u-filters .actions { gap:6px; }
+#u-filters button { padding-inline:9px; }
+#u-note { margin:18px 0; }
+.u-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(176px,100%),1fr)); gap:18px 14px; }
+.u-grid dd { font-size:17px; font-variant-numeric:tabular-nums; }
+#u-summary > :first-child dd { color:var(--ok); font-weight:650; }
+.u-scroll { overflow:auto; max-width:100%; }
+#tab-usage table { border-collapse:collapse; width:100%; white-space:nowrap; font:13px var(--mono); }
+#tab-usage :is(th,td) { text-align:right; padding:10px 12px; border-bottom:1px solid var(--line); }
+#tab-usage :is(th,td):first-child { position:sticky; left:0; background:var(--paper); text-align:left; padding-left:1px; }
+#tab-usage table button { min-height:26px; border:none; padding:0; text-align:left; font:inherit; max-width:190px; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+#tab-usage table button:hover { text-decoration:underline; }
+#tab-usage th { color:var(--dim); }
+#u-legend { display:flex; gap:10px 20px; flex-wrap:wrap; }
+#u-legend label { display:flex; gap:6px; align-items:center; font-size:13px; cursor:pointer; }
+#u-legend input {
+  flex:none; width:15px; height:15px; min-height:0; padding:0; margin:0;
+  border:2px solid currentColor; border-radius:50%; background:transparent;
+  transition:none;
+}
+#u-legend input::before { content:none; }
+#u-legend input:checked { background:currentColor; }
+#u-legend input:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
+#u-trend svg { font:11px var(--mono); color:var(--dim); display:block; }
+#u-trend rect[tabindex]:hover { fill:var(--dim); fill-opacity:.09; }
+#u-heat { display:grid; grid-auto-columns:minmax(11px,1fr); grid-template-rows:20px repeat(7,13px); gap:3px; min-width:744px; font:11px var(--mono); color:var(--dim); }
+#u-heat button { min-height:0; padding:0; border:0; border-radius:2px; background:var(--wash); }
+#u-heat button:enabled:hover { outline:1px solid var(--ink); }
+#u-scale { margin-top:10px; }
+#u-detail { width:min(900px,95vw); max-height:85dvh; overflow:auto; }
+#u-detail .section-title { margin-top:0; border:0; }
+#u-detail h3 { margin:24px 0 12px; }
+#u-values dd { font-size:13px; }
+@media(max-width:600px) {
+ #u-filters,.u-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ #u-filters .actions { grid-column:1/-1; }
+ #tab-usage table button { max-width:124px; }
 }

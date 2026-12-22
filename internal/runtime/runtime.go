@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"time"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/store"
@@ -66,6 +67,7 @@ type BindMCP func(previous string) (key string, server MCPServerSpec, release fu
 // SessionSpec identifies the WeChat chat, the verified sender's live
 // administrator status, and session setup.
 type SessionSpec struct {
+	AccountID, TaskID string
 	TurnPermissions
 	Purpose          string
 	Ephemeral        bool // Start fresh and discard after this turn without touching the chat session.
@@ -114,12 +116,7 @@ type ToolCallSummary struct {
 }
 
 // UsageInfo reports token usage for a turn when provided by the CLI runtime.
-type UsageInfo struct {
-	CachedReadTokens *int64 `json:"cachedReadTokens,omitempty"`
-	InputTokens      int64  `json:"inputTokens,omitempty"`
-	OutputTokens     int64  `json:"outputTokens,omitempty"`
-	TotalTokens      int64  `json:"totalTokens,omitempty"`
-}
+type UsageInfo = usage.Counts
 
 // TurnEvent represents a single streaming notification from AgentRuntime.RunTurn.
 type TurnEvent struct {

@@ -1,4 +1,5 @@
 """Optional integration test. Requires Python Playwright, Chromium and Go."""
+import calendar
 import os
 import shutil
 import socket
@@ -7,6 +8,61 @@ import tempfile
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+
+
+TABS = ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]
+
+
+def check_usage_controls(page):
+    for left, right in [("#u-unit", "#u-shape"), ("#u-year", "#u-intensity")]:
+        a, b = [page.locator(selector).bounding_box() for selector in (left, right)]
+        assert abs(a["y"] - b["y"]) < 1 and a["x"] + a["width"] < b["x"], (a, b)
+    boxes = page.locator("#u-legend input")
+    expect(boxes).to_have_count(4)
+    colors = set()
+    for box in boxes.all():
+        color = box.evaluate("el => getComputedStyle(el).color")
+        colors.add(color)
+        expect(box).to_have_css("background-color", color)
+        expect(box).to_have_css("border-top-color", color)
+        assert box.evaluate("el => getComputedStyle(el, '::before').content") == "none"
+    assert len(colors) == 4
+    output = page.locator("#u-outputTokens")
+    output.uncheck()
+    expect(output).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(page.locator('#u-trend rect[fill="#229865"]')).to_have_count(0)
+    output.check()
+    expect(page.locator('#u-trend rect[fill="#229865"]').first).to_be_attached()
+
+
+def exercise_usage(page):
+    loc = page.locator
+    expect(loc("#u-summary")).to_contain_text("40")
+    check_usage_controls(page)
+    expect(loc("#u-heat button")).to_have_count(366 if calendar.isleap(int(loc("#u-year").input_value())) else 365)
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
+    page.click("#u-next")
+    expect(loc("#u-turns tbody tr")).to_have_count(10)
+    page.click("#u-prev")
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
+    loc("#u-turns button").first.click()
+    expect(loc("#u-detail")).to_contain_text("sample-00")
+    page.click("#u-close")
+    loc("#u-shape").select_option("line")
+    expect(loc("#u-trend circle").first).to_be_visible()
+    loc("#u-dimension").select_option("purpose")
+    expect(loc("#u-ranking tbody tr")).to_have_count(2)
+    loc("#u-ranking th button").first.click()
+    expect(loc("#u-ranking th button").first).to_contain_text("↑")
+    loc("#u-dimension").select_option("task")
+    expect(loc("#u-ranking")).to_contain_text("demo-task")
+    loc("#u-ranking tbody button").first.click()
+    expect(loc("#u-turns tbody tr")).to_have_count(14)
+    with page.expect_download() as dl:
+        page.click("#u-export")
+    assert len(dl.value.path().read_text(encoding="utf-8").splitlines()) == 15
+    page.click("#u-reset")
+    expect(loc("#u-turns tbody tr")).to_have_count(30)
 
 
 def exercise_language(browser, url, width, height):
@@ -28,14 +84,22 @@ def exercise_language(browser, url, width, height):
     page.click("#login-form button")
     expect(loc("#usage-breakdown")).to_contain_text("Reused sessions")
     expect(loc("#health-alert")).to_contain_text("15% or less")
-    for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+    assert loc("#main-nav .tab").evaluate_all("tabs => tabs.map(t => t.dataset.tab)") == TABS
+    for name in TABS:
         if loc("#menu-toggle").is_visible():
             page.click("#menu-toggle")
         page.click("[data-tab=" + name + "]")
         expect(loc("#tab-" + name + " h1")).to_be_visible()
+        if name == "usage":
+            exercise_usage(page)
         if name == "config":
             page.click("[data-group='5']")
             expect(loc("label[for=cfg-auto-quota]")).to_have_text("Automatic quota protection")
+            expect(loc("#cfg-usage")).to_be_checked()
+            expect(loc("#cfg-usage-step-days")).to_have_value("30")
+            loc("#cfg-usage-days").fill("10")
+            assert not loc("#cfg-usage-step-days").evaluate("el => el.checkValidity()")
+            loc("#cfg-usage-days").fill("90")
         if name == "memory":
             expect(loc("#memory-scope")).to_contain_text("All memories")
             expect(loc("#owner-pairs summary")).to_have_text("Identity details")
@@ -107,8 +171,11 @@ def exercise(browser, url, width, height):
         page.click(".preferences summary")
         page.select_option("#theme", theme)
         expect(loc("html")).to_have_attribute("data-theme", "light" if theme == "system" else theme)
-        for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+        for name in TABS:
             tab(name)
+            if name == "usage":
+                expect(loc("#u-data")).to_be_visible()
+                check_usage_controls(page)
             if name == "memory":
                 expect(loc("#star-canvas")).to_be_visible()
                 page.click("#star-zoom-in")

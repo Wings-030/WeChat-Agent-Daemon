@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"wechat-agent-daemon/internal/usage"
 
 	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
@@ -500,6 +501,27 @@ func seedPreviewData(ctx context.Context, env *previewEnv) error {
 	env.Store.RecordIncident(store.Incident{Feature: "draft", Model: "preview-model", Category: "permission", Stage: "request_permission", Reason: "draft_not_allowed", Source: "wxagd", Tool: "run_command", Kind: "execute", Trace: "preview-01", Outcome: "not_sent"})
 	now := time.Now().UTC()
 	cfg := env.CfgMgr.Get()
+
+	var turns []usage.Turn
+	for i := 39; i >= 0; i-- {
+		at := now.Add(-time.Duration(i) * 3 * time.Hour).UnixMilli()
+		id := fmt.Sprintf("sample-%02d", i)
+		counts := usage.Counts{Input: new(int64(120 + i*7)), Read: new(int64(340 + i*23)), Write: new(int64(0)), Output: new(int64(60)), Total: new(int64(520 + i*30))}
+		r := usage.Turn{ID: id, Trace: id, Engine: "agy", Model: "gemini-4-neon-high", Session: id,
+			Target:  usage.Target{Channel: "native", Account: previewNativeAccount, Chat: previewNativeOwner, ChatType: "dm"},
+			Purpose: "dm", Mode: "persistent", Reused: true, Status: "success", Started: at, Finished: at + 1200, Elapsed: 1200, Counts: counts,
+			Reported: counts.Total, StepTotal: counts.Total, Source: "both", Quality: "matched", Steps: []usage.Step{{Index: 1, Model: "gemini-4-neon-high", Counts: counts}}}
+		if i%3 == 0 {
+			r.Task = "demo-task"
+			r.Purpose = "scheduled"
+			r.Mode = "ephemeral"
+			r.Reused = false
+		}
+		turns = append(turns, r)
+	}
+	if err := env.Store.SaveUsage(ctx, turns); err != nil {
+		return err
+	}
 
 	// 1. Seed active chat sessions.
 	sessions := []store.ChatSession{
