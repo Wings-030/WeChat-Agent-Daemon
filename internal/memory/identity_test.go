@@ -100,3 +100,34 @@ func TestPairScopesRespectAudience(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedDuplicatesStayIndependent(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pair := Pair(Identity{"native", "a", "u"}, Identity{"weixinoc", "b", "v"})
+	a := Audience{Admin: true, Source: "one", Text: "orchid"}
+	for _, id := range pair.endpoints {
+		a.Person = id
+		a.Window = id
+		if _, err = s.Remember(ctx, a, a.Text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(a Audience) {
+		t.Helper()
+		r, err := s.Search(ctx, a.Access(), SearchRequest{Query: "orchid"})
+		if err != nil || len(r.Hits) != 1 {
+			t.Fatal(r, err)
+		}
+	}
+	check(Audience{Person: pair.Shared, Pair: pair, Admin: true, Window: "joined"})
+	for _, id := range pair.endpoints {
+		a.Person = id
+		a.Window = id
+		check(a)
+	}
+}
