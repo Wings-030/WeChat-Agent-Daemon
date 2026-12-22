@@ -11,6 +11,10 @@ import (
 // FlagConflict keeps unconfirmed evidence outside the factual and FTS tables.
 // Only the speaker can dispute their own fact, without widening its audience.
 func (s *Store) FlagConflict(ctx context.Context, a Audience, id, claim string) error {
+	a, err := s.chainAudience(ctx, a, id)
+	if err != nil {
+		return err
+	}
 	level, err := a.Level(claim)
 	if err != nil || id == "" || a.Source == "" || strings.TrimSpace(claim) == "" || !strings.Contains(a.Text, claim) || !a.Access().CanWrite(a.scope(level)) {
 		return ErrScopeForbidden
@@ -46,7 +50,7 @@ var ErrPendingConfirmation = errors.New("memory: pending speaker confirmation")
 // Questions, quotations and differences in subject are left to explicit review.
 var preference = regexp.MustCompile(`^我(不?喜欢)([一-龥A-Za-z]{1,16})[。！!]?$`)
 
-func checkPreference(ctx context.Context, tx *sql.Tx, e *Evidence, scope, content string) (string, error) {
+func checkPreference(ctx context.Context, tx *sql.Tx, access AccessContext, e *Evidence, scope, content string) (string, error) {
 	if e.Kind != "person" || e.Previous != "" || strings.TrimSpace(e.Text) != content {
 		return "", nil
 	}
@@ -59,9 +63,18 @@ func checkPreference(ctx context.Context, tx *sql.Tx, e *Evidence, scope, conten
 		opposite = "我喜欢" + parts[2]
 	}
 	var target string
+	// Only compare the same disclosure level. Never connect group and private claims.
+	filter := "(m.scope=? AND e.person=?)"
+	args := []any{scope, e.Person}
+	for sc, old := range access.linked {
+		if old.level == e.Level {
+			filter += " OR (m.scope=? AND e.person=?)"
+			args = append(args, sc, old.person)
+		}
+	}
 	err := tx.QueryRowContext(ctx, `SELECT m.id FROM memories m JOIN evidence e ON e.memory_id=m.id
- WHERE m.scope=? AND e.person=? AND e.kind='person' AND (e.expires=0 OR e.expires>unixepoch('subsec')*1000)
- AND rtrim(m.content,'。！!')=? ORDER BY m.created_at_ms DESC LIMIT 1`, scope, e.Person, opposite).Scan(&target)
+ WHERE (`+filter+`) AND e.kind='person' AND (e.expires=0 OR e.expires>unixepoch('subsec')*1000)
+ AND rtrim(m.content,'。！!')=? ORDER BY m.created_at_ms DESC LIMIT 1`, append(args, opposite)...).Scan(&target)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

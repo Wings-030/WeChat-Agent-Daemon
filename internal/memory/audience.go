@@ -145,25 +145,58 @@ func (s *Store) Record(ctx context.Context, a Audience, content, kind, other str
 	return s.Save(ctx, access, SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Category: kind, Evidence: ev})
 }
 
+// Follow the original chain for edits, disputes and same-origin summaries.
+// Save still checks the exact owner and scope transactionally. Never redirect
+// independent new facts to an endpoint, or grant group access to private facts.
+func (s *Store) chainAudience(ctx context.Context, a Audience, id string) (Audience, error) {
+	if a.Group || !a.Admin || a.Pair.Shared == "" || a.Person != a.Pair.Shared {
+		return a, nil
+	}
+	var scope, person string
+	err := s.db.QueryRowContext(ctx, `SELECT m.scope,e.person FROM memories m JOIN evidence_primary e ON e.memory_id=m.id WHERE m.id=?`, id).Scan(&scope, &person)
+	if err != nil {
+		return a, ErrScopeForbidden
+	}
+	if old, ok := a.Access().linked[scope]; ok && old.person == person {
+		a.Person = old.person
+		a.Admin = old.level != 3
+		a.Pair = OwnerPair{}
+	}
+	return a, nil
+}
+
 // Derive accepts only sources with the same speaker and disclosure boundary.
 func (s *Store) Derive(ctx context.Context, a Audience, content string, parents []string) (Memory, error) {
+	if len(parents) == 0 || len(parents) > 8 || a.Source == "" {
+		return Memory{}, ErrScopeForbidden
+	}
+	actor := a.Person
+	a, err := s.chainAudience(ctx, a, parents[0])
+	if err != nil {
+		return Memory{}, err
+	}
 	level, err := a.Level(content)
-	if err != nil || len(parents) == 0 || len(parents) > 8 || a.Source == "" || level == 1 {
+	if err != nil || level == 1 {
 		return Memory{}, ErrScopeForbidden
 	}
 	ev := &Evidence{Audience: a, Level: level, Kind: "summary", Confidence: 0.7, Parents: parents}
-	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Category: ev.Kind, Content: content, Actor: a.Person, Evidence: ev})
+	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Category: ev.Kind, Content: content, Actor: actor, Evidence: ev})
 }
 
 // Correct replaces only a current fact from the same speaker and audience.
 // The caller supplies a confirmed statement, never an inferred replacement.
 func (s *Store) Correct(ctx context.Context, a Audience, id, content string) (Memory, error) {
+	actor := a.Person
+	a, err := s.chainAudience(ctx, a, id)
+	if err != nil {
+		return Memory{}, err
+	}
 	level, err := a.Level(content)
 	if err != nil || a.Source == "" || id == "" || strings.TrimSpace(content) == "" {
 		return Memory{}, ErrScopeForbidden
 	}
 	ev := &Evidence{Audience: a, Level: level, Previous: id, Confidence: 1, Pinned: strings.Contains(a.Text, "永久记住")}
-	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Content: content, Actor: a.Person, Evidence: ev})
+	return s.Save(ctx, a.Access(), SaveRequest{Scope: a.scope(level), Content: content, Actor: actor, Evidence: ev})
 }
 
 // Fact is a memory proposed by the background classifier. The classifier only
