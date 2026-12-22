@@ -351,6 +351,7 @@ func (a *Adapter) ResetSession(ctx context.Context, channel, chatID string) erro
 	}
 
 	if a.store != nil {
+		a.recoverTail(ctx, cfg, sessionID)
 		if err := a.store.DeleteChatSession(ctx, channel, chatID); err != nil {
 			return err
 		}

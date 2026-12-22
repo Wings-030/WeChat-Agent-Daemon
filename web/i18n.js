@@ -14,6 +14,11 @@ window.wxLocale = (() => {
   document.documentElement.lang = language;
 
   const messages = {
+    "保存 Token 用量统计": "Save token usage",
+    "从 agy 日志采集模型步骤": "Collect response steps from agy logs",
+    "调用明细保留天数": "Days to retain turns",
+    "步骤保留天数（不超过调用明细）": "Days to retain steps (up to the turn retention period)",
+    "缩短保留期会清理过期明细，每日汇总保留。": "Shorter retention removes expired details. Daily totals remain available.",
     // Usage
     "用量统计": "Usage",
     "导出明细 CSV": "Export details CSV",

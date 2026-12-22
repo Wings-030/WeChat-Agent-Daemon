@@ -19,6 +19,7 @@ import (
 // this prompt; never replay an old session's entire history on first use.
 type transcriptWindow struct {
 	root   string
+	tail   bool
 	before os.FileInfo
 	cursor usage.Cursor
 }
@@ -73,6 +74,7 @@ func (w *transcriptWindow) collect(m *measurement) {
 	}
 	size := info.Size() - w.cursor.Offset
 	if size == 0 {
+		t.Cursor = &w.cursor
 		return
 	}
 	// An export can be replaced during compaction. Do not attribute the new
@@ -107,6 +109,10 @@ func (w *transcriptWindow) collect(m *measurement) {
 			continue
 		}
 		if r.Type == "USER_INPUT" {
+			if w.tail {
+				m.incomplete = true
+				return
+			}
 			inputs++
 			if inputs > 1 || len(t.Steps) > 0 {
 				t.Steps = nil
@@ -145,6 +151,45 @@ func (w *transcriptWindow) collect(m *measurement) {
 		t.Steps = append(t.Steps, step)
 	}
 	t.Cursor = &w.cursor
+}
+
+// RecoverUsage checks only mapped sessions with a persisted checkpoint.
+// Stops at a new USER_INPUT boundary, including after interrupted shutdown.
+func (a *Adapter) RecoverUsage(ctx context.Context) {
+	cfg := a.cfgFn()
+	if a.sink == nil || a.store == nil || !cfg.Usage.Enabled || !cfg.Usage.StepDetails {
+		return
+	}
+	sessions, err := a.store.ListChatSessions(ctx)
+	if err != nil {
+		return
+	}
+	for _, s := range sessions {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.Engine == a.Name() {
+			a.recoverTail(ctx, cfg, s.AgentSessionID)
+		}
+	}
+}
+
+func (a *Adapter) recoverTail(ctx context.Context, cfg *config.Config, sid string) {
+	if a.sink == nil || a.store == nil || !cfg.Usage.Enabled || !cfg.Usage.StepDetails || !isSafeSessionID(sid) || !filepath.IsLocal(sid) {
+		return
+	}
+	c, err := a.store.UsageCursor(ctx, a.Name(), sid)
+	if err != nil {
+		return
+	}
+	w := transcriptWindow{root: filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", sid), cursor: c, tail: true}
+	m := measurement{}
+	w.collect(&m)
+	if !m.incomplete && len(m.turn.Steps) > 0 {
+		if err = a.store.CompleteUsageTail(ctx, a.Name(), sid, c, w.cursor, m.turn.Steps); err != nil {
+			a.logger.Warn("usage tail recovery failed")
+		}
+	}
 }
 
 // Reconcile alternative observations of one turn. Never add ACP and

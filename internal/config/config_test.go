@@ -307,3 +307,17 @@ func TestPersonaDefaultsAndOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageConfig(t *testing.T) {
+	cfg, err := Parse(nil)
+	if err != nil || !cfg.Usage.Enabled || !cfg.Usage.StepDetails || cfg.Usage.DetailDays != 90 || cfg.Usage.StepDays != 30 {
+		t.Fatal(cfg.Usage, err)
+	}
+	if _, err = Parse([]byte("usage: {detail_retention_days: 2, step_retention_days: 3}")); err == nil {
+		t.Fatal("invalid retention accepted")
+	}
+	cfg, err = Parse([]byte("usage: {enabled: false, step_details: false}"))
+	if err != nil || cfg.Usage.Enabled || cfg.Usage.StepDetails {
+		t.Fatal("flags", err)
+	}
+}

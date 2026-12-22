@@ -143,6 +143,18 @@ func TestHelperACPServer(t *testing.T) {
 			})
 
 		case "session/prompt":
+			if mode == "usage_export" {
+				p := filepath.Join(os.Getenv("WXAGD_TEST_BRAIN"), currentSID, transcriptName)
+				if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+					os.Exit(4)
+				}
+				f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					os.Exit(5)
+				}
+				fmt.Fprintf(f, `{"type":"PLANNER_RESPONSE","status":"DONE","step_index":%d,"input_tokens":10,"output_tokens":5,"cache_read_tokens":0}`+"\n", turnCount)
+				f.Close()
+			}
 			if mode == "quota" {
 				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "quota exhausted: private upstream detail"}})
 				continue
@@ -462,7 +474,8 @@ func TestEphemeralTurnsPreserveChatSession(t *testing.T) {
 	}
 	defer st.Close()
 	capture := &usageCapture{}
-	a := NewAdapter(Options{Usage: capture, Config: func() *config.Config { return cfg }, Store: st, CommandFactory: fakeCommandFactory("normal", "")})
+	t.Setenv("WXAGD_TEST_BRAIN", filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain"))
+	a := NewAdapter(Options{Usage: capture, Config: func() *config.Config { return cfg }, Store: st, CommandFactory: fakeCommandFactory("usage_export", "")})
 	defer a.Close()
 	chat := runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "friend"}
 	run := func(spec runtime.SessionSpec) runtime.TurnResult {
@@ -491,6 +504,10 @@ func TestEphemeralTurnsPreserveChatSession(t *testing.T) {
 			t.Fatalf("expected a fresh session: %+v", res)
 		}
 		seen[res.SessionID] = true
+		record := capture.rows[len(capture.rows)-1]
+		if len(record.Steps) != 1 || record.Quality != "matched" || record.Session != res.SessionID || record.Total == nil || *record.Total != 15 {
+			t.Fatalf("usage before cleanup: %+v", record)
+		}
 		if _, err := os.Stat(output); filepath.Base(output) != res.SessionID || !os.IsNotExist(err) {
 			t.Fatalf("temporary output not cleaned: %q, %v", output, err)
 		}

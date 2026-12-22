@@ -1171,6 +1171,9 @@
 
   const form = $("config-form");
   const fields = all("#config-form [data-path]");
+  $("cfg-usage-days").addEventListener("input", () => {
+    $("cfg-usage-step-days").max = $("cfg-usage-days").value || "3650";
+  });
   $("save-presets").onclick = async () => {
     const field = $("cfg-presets");
     $("save-presets").disabled = true;
@@ -1299,6 +1302,7 @@
       return;
     }
     if (field.dataset.unit && typeof v === "string" && /[a-z]/i.test(v)) v = Number((seconds(v)/Number(field.dataset.unit)).toPrecision(12));
+    if (field.id === "cfg-usage-days") $("cfg-usage-step-days").max = String(v);
     if (field.type === "checkbox") field.checked = String(v) === "true";
     else field.value = Array.isArray(v) ? v.join(", ") : v ?? "";
     if (field.id === "cfg-agy-model") syncModelControls();

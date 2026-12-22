@@ -10,6 +10,7 @@ import (
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
+	"wechat-agent-daemon/internal/usage"
 )
 
 type describer interface {
@@ -129,7 +130,7 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 		if !current(ctx) {
 			return true, false, "analysis superseded"
 		}
-		found, err := describerRuntime.DescribeSticker(ctx, settings.Model, original.Image)
+		found, err := describerRuntime.DescribeSticker(usage.WithTarget(ctx, usage.Target{Channel: "native", Account: account}), settings.Model, original.Image)
 		if errors.Is(err, runtime.ErrQuotaExceeded) {
 			return false, false, ""
 		}

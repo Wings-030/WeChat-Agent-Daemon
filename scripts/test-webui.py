@@ -68,6 +68,11 @@ def exercise_language(browser, url, width, height):
         if name == "config":
             page.click("[data-group='5']")
             expect(loc("label[for=cfg-auto-quota]")).to_have_text("Automatic quota protection")
+            expect(loc("#cfg-usage")).to_be_checked()
+            expect(loc("#cfg-usage-step-days")).to_have_value("30")
+            loc("#cfg-usage-days").fill("10")
+            assert not loc("#cfg-usage-step-days").evaluate("el => el.checkValidity()")
+            loc("#cfg-usage-days").fill("90")
         if name == "memory":
             expect(loc("#memory-scope")).to_contain_text("All memories")
             expect(loc("#owner-pairs summary")).to_have_text("Identity details")

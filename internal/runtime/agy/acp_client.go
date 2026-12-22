@@ -326,8 +326,17 @@ func (c *acpClient) SessionPrompt(ctx context.Context, sessionID, text string, i
 		})
 	}
 
+	// On cancellation a stream update can still be in flight. Serialize it
+	// with the final snapshot, including tool counters observed by the caller.
+	var snapshots sync.Mutex
+	var finished bool
 	var latestUsage runtime.UsageInfo
 	c.setUpdateHandler(func(u SessionUpdate) {
+		snapshots.Lock()
+		defer snapshots.Unlock()
+		if finished {
+			return
+		}
 		if u.SessionID != "" && u.SessionID != sessionID {
 			return
 		}
@@ -348,7 +357,11 @@ func (c *acpClient) SessionPrompt(ctx context.Context, sessionID, text string, i
 		StopReason string             `json:"stopReason"`
 		Usage      *runtime.UsageInfo `json:"usage,omitempty"`
 	}
-	if err := c.call(ctx, "session/prompt", params, &result); err != nil {
+	err := c.call(ctx, "session/prompt", params, &result)
+	snapshots.Lock()
+	defer snapshots.Unlock()
+	finished = true
+	if err != nil {
 		return "", latestUsage, err
 	}
 	if result.Usage != nil {
