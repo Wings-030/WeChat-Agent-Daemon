@@ -18,7 +18,12 @@ func TestBoundAdminInstructions(t *testing.T) {
 	c.Channels.WeixinOC.Enabled = true
 	c.Channels.WeixinOC.BotID = "o"
 	c.Admins.WeixinOCIDs = []string{"me"}
-	b := DebouncedBatch{Admin: true, Channel: "weixinoc", AccountID: "o", SenderID: "me", ChatID: "me", Items: []DebouncedItem{{MessageID: "m", Kind: channel.KindText, Text: "Native n 添加好友 wxid_friend hello world"}}}
+	b := DebouncedBatch{
+		TurnPermissions: runtime.TurnPermissions{Admin: true, Channel: "weixinoc", SenderID: "me"},
+		AccountID:       "o",
+		ChatID:          "me",
+		Items:           []DebouncedItem{{MessageID: "m", Kind: channel.KindText, Text: "Native n 添加好友 wxid_friend hello world"}},
+	}
 	if _, ok := adminText(c, b); ok {
 		t.Fatal("unpaired OC")
 	}
@@ -133,7 +138,13 @@ func TestGroupAdminTurnContext(t *testing.T) {
 	rt := &stubRuntime{}
 	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg, Runtime: rt})
 	defer e.Close()
-	b := DebouncedBatch{Channel: "native", AccountID: "bot", ChatID: "g@chatroom", IsGroup: true, SenderID: "owner", Admin: true, Items: []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}}}
+	b := DebouncedBatch{
+		TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner", Admin: true},
+		AccountID:       "bot",
+		ChatID:          "g@chatroom",
+		IsGroup:         true,
+		Items:           []DebouncedItem{{MessageID: "m1", Kind: channel.KindText, Text: "查询服务器状态", Mention: true}},
+	}
 	rt.replyFn = func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error) {
 		if spec.Audience.Admin || !spec.Audience.Group || !spec.Admin || !strings.Contains(input.Text, "Admin group.") {
 			t.Fatal(spec, input)

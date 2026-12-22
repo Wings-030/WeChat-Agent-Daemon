@@ -57,7 +57,7 @@ func TestDeliveryOrder(t *testing.T) {
 		ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}, unknown: tc.unknown}
 		e.channels.Register(ch)
 		hooks := mcp.TurnHooks{}
-		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &hooks)
+		d := e.newDelivery(ctx, &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "a", func() bool { return true }, &hooks)
 		req := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "sticker"}
 		if err = hooks.Queue(ctx, req); err != nil {
 			t.Fatal(err)
@@ -99,7 +99,7 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	var lastSpec *runtime.SessionSpec
 	start := func() *delivery {
 		h = mcp.TurnHooks{}
-		lastSpec = &runtime.SessionSpec{Channel: "native", ChatID: "chat", SystemPrompt: "stable system prompt"}
+		lastSpec = &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat", SystemPrompt: "stable system prompt"}
 		return e.newDelivery(ctx, lastSpec, "a", func() bool { return true }, &h)
 	}
 	r := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "x"}
@@ -162,7 +162,7 @@ func TestStickerStopsAfterToolFailureOrPause(t *testing.T) {
 		e.channels.Register(ch)
 		var h mcp.TurnHooks
 		active := true
-		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return active }, &h)
+		d := e.newDelivery(ctx, &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "a", func() bool { return active }, &h)
 		if err = h.Queue(ctx, mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "s"}); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestToolDeliveryWithSkip(t *testing.T) {
 			e := Engine{channels: channel.NewRegistry()}
 			e.channels.Register(ch)
 			h := mcp.TurnHooks{}
-			d := e.newDelivery(t.Context(), &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "bot", func() bool { return true }, &h)
+			d := e.newDelivery(t.Context(), &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "bot", func() bool { return true }, &h)
 			switch tc.name {
 			case "text", "other":
 				target := "chat"
@@ -236,7 +236,7 @@ func TestCrossChatToolHistory(t *testing.T) {
 	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
 	e.channels.Register(ch)
 	var h mcp.TurnHooks
-	d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "owner"}, "a", func() bool { return true }, &h)
+	d := e.newDelivery(ctx, &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "owner"}, "a", func() bool { return true }, &h)
 	for _, target := range []string{"group@chatroom", "friend"} {
 		before, err := db.AppendChatLog(ctx, store.ChatLog{AccountID: "a", Channel: "native", ChatID: target, Direction: "incoming", Content: "before"})
 		if err != nil {
@@ -293,7 +293,7 @@ func TestSameChatHistory(t *testing.T) {
 	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
 	e.channels.Register(ch)
 	var h mcp.TurnHooks
-	d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", ChatID: "chat"}, "a", func() bool { return true }, &h)
+	d := e.newDelivery(ctx, &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "a", func() bool { return true }, &h)
 	if _, err = h.SendText(ctx, mcp.SendTextRequest{ChatID: "chat", Text: "tool"}); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestStickerTargetFollowsSpeaker(t *testing.T) {
 		if admin {
 			speaker = "owner"
 		}
-		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", SenderID: speaker, ChatID: "origin@chatroom", Admin: admin}, "a", func() bool { return true }, &h)
+		d := e.newDelivery(ctx, &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: speaker, Admin: admin}, ChatID: "origin@chatroom"}, "a", func() bool { return true }, &h)
 		r := mcp.SendStickerRequest{ChatID: "target", SourceKind: "saved", StickerID: "x"}
 		if !admin {
 			if h.Queue(ctx, r) == nil {

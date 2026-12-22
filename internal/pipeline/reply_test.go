@@ -29,7 +29,7 @@ func TestGroupTurnFirstTextOnly(t *testing.T) {
 	ch := &targetedChannel{}
 	e := Engine{channels: channel.NewRegistry()}
 	e.channels.Register(ch)
-	send := e.groupReply(DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "speaker", ChatID: "g@chatroom"}, "mention", func() bool { return true })
+	send := e.groupReply(DebouncedBatch{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "speaker"}, IsGroup: true, ChatID: "g@chatroom"}, "mention", func() bool { return true })
 	for _, text := range []string{"tool", "bubble", "unknown", "stop"} {
 		_, _ = send(t.Context(), text)
 	}
@@ -42,10 +42,10 @@ func TestGroupToolPreservesExplicitDestination(t *testing.T) {
 	ch := &targetedChannel{}
 	e := Engine{channels: channel.NewRegistry(), cfgFn: config.Default}
 	e.channels.Register(ch)
-	batch := DebouncedBatch{Channel: "native", IsGroup: true, SenderID: "owner", ChatID: "g@chatroom"}
+	batch := DebouncedBatch{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "owner"}, IsGroup: true, ChatID: "g@chatroom"}
 	valid := func() bool { return true }
 	h := mcp.TurnHooks{Text: e.groupReply(batch, "mention", valid)}
-	d := e.newDelivery(t.Context(), &runtime.SessionSpec{Channel: "native", ChatID: batch.ChatID, Admin: true}, "bot", valid, &h)
+	d := e.newDelivery(t.Context(), &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native", Admin: true}, ChatID: batch.ChatID}, "bot", valid, &h)
 	for _, target := range []string{"friend", "other@chatroom", batch.ChatID} {
 		_, err := h.SendText(t.Context(), mcp.SendTextRequest{ChatID: target, Text: "hello"})
 		if err != nil {
