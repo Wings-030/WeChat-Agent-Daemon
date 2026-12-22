@@ -36,6 +36,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	if err != nil {
 		return nil, err
 	}
+	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
 	}

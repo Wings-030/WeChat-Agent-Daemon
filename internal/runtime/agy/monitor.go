@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/usage"
 )
 
 type monitor struct {
@@ -183,6 +185,7 @@ func (a *Adapter) RefreshModels(ctx context.Context) error {
 }
 
 type measurement struct {
+	turn               usage.Turn
 	tools              map[string]string
 	stage, stop, trace string
 	start              time.Time
@@ -191,14 +194,54 @@ type measurement struct {
 	usage              runtime.UsageInfo
 }
 
+func (m *measurement) bind(s runtime.SessionSpec, temporary bool) {
+	t := &m.turn
+	t.Target = usage.Target{Channel: s.Channel, Account: s.AccountID, Chat: s.ChatID, Task: s.TaskID, ChatType: "dm"}
+	if s.Audience != nil && s.Audience.Group {
+		t.ChatType = "group"
+	}
+	if !temporary {
+		t.Mode = "persistent"
+	}
+}
+
 func (a *Adapter) begin(purpose, model string) *measurement {
 	a.stats.Lock()
 	a.stats.data.Active++
 	a.stats.Unlock()
-	return &measurement{stage: "prepare", trace: newTrace(), start: time.Now(), purpose: purpose, model: model}
+	return &measurement{turn: usage.Turn{Mode: "ephemeral"}, stage: "prepare", trace: newTrace(), start: time.Now(), purpose: purpose, model: model}
 }
 func (a *Adapter) finish(m *measurement, err error) {
 	a.report(m, err)
+	t := m.turn
+	t.Engine, t.Trace, t.Model, t.Purpose = a.Name(), m.trace, m.model, m.purpose
+	t.Started, t.Finished, t.Elapsed = m.start.UnixMilli(), time.Now().UnixMilli(), time.Since(m.start).Milliseconds()
+	t.Reused, t.Tools = m.reused, int64(len(m.tools))
+	t.Status = "success"
+	switch {
+	case errors.Is(err, context.Canceled):
+		t.Status = "cancelled"
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrTurnTimeout):
+		t.Status = "timeout"
+	case err != nil:
+		t.Status = "failed"
+	}
+	t.Counts = m.usage
+	t.Reported = t.Total
+	t.Source, t.Quality = "acp", "reported"
+	if t.Total == nil {
+		t.Quality = "partial"
+		if t.Input != nil && t.Output != nil && (t.Read == nil || *t.Read == 0) && (t.Write == nil || *t.Write == 0) {
+			n := *t.Input + *t.Output
+			t.Total = &n
+		} else if t.Input == nil && t.Output == nil && t.Read == nil && t.Write == nil {
+			t.Source, t.Quality = "none", "missing"
+		}
+	}
+	if a.sink != nil && a.cfgFn().Usage.Enabled {
+		t.ID = rand.Text()
+		a.sink.Record(t)
+	}
 	a.stats.Lock()
 	defer a.stats.Unlock()
 	d := &a.stats.data
@@ -231,19 +274,19 @@ func (a *Adapter) finish(m *measurement, err error) {
 	if m.reused {
 		row.Reused++
 	}
-	u := m.usage
-	if u.CachedReadTokens != nil {
+	if t.Read != nil {
 		row.CacheReports++
-		row.Cached += *u.CachedReadTokens
+		row.Cached += *t.Read
 	}
-	if u.TotalTokens == 0 {
-		u.TotalTokens = u.InputTokens + u.OutputTokens
-	}
-	if u.TotalTokens > 0 {
+	if t.Total != nil {
 		row.Reported++
-		row.Input += u.InputTokens
-		row.Output += u.OutputTokens
-		row.Total += u.TotalTokens
-		d.Tokens += u.TotalTokens
+		if t.Input != nil {
+			row.Input += *t.Input
+		}
+		if t.Output != nil {
+			row.Output += *t.Output
+		}
+		row.Total += *t.Total
+		d.Tokens += *t.Total
 	}
 }

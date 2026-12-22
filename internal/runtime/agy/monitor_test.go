@@ -2,9 +2,12 @@ package agy
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"testing"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/usage"
 )
 
 func TestAccountQuota(t *testing.T) {
@@ -73,9 +76,10 @@ func TestUsageAggregation(t *testing.T) {
 	a := &Adapter{}
 	first := a.begin("dm", "one")
 	zero := int64(0)
-	first.usage.InputTokens = 12
-	first.usage.OutputTokens = 8
-	first.usage.CachedReadTokens = &zero
+	input, output := int64(12), int64(8)
+	first.usage.Input = &input
+	first.usage.Output = &output
+	first.usage.Read = &zero
 	first.reused = true
 	a.finish(first, nil)
 	before := a.Monitor()
@@ -107,6 +111,34 @@ func TestUsageTurnSnapshot(t *testing.T) {
 	a.finish(call, nil)
 	got := a.Monitor().Usage[0]
 	if got.Total != 93 || got.Input != 20 || got.Output != 3 || got.Cached != 70 || got.Reported != 1 {
+		t.Fatal(got)
+	}
+}
+
+type usageCapture struct{ rows []usage.Turn }
+
+func (c *usageCapture) SaveUsage(_ context.Context, ts []usage.Turn) error {
+	c.rows = append(c.rows, ts...)
+	return nil
+}
+func TestUsageAttribution(t *testing.T) {
+	cfg := config.Default()
+	c := &usageCapture{}
+	r := usage.NewRecorder(c, slog.Default())
+	a := &Adapter{sink: r, cfgFn: func() *config.Config { return cfg }}
+	m := a.begin("scheduled", "model")
+	m.bind(runtime.SessionSpec{ChatID: "friend", AccountID: "one", TaskID: "task"}, true)
+	n := int64(0)
+	m.usage.Total = &n
+	a.finish(m, nil)
+	cfg.Usage.Enabled = false
+	a.finish(a.begin("learning", "model"), nil)
+	r.Close()
+	if len(c.rows) != 1 {
+		t.Fatal(c.rows)
+	}
+	got := c.rows[0]
+	if got.Task != "task" || got.Chat != "friend" || got.Account != "one" || got.Mode != "ephemeral" || got.Total == nil || got.Input != nil {
 		t.Fatal(got)
 	}
 }

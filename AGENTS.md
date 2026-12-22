@@ -104,7 +104,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/usage/` — runtime-independent accounting
 
-- `usage.go` owns nullable token counters, turns, steps, collection checkpoints and storage contracts. Keep provider parsing in its runtime adapter.
+- `usage.go` owns nullable token counters, turns, steps, collection checkpoints, the bounded asynchronous recorder and storage contracts. Keep provider parsing in its runtime adapter.
 
 #### `internal/store/` — operational SQLite database
 

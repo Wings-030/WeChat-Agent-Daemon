@@ -162,6 +162,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 			defer stop()
 			stage = "runtime"
 			spec := runtime.SessionSpec{
+				AccountID:       account,
 				TurnPermissions: runtime.ProactivePermissions(chName, admin, true),
 				TraceID:         trace,
 				ChatID:          chatID,
@@ -232,6 +233,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	}
 
 	spec := runtime.SessionSpec{
+		AccountID:       account,
 		TurnPermissions: runtime.ProactivePermissions(chName, admin, false),
 		Audience:        &aud,
 		ChatID:          chatID,
@@ -244,6 +246,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	if req.scheduled != nil {
 		spec.Purpose = "scheduled"
 		spec.Ephemeral = true
+		spec.TaskID = req.scheduled.ID
 	}
 	hooks := mcp.TurnHooks{}
 	delivery := e.newDelivery(ctx, &spec, account, valid, &hooks)
