@@ -10,9 +10,32 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 
+def check_usage_controls(page):
+    for left, right in [("#u-unit", "#u-shape"), ("#u-year", "#u-intensity")]:
+        a, b = [page.locator(selector).bounding_box() for selector in (left, right)]
+        assert abs(a["y"] - b["y"]) < 1 and a["x"] + a["width"] < b["x"], (a, b)
+    boxes = page.locator("#u-legend input")
+    expect(boxes).to_have_count(4)
+    colors = set()
+    for box in boxes.all():
+        color = box.evaluate("el => getComputedStyle(el).color")
+        colors.add(color)
+        expect(box).to_have_css("background-color", color)
+        expect(box).to_have_css("border-top-color", color)
+        assert box.evaluate("el => getComputedStyle(el, '::before').content") == "none"
+    assert len(colors) == 4
+    output = page.locator("#u-outputTokens")
+    output.uncheck()
+    expect(output).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(page.locator('#u-trend rect[fill="#229865"]')).to_have_count(0)
+    output.check()
+    expect(page.locator('#u-trend rect[fill="#229865"]').first).to_be_attached()
+
+
 def exercise_usage(page):
     loc = page.locator
     expect(loc("#u-summary")).to_contain_text("40")
+    check_usage_controls(page)
     expect(loc("#u-heat button")).to_have_count(366 if calendar.isleap(int(loc("#u-year").input_value())) else 365)
     expect(loc("#u-turns tbody tr")).to_have_count(30)
     page.click("#u-next")
@@ -142,8 +165,11 @@ def exercise(browser, url, width, height):
     for theme in ["light", "dark", "system"]:
         page.select_option("#theme", theme)
         expect(loc("html")).to_have_attribute("data-theme", "light" if theme == "system" else theme)
-        for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:
+        for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "usage", "ops", "native"]:
             tab(name)
+            if name == "usage":
+                expect(loc("#u-data")).to_be_visible()
+                check_usage_controls(page)
             if name == "memory":
                 expect(loc("#star-canvas")).to_be_visible()
                 page.click("#star-zoom-in")

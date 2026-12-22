@@ -120,7 +120,7 @@ window.usagePanel = ({$, node, api, ensureChatCache, getChats}) => {
   }
   for(const [k,l,color] of series){
     const item=node("label"),box=node("input");
-    box.type="checkbox";box.id="u-"+k;box.checked=true;box.style.accentColor=color;
+    box.type="checkbox";box.id="u-"+k;box.checked=true;box.style.color=color;
     box.onchange=drawTrend;item.append(box,tr(l));$("u-legend").append(item);
   }
   function drawHeat(){
