@@ -154,9 +154,11 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, err
 	}
 
+	var window *transcriptWindow
 	if spec.Ephemeral {
 		defer func() {
 			mp.closeSession()
+			window.collect(call)
 			if isSafeSessionID(mp.sessionID) {
 				a.cleanSessionCache(cfg, mp.sessionID)
 			}
@@ -228,6 +230,10 @@ func (a *Adapter) RunTurn(
 		return runtime.TurnResult{}, errQuotaPaused
 	}
 	call.stage = "prompt"
+	window = a.startUsage(cfg, call)
+	if !spec.Ephemeral {
+		defer window.collect(call)
+	}
 	stopReason, usage, promptErr := mp.client.SessionPrompt(turnCtx, mp.sessionID, promptText, input.Images, input.Audio, func(u SessionUpdate) {
 		a.observeTool(call, u)
 		switch u.Type {

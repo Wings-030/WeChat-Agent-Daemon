@@ -461,7 +461,8 @@ func TestEphemeralTurnsPreserveChatSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: st, CommandFactory: fakeCommandFactory("normal", "")})
+	capture := &usageCapture{}
+	a := NewAdapter(Options{Usage: capture, Config: func() *config.Config { return cfg }, Store: st, CommandFactory: fakeCommandFactory("normal", "")})
 	defer a.Close()
 	chat := runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "friend"}
 	run := func(spec runtime.SessionSpec) runtime.TurnResult {

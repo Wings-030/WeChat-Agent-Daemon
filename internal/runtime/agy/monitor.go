@@ -185,6 +185,7 @@ func (a *Adapter) RefreshModels(ctx context.Context) error {
 }
 
 type measurement struct {
+	incomplete         bool
 	turn               usage.Turn
 	tools              map[string]string
 	stage, stop, trace string
@@ -226,7 +227,9 @@ func (a *Adapter) finish(m *measurement, err error) {
 	case err != nil:
 		t.Status = "failed"
 	}
-	t.Counts = m.usage
+	if m.usage.Valid() {
+		t.Counts = m.usage
+	}
 	t.Reported = t.Total
 	t.Source, t.Quality = "acp", "reported"
 	if t.Total == nil {
@@ -238,6 +241,7 @@ func (a *Adapter) finish(m *measurement, err error) {
 			t.Source, t.Quality = "none", "missing"
 		}
 	}
+	m.reconcile(&t)
 	if a.sink != nil && a.cfgFn().Usage.Enabled {
 		t.ID = rand.Text()
 		a.sink.Record(t)

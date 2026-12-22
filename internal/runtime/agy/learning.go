@@ -39,6 +39,7 @@ func (a *Adapter) SelectFacts(ctx context.Context, texts []string) (result []run
 	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
+		defer a.startUsage(cfg, call).collect(call)
 	}
 	defer c.SessionClose(ctx, sid)
 	call.stage = "set_model"
