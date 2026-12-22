@@ -589,7 +589,7 @@ func (s *Store) Save(ctx context.Context, access AccessContext, req SaveRequest)
 			}
 		}
 		if primary.Source != "" {
-			target, err := checkPreference(ctx, tx, primary, req.Scope, content)
+			target, err := checkPreference(ctx, tx, access, primary, req.Scope, content)
 			if err != nil {
 				return Memory{}, err
 			}
@@ -719,7 +719,9 @@ func (s *Store) Delete(ctx context.Context, access AccessContext, id, actor stri
 		if mid == id {
 			scope = sc
 		}
-		if !access.CanWrite(sc) || person != "" && person != access.person {
+		old, linked := access.linked[sc]
+		own := access.CanWrite(sc) && (person == "" || person == access.person)
+		if !own && !(access.admin && linked && person == old.person) {
 			return ErrScopeForbidden
 		}
 		ids = append(ids, mid)

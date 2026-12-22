@@ -214,3 +214,70 @@ func TestDailyPreferenceReview(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedVersionOwnership(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := Identity{"native", "acc", "one"}
+	o := Identity{"weixinoc", "bot", "two"}
+	pair := Pair(n, o)
+	old := Audience{Person: n.ID(), Window: "native", Source: "original", Admin: true}
+	first, err := s.Remember(ctx, old, "orchid blue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := Audience{Person: pair.Shared, Pair: pair, Window: "oc", Admin: true, Source: "correction"}
+	next, err := s.Correct(ctx, linked, first.ID, "orchid red")
+	if err != nil || next.Scope != first.Scope {
+		t.Fatal(next, err)
+	}
+	linked.Source = "summary"
+	summary, err := s.Derive(ctx, linked, "orchid summary", []string{next.ID})
+	if err != nil || summary.Scope != first.Scope {
+		t.Fatal(summary, err)
+	}
+	r, err := s.Search(ctx, old.Access(), SearchRequest{Query: "orchid"})
+	if err != nil || len(r.Hits) != 2 {
+		t.Fatal(r, err)
+	}
+	group := linked
+	group.Group = true
+	group.Admin = false
+	if err = s.Delete(ctx, group.Access(), next.ID, group.Person); !errors.Is(err, ErrScopeForbidden) {
+		t.Fatal(err)
+	}
+	if err = s.Delete(ctx, linked.Access(), next.ID, linked.Person); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.Search(ctx, old.Access(), SearchRequest{Query: "orchid"}); err != nil || len(r.Hits) != 0 {
+		t.Fatal(r, err)
+	}
+}
+func TestPairedPreferenceConflict(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := Identity{"native", "a", "u"}
+	pair := Pair(n, Identity{"weixinoc", "b", "v"})
+	a := Audience{Person: n.ID(), Window: "n", Admin: true, Source: "one", Text: "我喜欢红茶"}
+	first, err := s.Remember(ctx, a, a.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = Audience{Person: pair.Shared, Pair: pair, Window: "o", Admin: true, Source: "two", Text: "我不喜欢红茶"}
+	m, err := s.Remember(ctx, a, a.Text)
+	if !errors.Is(err, ErrPendingConfirmation) || m.ID != first.ID {
+		t.Fatal(m, err)
+	}
+	a.Source = "three"
+	if err = s.FlagConflict(ctx, a, first.ID, a.Text); err != nil {
+		t.Fatal(err)
+	}
+}
