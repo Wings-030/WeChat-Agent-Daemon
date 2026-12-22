@@ -118,8 +118,17 @@
   background: #ff9e8929;
 }
 [data-theme="glass"] .quota-hold p { color: #ffe2cf; }
-[data-theme="glass"] .quota-row progress { accent-color: var(--ok); }
-[data-theme="glass"] .quota-row .low progress { accent-color: var(--danger); }
+[data-theme="glass"] .quota-row progress {
+  appearance: none;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  --fill: linear-gradient(90deg, #5be8fd, var(--ok));
+}
+[data-theme="glass"] .quota-row .low progress { --fill: var(--danger); }
+[data-theme="glass"] progress::-webkit-progress-bar { background: transparent; }
+[data-theme="glass"] progress::-webkit-progress-value { background: var(--fill); border-radius: 6px; }
+[data-theme="glass"] progress::-moz-progress-bar { background: var(--fill); border-radius: 6px; }
 [data-theme="glass"] .footer:not(.save) { background: transparent; }
 [data-theme="glass"] .save { background: #202f60; padding-inline: 12px; border-radius: 16px; }
 [data-theme="glass"] .task-item summary,
