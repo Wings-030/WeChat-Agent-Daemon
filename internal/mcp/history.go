@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) historyAccount(b SessionBinding) string {
-	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || !strings.HasSuffix(b.ChatID, "@chatroom") || b.Audience == nil || !b.Audience.Group {
+	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.privateAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
 		return ""
 	}
 	cfg := s.config()
@@ -29,14 +29,19 @@ func (s *Server) historyAccount(b SessionBinding) string {
 	return account
 }
 
-func historyTool() toolDefinition {
-	return defineTool("wechat_group_history", map[string]any{
+func historyTool(b SessionBinding) toolDefinition {
+	props := b.targetProps(map[string]any{
 		"before":  map[string]any{"type": "integer", "minimum": 1},
 		"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
 		"keyword": stringProp(),
 		"since":   stringProp(),
 		"until":   stringProp(),
-	}, nil)
+	})
+	var required []string
+	if b.privateAdmin() {
+		required = []string{"chat_id"}
+	}
+	return defineTool("wechat_group_history", props, required)
 }
 
 func (s *Server) participant(b SessionBinding, id string) ParticipantRole {
@@ -77,8 +82,13 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 	if account == "" || !b.Valid() {
 		return nil, "permission_denied", denied
 	}
-	// Decode tool filters strictly. The account and chat come only from the binding.
+	chat, err := s.privateTarget(b, args)
+	if err != nil || !strings.HasSuffix(chat, "@chatroom") {
+		return nil, "permission_denied", denied
+	}
+	window := memory.Window(b.Channel, account, chat)
 	q := struct {
+		ChatID       string `json:"chat_id"`
 		Before       int64
 		Limit        int
 		Keyword      string
@@ -90,7 +100,7 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 	if err != nil || dec.Decode(&q) != nil || q.Before < 1 || q.Limit < 1 || q.Limit > 50 || len(q.Keyword) > 512 || !q.Since.Before(q.Until) {
 		return nil, "invalid_args", errors.New("invalid history filter")
 	}
-	logs, err := s.state.GroupHistoryPage(ctx, account, b.ChatID, q.Before, q.Since.UnixMilli(), q.Until.UnixMilli(), strings.TrimSpace(q.Keyword), q.Limit+1)
+	logs, err := s.state.GroupHistoryPage(ctx, account, chat, q.Before, q.Since.UnixMilli(), q.Until.UnixMilli(), strings.TrimSpace(q.Keyword), q.Limit+1)
 	if err != nil {
 		return nil, "history_error", err
 	}
@@ -102,7 +112,7 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 			break
 		}
 		if l.MessageID != "" {
-			blocked, err := s.memory.Forgotten(ctx, b.Audience.Window, l.MessageID)
+			blocked, err := s.memory.Forgotten(ctx, window, l.MessageID)
 			if err != nil {
 				return nil, "history_error", err
 			}
@@ -136,7 +146,7 @@ func (s *Server) historyTools(b SessionBinding) []toolDefinition {
 	var tools []toolDefinition
 	caps := b.Capabilities
 	if s.historyAccount(b) != "" {
-		tools = append(tools, historyTool())
+		tools = append(tools, historyTool(b))
 	}
 	if caps.ReadMessages {
 		tools = append(tools,
