@@ -94,6 +94,7 @@ type DirectoryEntry struct {
 // MessageSummary is a sanitized view of a WeChat message exposed via MCP.
 type MessageSummary struct {
 	ParticipantRole
+	PatBack       string           `json:"patBack,omitempty"`
 	QuoteSenderID string           `json:"quoteSenderId,omitempty"`
 	QuoteRole     *ParticipantRole `json:"quoteRole,omitempty"`
 	MessageID     string           `json:"messageId"`

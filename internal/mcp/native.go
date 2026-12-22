@@ -142,9 +142,7 @@ func (s *Server) callNative(ctx context.Context, b SessionBinding, name string, 
 	}
 	switch rows := result.(type) {
 	case []MessageSummary:
-		for i := range rows {
-			s.labelMessage(b, &rows[i])
-		}
+		s.labelMessages(ctx, b, req.Chat, rows)
 	case []DirectoryEntry:
 		type member struct {
 			DirectoryEntry

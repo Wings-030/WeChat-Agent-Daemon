@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ const mcpProtocolVersion = "2025-03-26"
 
 type TextSender func(context.Context, string) (SendResult, error)
 type TurnHooks struct {
+	PatMessageID string // Last inbound pat in this batch, even when text followed it.
 	// Report sends for this chat outside the pipeline's text and sticker paths.
 	OnDelivery func(error)
 	// OnSent records the actual destination independently of this turn's reply count.
@@ -41,6 +43,7 @@ type TurnHooks struct {
 // SessionBinding binds an ephemeral MCP session token to a single WeChat chat
 // and the verified sender's live administrator status.
 type SessionBinding struct {
+	patSource       string
 	DraftOnly       bool
 	Hooks           TurnHooks
 	Audience        *memory.Audience
@@ -479,6 +482,11 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 		return structuredToolError("permission_denied", fmt.Sprintf(prompt.ToolDenied, toolName))
 	}
 
+	if toolName == "wechat_pat" && b.Audience != nil && b.Audience.Group && b.Hooks.PatMessageID != "" && strings.TrimSpace(strArg(args, "user_id")) == b.SenderID {
+		if target, err := s.nativeTarget(b, args); err == nil && target == b.ChatID {
+			b.patSource = patSourceKey(b.Audience.Window, b.Hooks.PatMessageID)
+		}
+	}
 	var (
 		payload any
 		errCode string
@@ -600,15 +608,20 @@ func (s *Server) resolveTargetChatID(b SessionBinding, args map[string]any) (str
 	return reqChat, "", nil
 }
 
+// Correlate a pat-back with its triggering message without retaining tool arguments.
+func patSourceKey(window, id string) string {
+	return fmt.Sprintf("pat:%x", sha256.Sum256([]byte(window+"\x00"+id)))
+}
+
 func (s *Server) recordToolAudit(ctx context.Context, b SessionBinding, toolName, decision, reason string, dur time.Duration) {
 	if s.audit == nil {
 		return
 	}
 	_, _ = s.audit.RecordAudit(context.WithoutCancel(ctx), store.AuditLog{
-		Channel:    b.Channel,
-		ChatID:     b.ChatID,
-		SenderID:   b.SenderID,
-		Engine:     "mcp",
+		Channel:  b.Channel,
+		ChatID:   b.ChatID,
+		SenderID: b.SenderID,
+		Engine:   "mcp", ArgsSummary: b.patSource,
 		ToolName:   toolName,
 		Decision:   decision,
 		Reason:     reason,
