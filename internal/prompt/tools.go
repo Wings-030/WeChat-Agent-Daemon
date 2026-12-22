@@ -98,7 +98,7 @@ var tools = map[string]ToolDescription{
 	"wechat_list_stickers": {Description: "List Saved stickers or the contents of an added official pack.", Parameters: map[string]string{
 		"pack_id": "Optional added pack ID",
 	}},
-	"wechat_pat": {Description: "Pat a participant.", Parameters: map[string]string{
+	"wechat_pat": {Description: "Pat a participant. In history, patBack reports recent outcomes. Missing means unknown.", Parameters: map[string]string{
 		"user_id": "Participant ID",
 	}},
 	"wechat_prepare_sticker": {Description: "Prepare an image or GIF, or check a returned preparation ID. Supply exactly one field. Send only after success.", Parameters: map[string]string{

@@ -282,6 +282,13 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	mode, patTurn := groupReplyMode(cfg.Access, *batch)
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply}
+	if patTurn {
+		for _, item := range batch.Items {
+			if item.Kind == channel.KindPat {
+				hooks.PatMessageID = item.MessageID
+			}
+		}
+	}
 	if turnAdmin {
 		hooks.Admin = e.adminTurn(cfg, *batch, valid)
 	}

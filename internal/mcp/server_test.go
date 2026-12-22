@@ -741,3 +741,36 @@ func TestRejectedPatAllowsText(t *testing.T) {
 		t.Fatal(r, failed)
 	}
 }
+
+func TestPatHistoryCorrelation(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := config.Default()
+	cfg.Channels.Native.AccountID = "a"
+	gw := &rejectedPatGateway{}
+	s := NewServer(ServerOptions{Gateway: gw, State: db, Audit: db, Config: func() *config.Config { return cfg }})
+	chat := "g@chatroom"
+	b := SessionBinding{Channel: "native", ChatID: chat, SenderID: "member", Capabilities: DefaultP0Capabilities(), Audience: &memory.Audience{Window: memory.Window("native", "a", chat), Group: true, Source: "followup"}, Hooks: TurnHooks{PatMessageID: "original"}}
+	s.executeToolCall(ctx, b, "wechat_pat", map[string]any{"user_id": "member"})
+	msgs := []MessageSummary{{Type: "pat", ChatID: chat, MessageID: "original"}, {Type: "pat", ChatID: chat, MessageID: "different"}}
+	s.labelMessages(ctx, b, chat, msgs)
+	if msgs[0].PatBack != "" {
+		t.Fatal("public audit exposure")
+	}
+	b.Admin = true
+	b.SenderID = "owner"
+	b.ChatID = "owner"
+	s.labelMessages(ctx, b, chat, msgs)
+	if msgs[0].PatBack != "pat_reference_unavailable" || msgs[1].PatBack != "" {
+		t.Fatal(msgs)
+	}
+	cfg.Channels.Native.AccountID = "other"
+	s.labelMessages(ctx, b, chat, msgs)
+	if msgs[0].PatBack != "" {
+		t.Fatal("account leak")
+	}
+}

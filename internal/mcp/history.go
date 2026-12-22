@@ -65,7 +65,37 @@ func (s *Server) labelMessage(b SessionBinding, msg *MessageSummary) {
 	}
 }
 
+func (s *Server) patResults(ctx context.Context, b SessionBinding, chat string) map[string]string {
+	if !b.nativeAdmin() || s.state == nil || s.config == nil || !strings.HasSuffix(chat, "@chatroom") {
+		return nil
+	}
+	results, _ := s.state.RecentPatResults(ctx, chat)
+	return results
+}
+
+func (s *Server) labelMessages(ctx context.Context, b SessionBinding, chat string, msgs []MessageSummary) {
+	var results map[string]string
+	loaded := false
+	for i := range msgs {
+		msg := &msgs[i]
+		s.labelMessage(b, msg)
+		msg.PatBack = ""
+		if msg.Type != "pat" || msg.ChatID != chat || msg.MessageID == "" {
+			continue
+		}
+		if !loaded {
+			results = s.patResults(ctx, b, chat)
+			loaded = true
+		}
+		if len(results) > 0 {
+			window := memory.Window(b.Channel, s.config().Channels.Native.AccountID, chat)
+			msg.PatBack = results[patSourceKey(window, msg.MessageID)]
+		}
+	}
+}
+
 type historyLine struct {
+	PatBack string `json:"patBack,omitempty"`
 	ParticipantRole
 	At     string `json:"at"`
 	Sender string `json:"sender"`
@@ -105,6 +135,7 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 		return nil, "history_error", err
 	}
 	page := historyPage{Messages: []historyLine{}}
+	results := s.patResults(ctx, b, chat)
 	left := 12000
 	for i, l := range logs {
 		if i == q.Limit || left <= 0 {
@@ -133,7 +164,11 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 			break
 		}
 		left -= len(text)
-		page.Messages = append(page.Messages, historyLine{s.participant(b, l.SenderID), l.OccurredAt.Local().Format(time.RFC3339), sender, string(text)})
+		line := historyLine{ParticipantRole: s.participant(b, l.SenderID), At: l.OccurredAt.Local().Format(time.RFC3339), Sender: sender, Text: string(text)}
+		if len(results) > 0 && l.MsgType == "pat" {
+			line.PatBack = results[patSourceKey(window, l.MessageID)]
+		}
+		page.Messages = append(page.Messages, line)
 	}
 	if ctx.Err() != nil || !b.Valid() || s.historyAccount(b) != account {
 		return nil, "permission_denied", denied
@@ -179,12 +214,13 @@ func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args ma
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
-	for i, msg := range msgs {
-		s.labelMessage(b, &msgs[i])
+	msgs = slices.Clone(msgs)
+	for _, msg := range msgs {
 		if msg.ChatID != chatID || chatID == "" {
 			return nil, "permission_denied", errors.New("message unavailable")
 		}
 	}
+	s.labelMessages(ctx, b, chatID, msgs)
 	return map[string]any{"messages": msgs}, "", nil
 }
 
@@ -204,8 +240,9 @@ func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[
 	if msg.ChatID != chatID || msg.MessageID != msgID {
 		return nil, "permission_denied", errors.New("message unavailable")
 	}
-	s.labelMessage(b, &msg)
-	return msg, "", nil
+	msgs := []MessageSummary{msg}
+	s.labelMessages(ctx, b, chatID, msgs)
+	return msgs[0], "", nil
 }
 
 func (s *Server) callListChats(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {

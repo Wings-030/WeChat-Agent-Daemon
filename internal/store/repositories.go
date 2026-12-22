@@ -500,6 +500,36 @@ INSERT INTO audit_logs (
 	return id, nil
 }
 
+// RecentPatResults returns only bounded, sanitized outcomes for message correlation.
+func (s *Store) RecentPatResults(ctx context.Context, chat string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT args_summary,reason FROM audit_logs
+ WHERE channel='native' AND chat_id=? AND engine='mcp' AND tool_name='wechat_pat'
+ AND args_summary LIKE 'pat:%' AND created_at_ms>=? ORDER BY created_at_ms DESC,id DESC LIMIT 100`, chat, time.Now().Add(-24*time.Hour).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	results := map[string]string{}
+	for rows.Next() {
+		var key, reason string
+		if err := rows.Scan(&key, &reason); err != nil {
+			return nil, err
+		}
+		if _, ok := results[key]; ok {
+			continue
+		}
+		switch reason {
+		case "ok":
+			results[key] = "sent"
+		case "pat_reference_unavailable", "send_failed", "send_unconfirmed":
+			results[key] = reason
+		default:
+			results[key] = "unknown"
+		}
+	}
+	return results, rows.Err()
+}
+
 // ListAuditLogs returns audit log entries newest first, optionally filtered by decision.
 func (s *Store) ListAuditLogs(ctx context.Context, limit int, decisionFilter string) ([]AuditLog, error) {
 	if limit <= 0 {
