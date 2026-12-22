@@ -42,3 +42,40 @@ func TestAudienceRecall(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetBetweenSearchAndExposure(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, ":memory:", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a := Audience{Person: "alice", Window: Window("native", "a", "same"), Text: "coffee", Source: "one"}
+	fact, err := s.Remember(ctx, a, "coffee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Search(ctx, a.Access(), SearchRequest{Query: "coffee", Preview: true})
+	if err != nil || len(result.Hits) != 1 {
+		t.Fatal(result, err)
+	}
+	if err = s.Delete(ctx, a.Access(), fact.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.trackReads(ctx, Window("native", "b", "same"), result.Hits); err == nil {
+		t.Fatal("released a deleted candidate")
+	}
+	token, err := s.PendingReset(ctx, a.Window)
+	if err != nil || token == "" {
+		t.Fatal(token, err)
+	}
+	if err = s.FinishReset(ctx, a.Window, "stale"); err == nil {
+		t.Fatal("stale completion cleared reset")
+	}
+	if got, err := s.PendingReset(ctx, a.Window); err != nil || got != token {
+		t.Fatal(got, err)
+	}
+	if err = s.FinishReset(ctx, a.Window, token); err != nil {
+		t.Fatal(err)
+	}
+}
