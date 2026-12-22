@@ -3,9 +3,13 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/prompt"
@@ -112,4 +116,96 @@ func (e *Engine) chatSystem(cfg *config.Config, ch string, admin bool) string {
 func draftSystem(cfg *config.Config) string {
 	p := cfg.Prompts
 	return prompt.Join(cfg.Persona.SystemPrompt, p.Style, prompt.Text("memory"), prompt.Text("proactive"), p.Proactive, p.Draft, prompt.Text("draft"))
+}
+
+// adminProfileContext returns the administrator's long-term profile only for
+// administrator turns. It travels with the user message so profile updates do
+// not change the stable system prompt hash.
+func (e *Engine) adminProfileContext(ctx context.Context, admin bool) string {
+	if e.memory == nil || !admin {
+		return ""
+	}
+	prof, err := e.memory.GetProfile(ctx)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(prof.Content)
+}
+
+func assembleBatchInput(batch DebouncedBatch) ([]string, []runtime.ImageInput, []runtime.AudioInput) {
+	lines := make([]string, len(batch.Items))
+	var images []runtime.ImageInput
+	var audio []runtime.AudioInput
+
+	for i, it := range batch.Items {
+		var parts []string
+		if it.Kind == channel.KindSticker {
+			parts = append(parts, prompt.Sticker)
+		}
+		if q := it.Quote; q != nil && !q.Recalled && q.ImagePath != "" {
+			if data, err := os.ReadFile(q.ImagePath); err == nil && len(data) > 0 {
+				images = append(images, runtime.ImageInput{MimeType: http.DetectContentType(data), Data: data})
+				parts = append(parts, prompt.QuotedImage)
+			} else {
+				parts = append(parts, prompt.QuotedImageUnavailable)
+			}
+		}
+		if it.Quote != nil && !it.Quote.Recalled && strings.TrimSpace(it.Quote.Text) != "" {
+			qSender := strings.TrimSpace(it.Quote.SenderName)
+			if qSender == "" {
+				qSender = it.Quote.SenderID
+			}
+			parts = append(parts, prompt.Quote(qSender, it.Quote.Text))
+		}
+		if txt := strings.TrimSpace(it.Text); txt != "" {
+			parts = append(parts, txt)
+		}
+		for _, att := range it.Attachments {
+			if att.Kind == channel.KindImage {
+				if att.LocalPath != "" {
+					if data, err := os.ReadFile(att.LocalPath); err == nil && len(data) > 0 {
+						images = append(images, runtime.ImageInput{
+							MimeType: att.MimeType,
+							Data:     data,
+						})
+						parts = append(parts, prompt.Image(att.LocalPath))
+					}
+				} else if att.DownloadErr != "" {
+					parts = append(parts, prompt.ImageUnavailable)
+				}
+			} else if att.Kind == channel.KindFile {
+				if att.LocalPath != "" {
+					parts = append(parts, prompt.File(att.LocalPath))
+				} else {
+					parts = append(parts, prompt.FileUnavailable)
+				}
+			} else if att.Kind == channel.KindVoice {
+				switch {
+				case att.LocalPath == "":
+					parts = append(parts, prompt.VoiceUnavailable)
+				default:
+					data, err := os.ReadFile(att.LocalPath)
+					if err != nil || len(data) == 0 {
+						parts = append(parts, prompt.VoiceUnreadable)
+					} else if contentType := audioContentType(att.MimeType, data); contentType == "" {
+						parts = append(parts, prompt.VoiceUnsupported)
+					} else {
+						audio = append(audio, runtime.AudioInput{MimeType: contentType, Data: data})
+					}
+				}
+			}
+		}
+		lines[i] = strings.Join(parts, " ")
+	}
+	return lines, images, audio
+}
+
+func audioContentType(declared string, data []byte) string {
+	if t := strings.TrimSpace(declared); strings.HasPrefix(strings.ToLower(t), "audio/") {
+		return t
+	}
+	if t := http.DetectContentType(data); strings.HasPrefix(strings.ToLower(t), "audio/") {
+		return t
+	}
+	return ""
 }
