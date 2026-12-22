@@ -9,29 +9,26 @@ import (
 	"wechat-agent-daemon/internal/runtime"
 )
 
-func person(cfg *config.Config, i memory.Identity) string {
+// VerifiedPair validates both accounts and administrator lists on every snapshot.
+func VerifiedPair(cfg *config.Config) memory.OwnerPair {
 	v := cfg.Admins.MemoryOwner
-	if cfg.Channels.Native.AccountID == v[0] && cfg.Channels.WeixinOC.BotID == v[2] && runtime.IsAdmin(cfg.Admins, "native", v[1], false) && runtime.IsAdmin(cfg.Admins, "weixinoc", v[3], false) {
-		return i.Person(memory.Identity{Channel: "native", Account: v[0], User: v[1]}, memory.Identity{Channel: "weixinoc", Account: v[2], User: v[3]})
+	if cfg.Channels.Native.AccountID != v[0] || cfg.Channels.WeixinOC.BotID != v[2] || !runtime.IsAdmin(cfg.Admins, "native", v[1], false) || !runtime.IsAdmin(cfg.Admins, "weixinoc", v[3], false) {
+		return memory.OwnerPair{}
 	}
-	return i.ID()
+	return memory.Pair(memory.Identity{Channel: "native", Account: v[0], User: v[1]}, memory.Identity{Channel: "weixinoc", Account: v[2], User: v[3]})
 }
 
-func audience(cfg *config.Config, ch, account, chat, sender string, group bool, admin bool) memory.Audience {
+func VerifiedOwner(cfg *config.Config) string { return VerifiedPair(cfg).Shared }
+
+func audience(cfg *config.Config, ch, account, chat, sender string, group, admin bool) memory.Audience {
 	i := memory.Identity{Channel: ch, Account: account, User: sender}
-	return memory.Audience{Person: person(cfg, i), Window: memory.Window(ch, account, chat), Group: group, Admin: !group && admin}
-}
-
-// VerifiedOwner returns an identity only while both configured endpoints still
-// resolve to the same verified administrator.
-func VerifiedOwner(cfg *config.Config) string {
-	v := cfg.Admins.MemoryOwner
-	n := memory.Identity{Channel: "native", Account: v[0], User: v[1]}
-	o := memory.Identity{Channel: "weixinoc", Account: v[2], User: v[3]}
-	if n.ID() == "" || o.ID() == "" || person(cfg, n) != person(cfg, o) {
-		return ""
+	pair := VerifiedPair(cfg)
+	a := memory.Audience{Person: i.ID(), Window: memory.Window(ch, account, chat), Group: group, Admin: !group && admin}
+	if admin && pair.Shared != "" && pair.Resolve(a.Person) == pair.Shared {
+		a.Person = pair.Shared
+		a.Pair = pair
 	}
-	return person(cfg, n)
+	return a
 }
 
 // contactName resolves a sender display name from the channel directory when

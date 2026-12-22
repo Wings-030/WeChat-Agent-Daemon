@@ -92,7 +92,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 		if req.scheduled != nil && (!e.taskAllowed(current, req.scheduled.Target) || !e.store.TaskExists(ctx, req.scheduled.ID)) {
 			return false
 		}
-		if current.Admins.MemoryOwner != cfg.Admins.MemoryOwner {
+		if VerifiedPair(current) != VerifiedPair(cfg) {
 			return false
 		}
 		id, ok := channelAccount(current, chName)

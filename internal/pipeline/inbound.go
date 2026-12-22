@@ -89,7 +89,7 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 			if alias == "" {
 				alias = e.contactName(ctx, ev.Channel, ev.SenderID)
 			}
-			if err := e.memory.Observe(ctx, i, person(cfg, i), ev.ChatID, alias); err != nil {
+			if err := e.memory.Observe(ctx, i, VerifiedPair(cfg).Resolve(i.ID()), ev.ChatID, alias); err != nil {
 				e.logger.Warn("identity observation failed", "error", err)
 			}
 		}
