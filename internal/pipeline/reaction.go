@@ -81,24 +81,40 @@ func pickSticker(items []store.Sticker, p store.StickerPolicy, recent map[string
 }
 
 func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
-	p, _, err := d.e.store.StickerPolicy(ctx, d.account, d.chat)
-	if err != nil || !*p.Enabled || p.Mode != d.mode || p.Mode == "exact" || !d.valid() || d.e.IsPaused() {
+	chat := hint.ChatID
+	if chat == "" {
+		chat = d.chat
+	}
+	if chat != d.chat && !d.allowTargets {
+		return context.Canceled
+	}
+	p, _, err := d.e.store.StickerPolicy(ctx, d.account, chat)
+	if err != nil || !*p.Enabled || p.Mode == "exact" || !d.valid() || d.e.IsPaused() {
 		return &mcp.GatewayError{Code: "permission_denied"}
 	}
-	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, d.chat, p)
+	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, chat, p)
 	if err != nil || cooling {
 		return &mcp.GatewayError{Code: "rate_limited"}
 	}
 	d.mu.Lock()
-	if d.closed || d.failed != nil || len(d.stickers) >= *p.Limit {
+	if d.closed || d.failed != nil {
+		d.mu.Unlock()
+		return context.Canceled
+	}
+	count := 0
+	for _, r := range d.stickers {
+		if r.ChatID == chat {
+			count++
+			if *p.Recent > 0 {
+				recent[stickerKey(r)] = true
+			}
+		}
+	}
+	if count >= *p.Limit || (d.modes[chat] != "" && d.modes[chat] != p.Mode) {
 		d.mu.Unlock()
 		return &mcp.GatewayError{Code: "rate_limited"}
 	}
-	if *p.Recent > 0 {
-		for _, r := range d.stickers {
-			recent[stickerKey(r)] = true
-		}
-	}
+	d.modes[chat] = p.Mode
 	d.mu.Unlock()
 	items, err := d.e.store.Saved(ctx, d.account)
 	if err != nil {
@@ -126,5 +142,5 @@ func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
 	if id == "" {
 		return &mcp.GatewayError{Code: "not_found"}
 	}
-	return d.queue(ctx, mcp.SendStickerRequest{ChatID: d.chat, SourceKind: "saved", StickerID: id})
+	return d.queue(ctx, mcp.SendStickerRequest{ChatID: chat, SourceKind: "saved", StickerID: id})
 }

@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) historyAccount(b SessionBinding) string {
-	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.privateAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
+	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.nativeAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
 		return ""
 	}
 	cfg := s.config()
@@ -38,7 +38,7 @@ func historyTool(b SessionBinding) toolDefinition {
 		"until":   stringProp(),
 	})
 	var required []string
-	if b.privateAdmin() {
+	if b.nativeAdmin() && !strings.HasSuffix(b.ChatID, "@chatroom") {
 		required = []string{"chat_id"}
 	}
 	return defineTool("wechat_group_history", props, required)
@@ -82,7 +82,7 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 	if account == "" || !b.Valid() {
 		return nil, "permission_denied", denied
 	}
-	chat, err := s.privateTarget(b, args)
+	chat, err := s.nativeTarget(b, args)
 	if err != nil || !strings.HasSuffix(chat, "@chatroom") {
 		return nil, "permission_denied", denied
 	}

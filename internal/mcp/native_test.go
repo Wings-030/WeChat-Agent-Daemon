@@ -27,17 +27,18 @@ func TestNativeSendBoundary(t *testing.T) {
 	}
 }
 
-func TestPrivateAdminTargets(t *testing.T) {
+func TestAdminSenderTargets(t *testing.T) {
 	s := &Server{}
 	for _, b := range []SessionBinding{
 		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "owner"},
 		{Channel: "native", Admin: true, SenderID: "owner", ChatID: "g@chatroom"},
 		{Channel: "native", SenderID: "owner", ChatID: "owner"},
+		{Channel: "native", SenderID: "other", ChatID: "g@chatroom"},
 		{Channel: "native", Admin: true, SenderID: "webui_admin", ChatID: "owner"},
 	} {
 		r := NativeRequest{Tool: "wechat_pat"}
 		err := s.buildSend(b, &r, map[string]any{"chat_id": "other@chatroom", "user_id": "member"})
-		want := b.Admin && b.ChatID == "owner" && b.SenderID == "owner"
+		want := b.Admin && b.SenderID == "owner"
 		if (err == nil) != want || want && (r.Chat != "other@chatroom" || r.Body["threadId"] != r.Chat) {
 			t.Fatal(b, r, err)
 		}

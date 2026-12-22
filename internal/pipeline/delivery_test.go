@@ -308,3 +308,56 @@ func TestSameChatHistory(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestStickerTargetFollowsSpeaker(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := &Engine{channels: channel.NewRegistry(), store: db}
+	ch := &deliveryChannel{stubChannel: stubChannel{name: "native"}}
+	e.channels.Register(ch)
+	e.cfgFn = config.Default
+	if err = db.SyncSaved(ctx, "a", []store.Sticker{{ID: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SaveStickerPolicy(ctx, "a", "target", store.StickerPolicy{Mode: "random"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, admin := range []bool{true, false} {
+		var h mcp.TurnHooks
+		speaker := "guest"
+		if admin {
+			speaker = "owner"
+		}
+		d := e.newDelivery(ctx, &runtime.SessionSpec{Channel: "native", SenderID: speaker, ChatID: "origin@chatroom", Admin: admin}, "a", func() bool { return true }, &h)
+		r := mcp.SendStickerRequest{ChatID: "target", SourceKind: "saved", StickerID: "x"}
+		if !admin {
+			if h.Queue(ctx, r) == nil {
+				t.Fatal("guest crossed chats")
+			}
+			continue
+		}
+		if err = h.React(ctx, mcp.Reaction{ChatID: "target"}); err != nil {
+			t.Fatal(err)
+		}
+		if h.Queue(ctx, r) == nil {
+			t.Fatal("target quota ignored")
+		}
+		r.ChatID = "other"
+		if err = h.Queue(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, true); err != nil || d.wrote {
+			t.Fatal(err, d.wrote)
+		}
+	}
+	for chat, want := range map[string]int{"origin@chatroom": 0, "other": 1, "target": 1} {
+		rows, err := db.TargetHistory(ctx, "native", "a", chat, time.Time{}, 10)
+		if err != nil || len(rows) != want {
+			t.Fatal(chat, rows, err)
+		}
+	}
+}

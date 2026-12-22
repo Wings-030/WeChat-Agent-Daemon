@@ -501,7 +501,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 	case "wechat_send_file":
 		payload, errCode, err = s.callSendFile(ctx, b, args)
 	case "wechat_react_sticker":
-		payload, errCode, err = callReaction(ctx, b, args)
+		payload, errCode, err = s.callReaction(ctx, b, args)
 	case "wechat_send_sticker":
 		payload, errCode, err = s.callSendSticker(ctx, b, args)
 	case "wechat_group_history":
@@ -562,21 +562,25 @@ func (s *Server) isToolPermitted(b SessionBinding, toolName string) bool {
 	return false
 }
 
-// Extra Native targets belong only to an administrator speaking in their own DM.
-func (b SessionBinding) privateAdmin() bool {
-	return b.Admin && !b.DraftOnly && b.Channel == "native" && b.ChatID != "" && b.SenderID == b.ChatID && !strings.HasSuffix(b.ChatID, "@chatroom") && (b.Audience == nil || !b.Audience.Group)
+// NativeAdminTurn uses the verified speaker, never the destination or a prior speaker.
+func NativeAdminTurn(channel, sender string, admin, draft bool) bool {
+	return channel == "native" && admin && !draft && sender != "" && sender != "webui_admin" && !strings.HasSuffix(sender, "@chatroom")
+}
+
+func (b SessionBinding) nativeAdmin() bool {
+	return NativeAdminTurn(b.Channel, b.SenderID, b.Admin, b.DraftOnly)
 }
 
 func (b SessionBinding) targetProps(props map[string]any) map[string]any {
-	if b.privateAdmin() {
+	if b.nativeAdmin() {
 		props["chat_id"] = stringProp()
 	}
 	return props
 }
 
-func (s *Server) privateTarget(b SessionBinding, args map[string]any) (string, error) {
-	if _, ok := args["chat_id"]; ok && (!b.privateAdmin() || strings.TrimSpace(strArg(args, "chat_id")) == "") {
-		return "", errors.New("invalid private target")
+func (s *Server) nativeTarget(b SessionBinding, args map[string]any) (string, error) {
+	if _, ok := args["chat_id"]; ok && (!b.nativeAdmin() || strings.TrimSpace(strArg(args, "chat_id")) == "") {
+		return "", errors.New("invalid administrator target")
 	}
 	chat, _, err := s.resolveTargetChatID(b, args)
 	if err != nil || !safeID(chat) {
