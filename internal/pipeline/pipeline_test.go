@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -736,5 +737,53 @@ func TestQuotedImageInput(t *testing.T) {
 	}
 	if len(auds) != 0 {
 		t.Fatalf("unexpected voice audio: %+v", auds)
+	}
+}
+
+type draftRuntime struct{ stubRuntime }
+
+func (*draftRuntime) Draft(_ context.Context, spec runtime.SessionSpec, _ string) (string, error) {
+	if !spec.DraftOnly {
+		return "", fmt.Errorf("draft must be read-only")
+	}
+	return "generated", nil
+}
+
+func TestDraftTicketBoundToChannelLifetimeAndSingleUse(t *testing.T) {
+	ctx := t.Context()
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "a"
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Store: db, Runtime: &draftRuntime{}, Channels: reg})
+	defer e.Close()
+	draft := func() ProactiveRequest {
+		req := ProactiveRequest{Channel: "native", ChatID: "same", Mode: "draft", Prompt: "hello"}
+		res, err := e.TriggerProactive(ctx, req)
+		if err != nil || res.Ticket == "" {
+			t.Fatal(res, err)
+		}
+		req.Mode, req.Ticket, req.Prompt = "confirm", res.Ticket, res.Draft
+		return req
+	}
+	stale := draft()
+	e.RevokeChannel("native")
+	if _, err = e.TriggerProactive(ctx, stale); err == nil || len(ch.Sent()) != 0 {
+		t.Fatal("old adapter ticket accepted")
+	}
+	fresh := draft()
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := e.TriggerProactive(ctx, fresh); results <- err }()
+	}
+	if ((<-results) == nil) == ((<-results) == nil) || len(ch.Sent()) != 1 {
+		t.Fatal("expected exactly one confirmation", ch.Sent())
 	}
 }
