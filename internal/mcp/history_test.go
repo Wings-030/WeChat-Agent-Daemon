@@ -88,6 +88,15 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	if got := read(nil); len(got.Messages) != 2 {
 		t.Fatal(got)
 	}
+	groupAdmin := b
+	groupAdmin.Admin = true
+	other, _, err := s.groupHistory(ctx, groupAdmin, map[string]any{"chat_id": "else@chatroom"})
+	if err != nil || len(other.(historyPage).Messages) != 1 || other.(historyPage).Messages[0].Text != "other group" {
+		t.Fatal(other, err)
+	}
+	if _, _, err := s.groupHistory(ctx, b, map[string]any{"chat_id": "else@chatroom"}); err == nil {
+		t.Fatal("next speaker inherited group admin")
+	}
 	dm := b
 	dm.ChatID = "alice"
 	dm.Audience = &memory.Audience{Window: memory.Window("native", "a", "alice")}

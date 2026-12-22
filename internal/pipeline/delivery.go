@@ -34,7 +34,8 @@ type delivery struct {
 	closed, wrote         bool
 	failed                error
 	stickers              []mcp.SendStickerRequest
-	mode                  string
+	modes                 map[string]string
+	allowTargets          bool
 	turnNotes             string
 }
 
@@ -54,9 +55,15 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	if spec.Channel == "native" && d.ch != nil {
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
+			d.modes = make(map[string]string)
+			d.allowTargets = mcp.NativeAdminTurn(spec.Channel, spec.SenderID, spec.Admin, spec.DraftOnly)
+			if d.allowTargets {
+				hooks.Queue = d.queue
+				hooks.React = d.react
+			}
 			p, _, err := e.store.StickerPolicy(ctx, account, d.chat)
 			if err == nil && *p.Enabled {
-				d.mode = p.Mode
+				d.modes[d.chat] = p.Mode
 				hooks.Queue = d.queue
 				if p.Mode != "exact" {
 					hooks.React = d.react
@@ -152,7 +159,7 @@ func stickerKey(r mcp.SendStickerRequest) string {
 }
 
 func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest, index int) error {
-	if ctx.Err() != nil || !d.valid() || d.e.IsPaused() || r.ChatID != d.chat {
+	if ctx.Err() != nil || !d.valid() || d.e.IsPaused() || r.ChatID == "" || (r.ChatID != d.chat && !d.allowTargets) {
 		return context.Canceled
 	}
 	src, ok := d.ch.(stickerSource)
@@ -162,20 +169,23 @@ func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest, index in
 	if err := src.CheckSticker(ctx, d.account, r); err != nil {
 		return &mcp.GatewayError{Code: "not_found"}
 	}
-	p, _, err := d.e.store.StickerPolicy(ctx, d.account, d.chat)
-	if err != nil || !*p.Enabled || p.Mode != d.mode {
+	p, _, err := d.e.store.StickerPolicy(ctx, d.account, r.ChatID)
+	if err != nil || !*p.Enabled || (d.modes[r.ChatID] != "" && p.Mode != d.modes[r.ChatID]) {
 		return &mcp.GatewayError{Code: "permission_denied"}
 	}
-	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, d.chat, p)
-	if err != nil || index >= *p.Limit || cooling || recent[stickerKey(r)] || index > 0 && *p.Cooldown > 0 {
-		return &mcp.GatewayError{Code: "rate_limited"}
-	}
-	if *p.Recent > 0 {
-		for _, prior := range d.stickers[:index] {
-			if stickerKey(prior) == stickerKey(r) {
+	d.modes[r.ChatID] = p.Mode
+	recent, cooling, err := d.e.store.RecentStickers(ctx, d.account, r.ChatID, p)
+	count := 0
+	for _, prior := range d.stickers[:index] {
+		if prior.ChatID == r.ChatID {
+			count++
+			if *p.Recent > 0 && stickerKey(prior) == stickerKey(r) {
 				return &mcp.GatewayError{Code: "rate_limited"}
 			}
 		}
+	}
+	if err != nil || count >= *p.Limit || cooling || recent[stickerKey(r)] || count > 0 && *p.Cooldown > 0 {
+		return &mcp.GatewayError{Code: "rate_limited"}
 	}
 	if r.SourceKind == "saved" {
 		item, err := d.e.store.SavedSticker(ctx, d.account, r.StickerID)
@@ -226,7 +236,7 @@ func waitDelivery(ctx context.Context, delay time.Duration) error {
 }
 
 func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, index int) (err error) {
-	audit := store.AuditLog{Channel: "native", ChatID: d.chat, SenderID: d.sender, ToolName: "sticker_delivery", Decision: "denied", Reason: "unavailable"}
+	audit := store.AuditLog{Channel: "native", ChatID: r.ChatID, SenderID: d.sender, ToolName: "sticker_delivery", Decision: "denied", Reason: "unavailable"}
 	defer func() { _, _ = d.e.store.RecordAudit(context.WithoutCancel(ctx), audit) }()
 	if err = d.check(ctx, r, index); err != nil {
 		return err
@@ -246,10 +256,12 @@ func (d *delivery) sendSticker(ctx context.Context, r mcp.SendStickerRequest, in
 		audit.Decision, audit.Reason = "allowed", "skipped"
 		return nil
 	}
-	d.rememberToolSend(d.chat, "sticker", prompts.Sticker, res)
+	d.rememberToolSend(r.ChatID, "sticker", prompts.Sticker, res)
 	audit.Decision, audit.Reason = "allowed", "accepted"
-	d.wrote = true
-	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, d.chat, stickerKey(r))
+	if r.ChatID == d.chat {
+		d.wrote = true
+	}
+	return d.e.store.RecordSticker(context.WithoutCancel(ctx), d.account, r.ChatID, stickerKey(r))
 }
 
 func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg config.PipelineConfig, admin bool) (HumanizedOutput, error) {

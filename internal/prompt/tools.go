@@ -90,7 +90,7 @@ var tools = map[string]ToolDescription{
 		"job_id": "Preparation job ID",
 		"path":   "Sandbox image path",
 	}},
-	"wechat_react_sticker": {Description: "Queue a Saved reaction for this chat. Only give brief abstract hints, never chat history or identifiers. No match means you may reply in text.", Parameters: map[string]string{
+	"wechat_react_sticker": {Description: "Queue a Saved reaction. Only give brief abstract hints, never chat history or identifiers. No match means you may reply in text.", Parameters: map[string]string{
 		"category":    "Allowed category, required for category mode",
 		"description": "Short scene description",
 		"emotion":     "Short emotion",
@@ -124,7 +124,7 @@ var tools = map[string]ToolDescription{
 		"title":       "Title",
 		"url":         "HTTP(S) link",
 	}},
-	"wechat_send_sticker": {Description: "Queue an exact native sticker for this chat after all text. Empty text sends just the sticker. [SKIP] discards it. Queued does not confirm delivery.", Parameters: map[string]string{
+	"wechat_send_sticker": {Description: "Queue an exact native sticker after all text. Empty text sends just the sticker. [SKIP] discards it. Queued does not confirm delivery.", Parameters: map[string]string{
 		"pack_id":     "Official sticker pack ID.",
 		"prepared_id": "Prepared sticker ID.",
 		"source_kind": "Sticker source kind: saved | pack | prepared.",
@@ -144,14 +144,14 @@ var tools = map[string]ToolDescription{
 }
 
 func init() {
-	for _, name := range []string{"pat", "send_video", "send_media_batch", "send_share", "send_contact_card", "group_note", "send_voice"} {
+	for _, name := range []string{"pat", "send_video", "send_media_batch", "send_share", "send_contact_card", "group_note", "send_voice", "send_sticker", "react_sticker"} {
 		tools["wechat_"+name].Parameters["chat_id"] = "Target chat ID. Defaults to this chat."
 	}
 	for _, name := range []string{"wechat_add_friend", "wechat_accept_friend", "wechat_forward"} {
 		tools[name] = ToolDescription{Description: "Execute only the owner's exact instruction in this turn. Target and content are already bound. Never retry an unknown result."}
 	}
 	for _, op := range []string{"create", "list", "delete", "edit", "pause", "resume", "history"} {
-		params := map[string]string{"chat": "Optional authorized target ID for Native private admins only. Repeat for subsequent management."}
+		params := map[string]string{"chat": "Optional authorized target ID for Native admins only. Repeat for subsequent management."}
 		if op != "create" && op != "list" {
 			params["id"] = "Task ID"
 		}

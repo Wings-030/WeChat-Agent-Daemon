@@ -16,7 +16,7 @@ type voiceGateway interface {
 
 func (s *Server) callSendVoice(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
 	text := strings.TrimSpace(strArg(args, "text"))
-	chat, targetErr := s.privateTarget(b, args)
+	chat, targetErr := s.nativeTarget(b, args)
 	for k := range args {
 		if k != "text" && k != "chat_id" {
 			return nil, "invalid_arguments", errors.New("invalid voice argument")

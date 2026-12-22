@@ -21,14 +21,14 @@ func sendTools(b SessionBinding) []toolDefinition {
 	add("send_share", map[string]any{"title": stringProp(), "url": stringProp(), "description": stringProp()}, "title", "url")
 	add("pat", map[string]any{"user_id": stringProp()}, "user_id")
 	add("send_contact_card", map[string]any{"contact_id": stringProp()}, "contact_id")
-	if b.privateAdmin() || strings.HasSuffix(b.ChatID, "@chatroom") {
+	if b.nativeAdmin() || strings.HasSuffix(b.ChatID, "@chatroom") {
 		add("group_note", map[string]any{"text": stringProp(), "title": stringProp(), "join_message_id": stringProp()}, "text")
 	}
 	return defs
 }
 func (s *Server) buildSend(b SessionBinding, r *NativeRequest, args map[string]any) error {
 	bad := errors.New("invalid send arguments")
-	chat, err := s.privateTarget(b, args)
+	chat, err := s.nativeTarget(b, args)
 	if err != nil {
 		return err
 	}
