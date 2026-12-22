@@ -807,6 +807,16 @@
   $("backup-create").onclick = () => snapshots("create");
   $("backup-refresh").onclick = () => snapshots("list");
   const menu=$("menu-toggle");
+  const preferences = document.querySelector(".preferences");
+  document.addEventListener("click", event => {
+    if (!preferences.contains(event.target)) preferences.open = false;
+  });
+  preferences.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      preferences.open = false;
+      preferences.querySelector("summary").focus();
+    }
+  });
   function setMenu(open) {
     menu.setAttribute("aria-expanded",String(open));
     if (open) document.querySelector("#main-nav .active").focus();

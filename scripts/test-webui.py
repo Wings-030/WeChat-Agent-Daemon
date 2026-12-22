@@ -41,6 +41,7 @@ def exercise_language(browser, url, width, height):
             expect(loc("#owner-pairs summary")).to_have_text("Identity details")
             expect(loc("#owner-pairs button")).to_have_text("Unlink identities")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
+    page.click(".preferences summary")
     loc(".tools .language").select_option("zh-CN")
     expect(loc("#refresh-quota")).to_have_text("立即刷新额度")
     expect(loc("#demo-mode")).to_be_visible()
@@ -102,7 +103,8 @@ def exercise(browser, url, width, height):
         expect(loc("#tab-" + name + " h1")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name
 
-    for theme in ["light", "dark", "system"]:
+    for theme in ["glass", "light", "dark", "system"]:
+        page.click(".preferences summary")
         page.select_option("#theme", theme)
         expect(loc("html")).to_have_attribute("data-theme", "light" if theme == "system" else theme)
         for name in ["overview", "proactive", "config", "memory", "activity", "tasks", "ops", "native"]:

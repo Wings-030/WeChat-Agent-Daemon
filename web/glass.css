@@ -29,7 +29,7 @@
   background: linear-gradient(transparent 75%, #0a1030), url("/lake.webp") center top / 100% 100% no-repeat;
   height: clamp(850px, 100vh, 1040px);
 }
-[data-theme="glass"] :is(.surface, .login, nav) {
+[data-theme="glass"] :is(.surface, .login, #main-nav) {
   background: var(--glass);
   box-shadow: var(--depth);
   -webkit-backdrop-filter: blur(18px) saturate(125%);
@@ -85,5 +85,22 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   :root[data-theme="glass"] { --glass: #202f60; }
-  [data-theme="glass"] :is(.surface, .login, nav) { backdrop-filter: none; }
+  [data-theme="glass"] :is(.surface, .login, #main-nav) { backdrop-filter: none; }
+}
+[data-theme="glass"] .tab:not(.active) { background-color: transparent; }
+[data-theme="glass"] .tab:not(.active):hover { background-color: var(--wash); }
+[data-theme="glass"] .preferences summary,
+[data-theme="glass"] .heading button:not(.primary) {
+  background: #15265c61;
+  box-shadow: var(--rim);
+  border: none;
+}
+[data-theme="glass"] :is(.heading h1, .bar, .brand) { text-shadow: 0 2px 10px #07133480; }
+[data-theme="glass"] .bar .badge { color: white; }
+[data-theme="glass"] .bar button { text-shadow: none; }
+[data-theme="glass"] .bar small { color: white; }
+[data-theme="glass"] #health-alert { background: #302953ef; }
+@media (max-width: 620px) {
+  [data-theme="glass"] .bar { margin-bottom: 40px; }
+  [data-theme="glass"] .bar small { order: 1; width: 100%; }
 }

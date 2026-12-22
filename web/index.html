@@ -54,23 +54,29 @@
         <button class="tab" data-tab="ops"><b>07</b>数据与备份</button>
         <button class="tab" data-tab="native"><b>08</b>微信管理</button>
       </nav>
-      <div class="tools">
-        <select class="language" aria-label="语言"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select>
-        <select id="theme" aria-label="外观主题">
-          <option value="glass">暮色湖景</option>
-          <option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option>
-        </select>
-        <button id="btn-logout">退出登录</button>
-      </div>
+      <details class="preferences">
+        <summary><span aria-hidden="true">☷</span> <span>管理员</span></summary>
+        <div class="tools">
+          <select class="language" aria-label="语言"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select>
+          <select id="theme" aria-label="外观主题">
+            <option value="glass">暮色湖景</option>
+            <option value="system">跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option>
+          </select>
+          <button id="btn-logout">退出登录</button>
+        </div>
+      </details>
     </aside>
     <main class="workspace">
       <div class="bar">
-        <small>WXAGD / <span id="version">—</span></small>
         <span id="badge-status" class="badge">连接中</span>
+        <small id="updated"></small>
         <button id="btn-toggle-pause" disabled>紧急暂停</button>
       </div>
-      <div id="password-notice" hidden>当前使用初始密码，建议尽快修改。 <button id="password-link" type="button">去修改</button></div>
-      <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
+      <footer class="notices">
+        <small>WXAGD / <span id="version">—</span></small>
+        <div id="password-notice" hidden>当前使用初始密码，建议尽快修改。 <button id="password-link" type="button">去修改</button></div>
+        <strong id="demo-mode" hidden>演示模式 · 不会向微信发送消息</strong>
+      </footer>
       <p id="health-alert" class="error" role="status" hidden></p>
       <section id="tab-overview" class="tab-panel">
         <header class="heading"><div><small>01 / Overview</small><h1>系统总览</h1></div><button id="refresh">↻　刷新状态</button></header>
@@ -99,7 +105,7 @@
         <div class="section-title"><h2>回复范围</h2><button id="edit-scope">修改范围</button></div>
         <p id="saved-scope">正在读取…</p>
         <small>紧急暂停会停止自动回复、领取定时任务和记忆整理。手动发送仍可能发往微信。</small>
-        <div class="section-title"><h2>Agent 服务</h2><small id="updated"></small></div>
+        <div class="section-title"><h2>Agent 服务</h2></div>
         <p id="ai-health"></p>
         <div id="quota-holds" hidden></div>
         <div id="quota-actions" class="actions" hidden></div>
