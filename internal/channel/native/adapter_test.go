@@ -815,3 +815,13 @@ func TestPatRejectionBeforeQueue(t *testing.T) {
 		}
 	}
 }
+
+func TestPatSummaryResolvesActor(t *testing.T) {
+	var msg nativeMessage
+	if err := json.Unmarshal([]byte(`{"type":49,"appMessageType":62,"summary":{"kind":"pat","fromId":"owner","pattedId":"bot"}}`), &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.toSummary().SenderID != "owner" {
+		t.Fatal(msg)
+	}
+}

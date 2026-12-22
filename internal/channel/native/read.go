@@ -13,7 +13,7 @@ import (
 	"wechat-agent-daemon/internal/mcp"
 )
 
-type directoryEntry struct{ ID, DisplayName, Nickname, RoomDisplayName, Username string }
+type directoryEntry = mcp.DirectoryEntry
 
 // ContactName resolves the display name of a contact from the directory.
 // Native message events carry no sender name, so identity observation uses
@@ -320,14 +320,23 @@ func (m nativeMessage) patSender() string {
 }
 
 func (m nativeMessage) toSummary() mcp.MessageSummary {
+	sender := m.SenderID
+	if m.kind() == channel.KindPat {
+		sender = m.patSender()
+	}
+	var quote string
+	if m.Quote != nil && !strings.EqualFold(m.Quote.State, "recalled") {
+		quote = m.Quote.SenderID
+	}
 	return mcp.MessageSummary{
-		MessageID:  m.ID,
-		ChatID:     m.ThreadID,
-		SenderID:   m.SenderID,
-		SenderName: m.SenderName,
-		Type:       string(m.kind()),
-		Text:       m.resolvedText(),
-		Timestamp:  m.resolvedTime(),
+		QuoteSenderID: quote,
+		MessageID:     m.ID,
+		ChatID:        m.ThreadID,
+		SenderID:      sender,
+		SenderName:    m.SenderName,
+		Type:          string(m.kind()),
+		Text:          m.resolvedText(),
+		Timestamp:     m.resolvedTime(),
 	}
 }
 

@@ -82,15 +82,27 @@ func (r SendResult) Check() error {
 	}
 }
 
+type ParticipantRole struct {
+	IsAdmin            bool `json:"isAdmin,omitempty"`
+	IsCurrentRequester bool `json:"isCurrentRequester,omitempty"`
+}
+
+type DirectoryEntry struct {
+	ID, DisplayName, Nickname, RoomDisplayName, Username string
+}
+
 // MessageSummary is a sanitized view of a WeChat message exposed via MCP.
 type MessageSummary struct {
-	MessageID  string    `json:"messageId"`
-	ChatID     string    `json:"chatId"`
-	SenderID   string    `json:"senderId"`
-	SenderName string    `json:"senderName,omitempty"`
-	Type       string    `json:"type"`
-	Text       string    `json:"text"`
-	Timestamp  time.Time `json:"timestamp"`
+	ParticipantRole
+	QuoteSenderID string           `json:"quoteSenderId,omitempty"`
+	QuoteRole     *ParticipantRole `json:"quoteRole,omitempty"`
+	MessageID     string           `json:"messageId"`
+	ChatID        string           `json:"chatId"`
+	SenderID      string           `json:"senderId"`
+	SenderName    string           `json:"senderName,omitempty"`
+	Type          string           `json:"type"`
+	Text          string           `json:"text"`
+	Timestamp     time.Time        `json:"timestamp"`
 }
 
 // ChatSummary is a sanitized view of a WeChat thread exposed to administrators.

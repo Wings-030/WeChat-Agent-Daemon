@@ -140,6 +140,22 @@ func (s *Server) callNative(ctx context.Context, b SessionBinding, name string, 
 	if err != nil {
 		return nil, mapGatewayErrCode(err), err
 	}
+	switch rows := result.(type) {
+	case []MessageSummary:
+		for i := range rows {
+			s.labelMessage(b, &rows[i])
+		}
+	case []DirectoryEntry:
+		type member struct {
+			DirectoryEntry
+			ParticipantRole
+		}
+		members := make([]member, len(rows))
+		for i, row := range rows {
+			members[i] = member{row, s.participant(b, row.ID)}
+		}
+		result = members
+	}
 	return result, "", nil
 }
 func safeID(id string) bool {
