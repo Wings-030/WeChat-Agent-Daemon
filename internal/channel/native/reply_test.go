@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/mcp"
 )
 
 func TestBatchTarget(t *testing.T) {
@@ -81,5 +82,31 @@ func TestPatSenderAndReply(t *testing.T) {
 	m.Type = 1
 	if ev := convert(); ev.MentionsSelf || ev.Kind != channel.KindText {
 		t.Fatal(ev)
+	}
+}
+
+func TestGroupPatMembershipBeforeSend(t *testing.T) {
+	sends := 0
+	a, _ := managementFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/accounts/a/groups/g@chatroom/members/u":
+			fmt.Fprint(w, `{"state":"present","groupId":"g@chatroom","member":{"id":"u"}}`)
+		case "/v1/accounts/a/groups/g@chatroom/members/v":
+			fmt.Fprint(w, `{"state":"absent","groupId":"g@chatroom"}`)
+		case "/v1/accounts/a/sends":
+			sends++
+			fmt.Fprint(w, `{"id":"x","status":"accepted"}`)
+		default:
+			t.Error(r.URL.Path)
+		}
+	})
+	for _, id := range []string{"v", "u"} {
+		_, err := a.NativeAction(t.Context(), mcp.NativeRequest{Tool: "wechat_pat", Chat: "g@chatroom", Body: map[string]string{"threadId": "g@chatroom", "kind": "pat", "userId": id}, Valid: func() bool { return true }})
+		if (err == nil) != (id == "u") {
+			t.Fatal(id, err)
+		}
+	}
+	if sends != 1 {
+		t.Fatal(sends)
 	}
 }

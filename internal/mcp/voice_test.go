@@ -88,7 +88,16 @@ func TestVoiceDelivery(t *testing.T) {
 			}
 			if tc.name == "success" {
 				res = s.executeToolCall(t.Context(), b, tool, args)
-				if res.IsError || requests.Load() != 1 || len(g.sentTexts) != 1 || g.voices != 1 {
+				if res.IsError || requests.Load() != 1 || len(g.sentTexts) != 1 || g.voices != 1 || len(outcomes) != 2 {
+					t.Fatal("cooldown")
+				}
+				// Cross-chat fallback uses the recipient's cooldown and never replies to the group.
+				b.Admin = true
+				b.SenderID = "owner"
+				b.ChatID = "g@chatroom"
+				args["chat_id"] = "chat"
+				res = s.executeToolCall(t.Context(), b, tool, args)
+				if res.IsError || requests.Load() != 1 || len(g.sentTexts) != 2 || g.voices != 1 || g.sentTexts[1].ChatID != "chat" || len(outcomes) != 2 {
 					t.Fatal("cooldown")
 				}
 			}
