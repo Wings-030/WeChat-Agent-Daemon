@@ -58,7 +58,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/channel/weixinoc/` — Weixin OC integration
 
-- `adapter.go` handles QR login, polling, session context and sends. `crypto.go` contains protocol-specific media encryption and padding. Keep provider details inside this adapter.
+- `adapter.go` handles QR login, session context and sends. `poll.go` owns update polling, event conversion, sync checkpoints and session timeout recovery. `crypto.go` contains protocol-specific media encryption and padding. Keep provider details inside this adapter.
 
 #### `internal/pipeline/` — conversation orchestration
 
