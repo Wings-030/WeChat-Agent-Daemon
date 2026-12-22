@@ -130,7 +130,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/webui/` — console HTTP API
 
-- `server.go` owns routes, overview, configuration, channel controls, proactive actions, memory APIs and model controls. `account.go` handles console credentials, authentication and session checks. `identity.go` manages owner identity pairing.
+- `server.go` owns routes, overview, proactive actions, memory APIs and model controls. `settings.go` owns configuration forms, protected fields and secret preservation. `weixinoc_login.go` handles OC QR binding and toggles. `account.go` handles console credentials, authentication and session checks. `identity.go` manages owner identity pairing.
 - `native.go` handles Native management requests. `native_login.go` handles account selection, connection controls and QR login and polling. `stickers.go` handles sticker settings and analysis requests.
 - `activity.go` serves activity and memory exports. `backups.go` exposes snapshots. `tasks.go` handles task operations and administrative logging. `incidents_test.go` checks incident reporting.
 
