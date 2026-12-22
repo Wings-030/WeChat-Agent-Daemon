@@ -22,14 +22,28 @@ func (i Identity) ID() string {
 	return key(i.Channel, i.Account, i.User)
 }
 
-// Pair only explicitly verified endpoints. Rebinding either endpoint changes the pair.
-func (i Identity) Person(native, oc Identity) string {
-	id := i.ID()
-	if native.ID() != "" && oc.ID() != "" && (id == native.ID() || id == oc.ID()) {
-		return key("owner", native.ID(), oc.ID())
+// OwnerPair is computed from the currently verified endpoints, never from aliases.
+type OwnerPair struct {
+	Shared    string
+	endpoints [2]string
+}
+
+func Pair(native, oc Identity) OwnerPair {
+	n, o := native.ID(), oc.ID()
+	if native.Channel != "native" || oc.Channel != "weixinoc" || n == "" || o == "" {
+		return OwnerPair{}
+	}
+	return OwnerPair{Shared: key("owner", n, o), endpoints: [2]string{n, o}}
+}
+
+func (p OwnerPair) Resolve(id string) string {
+	if id != "" && (id == p.endpoints[0] || id == p.endpoints[1]) {
+		return p.Shared
 	}
 	return id
 }
+
+func (i Identity) Person(native, oc Identity) string { return Pair(native, oc).Resolve(i.ID()) }
 
 func (s *Store) Observe(ctx context.Context, i Identity, person, chat, alias string) error {
 	if i.ID() == "" || person == "" {

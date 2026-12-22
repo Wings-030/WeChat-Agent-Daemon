@@ -55,6 +55,7 @@ func ValidateScope(scope string) error {
 
 // AccessContext enforces Go-level scope isolation on memory reads and writes.
 type AccessContext struct {
+	linked      map[string]linkedScope
 	window      string
 	person      string
 	local       bool

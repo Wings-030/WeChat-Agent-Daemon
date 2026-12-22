@@ -33,7 +33,7 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	valid := func() bool {
 		c := e.cfgFn()
 		id, ok := channelAccount(c, ch)
-		return ok && id == account && runtime.IsAdmin(c.Admins, ch, chat, group) == admin && c.Admins.MemoryOwner == cfg.Admins.MemoryOwner && e.recallReady(ctx, ch, chat) && e.windowReady(ctx, aud.Window)
+		return ok && id == account && runtime.IsAdmin(c.Admins, ch, chat, group) == admin && VerifiedPair(c) == VerifiedPair(cfg) && e.recallReady(ctx, ch, chat) && e.windowReady(ctx, aud.Window)
 	}
 	if !valid() {
 		return out, denied

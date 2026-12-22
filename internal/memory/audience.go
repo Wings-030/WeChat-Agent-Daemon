@@ -7,6 +7,7 @@ import (
 )
 
 type Audience struct {
+	Pair                         OwnerPair `json:"-"`
 	Person, Window, Source, Text string
 	Group, Admin                 bool
 }
@@ -25,6 +26,12 @@ func (a Audience) scope(level int) string {
 	}
 	return ChatScope(key("person", a.Person, string(rune('0'+level))))
 }
+
+type linkedScope struct {
+	person string
+	level  int
+}
+
 func (a Audience) Access() AccessContext {
 	access := AccessContext{window: a.Window, person: a.Person, admin: a.Admin, local: true, readScopes: map[string]struct{}{ScopeGlobal: {}}, writeScopes: map[string]struct{}{}}
 	if a.Person == "" || a.Window == "" {
@@ -38,6 +45,25 @@ func (a Audience) Access() AccessContext {
 		access.readScopes[scope] = struct{}{}
 		if !a.Group || level == 2 {
 			access.writeScopes[scope] = struct{}{}
+		}
+	}
+	if a.Person == a.Pair.Shared && (a.Group || a.Admin) {
+		for _, id := range a.Pair.endpoints {
+			if id == "" {
+				continue
+			}
+			old := Audience{Person: id, Admin: true}
+			for _, level := range []int{1, 3, 4} {
+				if a.Group && level != 1 {
+					continue
+				}
+				if access.linked == nil {
+					access.linked = make(map[string]linkedScope)
+				}
+				sc := old.scope(level)
+				access.readScopes[sc] = struct{}{}
+				access.linked[sc] = linkedScope{id, level}
+			}
 		}
 	}
 	return access

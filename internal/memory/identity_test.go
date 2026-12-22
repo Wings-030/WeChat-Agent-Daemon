@@ -79,3 +79,24 @@ func TestForgetBetweenSearchAndExposure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPairScopesRespectAudience(t *testing.T) {
+	n := Identity{"native", "a", "u"}
+	o := Identity{"weixinoc", "b", "v"}
+	pair := Pair(n, o)
+	a := Audience{Person: pair.Shared, Pair: pair, Group: true, Window: "group"}
+	group := a.Access()
+	a.Group = false
+	a.Admin = true
+	a.Window = "dm"
+	dm := a.Access()
+	for _, id := range []string{n.ID(), o.ID()} {
+		old := Audience{Person: id, Admin: true, Window: "else"}
+		for _, level := range []int{1, 2, 3, 4} {
+			sc := old.scope(level)
+			if group.CanRead(sc) != (level == 1) || dm.CanRead(sc) != (level != 2) || dm.CanWrite(sc) || group.CanWrite(sc) {
+				t.Fatal(level, sc)
+			}
+		}
+	}
+}
