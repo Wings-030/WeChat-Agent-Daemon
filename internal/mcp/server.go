@@ -16,10 +16,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"wechat-agent-daemon/internal/prompt"
 
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -495,40 +495,8 @@ func (s *Server) listToolsForBinding(b SessionBinding) []toolDefinition {
 			"filename": stringProp(),
 		}, []string{"path"}))
 	}
-	if b.Channel == "native" && caps.SendSticker && b.Hooks.Queue != nil {
-		if b.Hooks.React != nil {
-			tools = append(tools, defineTool("wechat_react_sticker", map[string]any{
-				"emotion": stringProp(), "description": stringProp(), "category": stringProp(),
-			}, nil))
-		}
-		tools = append(tools, defineTool("wechat_send_sticker", map[string]any{
-			"source_kind": stringProp(),
-			"sticker_id":  stringProp(),
-			"pack_id":     stringProp(),
-			"prepared_id": stringProp(),
-		}, []string{"source_kind"}))
-	}
-	if s.historyAccount(b) != "" {
-		tools = append(tools, historyTool())
-	}
-	if caps.ReadMessages {
-		tools = append(tools,
-			defineTool("wechat_list_messages", map[string]any{
-				"chat_id": stringProp(),
-				"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-			}, nil),
-			defineTool("wechat_get_message", map[string]any{
-				"message_id": stringProp(),
-				"chat_id":    stringProp(),
-			}, []string{"message_id"}),
-		)
-	}
-	if caps.ListChats && b.Admin {
-		tools = append(tools, defineTool("wechat_list_chats", map[string]any{
-			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
-		}, nil))
-	}
-
+	tools = append(tools, s.stickerTools(b)...)
+	tools = append(tools, s.historyTools(b)...)
 	if s.memory != nil {
 		tools = append(tools,
 			defineTool("memory_search", map[string]any{
@@ -776,79 +744,6 @@ func (s *Server) callSendFile(ctx context.Context, b SessionBinding, args map[st
 		return nil, mapGatewayErrCode(err), err
 	}
 	return res, "", nil
-}
-
-func (s *Server) callSendSticker(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
-	chatID, code, err := s.resolveTargetChatID(b, args)
-	if err != nil {
-		return nil, code, err
-	}
-	sourceKind := strings.ToLower(strings.TrimSpace(strArg(args, "source_kind")))
-	switch sourceKind {
-	case "saved", "pack", "prepared":
-	default:
-		return nil, "invalid_arguments", errors.New("source_kind must be saved, pack, or prepared")
-	}
-	if chatID != b.ChatID || b.Hooks.Queue == nil {
-		return nil, "permission_denied", context.Canceled
-	}
-	err = b.Hooks.Queue(ctx, SendStickerRequest{
-		ChatID:     chatID,
-		SourceKind: sourceKind,
-		StickerID:  strArg(args, "sticker_id"),
-		PackID:     strArg(args, "pack_id"),
-		PreparedID: strArg(args, "prepared_id"),
-	})
-	if err != nil {
-		return nil, mapGatewayErrCode(err), err
-	}
-	return map[string]string{"status": "queued"}, "", nil
-}
-
-func (s *Server) callListMessages(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
-	chatID, code, err := s.resolveTargetChatID(b, args)
-	if err != nil {
-		return nil, code, err
-	}
-	limit := intArg(args, "limit", 20)
-	msgs, err := s.gateway.ListMessages(ctx, b.Channel, chatID, limit)
-	if err != nil {
-		return nil, mapGatewayErrCode(err), err
-	}
-	for _, msg := range msgs {
-		if msg.ChatID != chatID || chatID == "" {
-			return nil, "permission_denied", errors.New("message unavailable")
-		}
-	}
-	return map[string]any{"messages": msgs}, "", nil
-}
-
-func (s *Server) callGetMessage(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
-	chatID, code, err := s.resolveTargetChatID(b, args)
-	if err != nil {
-		return nil, code, err
-	}
-	msgID := strings.TrimSpace(strArg(args, "message_id"))
-	if msgID == "" {
-		return nil, "invalid_arguments", errors.New("message_id is required")
-	}
-	msg, err := s.gateway.GetMessage(ctx, b.Channel, chatID, msgID)
-	if err != nil {
-		return nil, mapGatewayErrCode(err), err
-	}
-	if msg.ChatID != chatID || msg.MessageID != msgID {
-		return nil, "permission_denied", errors.New("message unavailable")
-	}
-	return msg, "", nil
-}
-
-func (s *Server) callListChats(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
-	limit := intArg(args, "limit", 20)
-	chats, err := s.gateway.ListChats(ctx, b.Channel, limit)
-	if err != nil {
-		return nil, mapGatewayErrCode(err), err
-	}
-	return map[string]any{"chats": chats}, "", nil
 }
 
 func (s *Server) callMemorySearch(ctx context.Context, b SessionBinding, args map[string]any) (any, string, error) {
