@@ -174,6 +174,33 @@ func (s *Store) Search(ctx context.Context, access AccessContext, req SearchRequ
 		}
 		return hits[i].Memory.UpdatedAt.After(hits[j].Memory.UpdatedAt)
 	})
+	// Only fold identical active facts for a linked person at the same
+	// visibility level. Never archive or join chains across endpoints.
+	if len(access.linked) > 0 && !req.HistoryOnly {
+		levels := map[string]int{}
+		current := Audience{Person: access.person, Admin: access.admin}
+		for scope, old := range access.linked {
+			levels[scope] = old.level
+			levels[current.scope(old.level)] = old.level
+		}
+		type factKey struct {
+			level             int
+			category, content string
+		}
+		seen := map[factKey]bool{}
+		unique := hits[:0]
+		for _, h := range hits {
+			if level, ok := levels[h.Memory.Scope]; ok {
+				k := factKey{level, h.Memory.Category, h.Memory.Content}
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+			}
+			unique = append(unique, h)
+		}
+		hits = unique
+	}
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
