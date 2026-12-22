@@ -38,6 +38,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
+		defer a.startUsage(cfg, call).collect(call)
 	}
 	defer client.SessionClose(ctx, sid)
 	call.stage = "set_model"

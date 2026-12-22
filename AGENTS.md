@@ -86,6 +86,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `internal/runtime/agy/` — Antigravity CLI adapter
 
 - `acp_client.go` handles subprocess communication and ACP requests. `adapter.go` manages processes, sessions, turns, cancellation and recovery. `cursor.go` tracks context already sent to a live session.
+- `usage.go` reads bounded per-turn agy transcript windows and reconciles response steps with ACP totals before cleanup.
 - `monitor.go` discovers models and usage. `quota.go` checks and refreshes quota. `quota_schedule.go` schedules checks, persists the cache and handles release. `incidents.go` classifies runtime and tool failures.
 - `draft.go`, `learning.go` and `sticker.go` run draft generation, fact selection and sticker description respectively. Discover models and reasoning levels from the CLI.
 

@@ -67,6 +67,7 @@ func (a *Adapter) Draft(ctx context.Context, spec runtime.SessionSpec, prompt st
 	call.turn.Session = sid
 	if isSafeSessionID(sid) {
 		defer a.cleanSessionCache(cfg, sid)
+		defer a.startUsage(cfg, call).collect(call)
 	}
 	defer client.SessionClose(ctx, sid)
 	call.stage = "set_model"

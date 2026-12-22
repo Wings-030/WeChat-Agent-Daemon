@@ -16,6 +16,16 @@ type Counts struct {
 	Total  *int64 `json:"totalTokens"`
 }
 
+// Valid bounds external counters before summation.
+func (c Counts) Valid() bool {
+	for _, n := range []*int64{c.Input, c.Output, c.Read, c.Write, c.Total} {
+		if n != nil && (*n < 0 || *n > 1<<42) {
+			return false
+		}
+	}
+	return true
+}
+
 // KnownInput returns a denominator only for disjoint, fully reported counters.
 func (c Counts) KnownInput() *int64 {
 	if c.Input == nil || c.Read == nil || c.Write == nil {
