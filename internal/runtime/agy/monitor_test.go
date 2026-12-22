@@ -90,3 +90,23 @@ func TestUsageAggregation(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+
+func TestUsageTurnSnapshot(t *testing.T) {
+	c := &acpClient{}
+	a := &Adapter{}
+	call := a.begin("scheduled", "example")
+	c.setUpdateHandler(func(u SessionUpdate) {
+		if u.Usage == nil {
+			t.Fatal("missing usage")
+		}
+		call.usage = *u.Usage
+	})
+	// ACP snapshots replace each other. The provider total can include cached reads.
+	c.dispatchSessionUpdate([]byte(`{"update":{"sessionUpdate":"usage_update","usage":{"totalTokens":30}}}`))
+	c.dispatchSessionUpdate([]byte(`{"update":{"sessionUpdate":"usage_update","usage":{"totalTokens":20},"_meta":{"antigravity":{"turnUsage":{"inputTokens":20,"outputTokens":3,"cachedReadTokens":70,"totalTokens":93}}}}}`))
+	a.finish(call, nil)
+	got := a.Monitor().Usage[0]
+	if got.Total != 93 || got.Input != 20 || got.Output != 3 || got.Cached != 70 || got.Reported != 1 {
+		t.Fatal(got)
+	}
+}
