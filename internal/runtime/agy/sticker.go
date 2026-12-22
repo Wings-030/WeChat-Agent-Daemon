@@ -9,6 +9,7 @@ import (
 	prompts "wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
+	"wechat-agent-daemon/internal/usage"
 )
 
 func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []byte) (result store.Sticker, callErr error) {
@@ -16,6 +17,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return store.Sticker{}, err
 	}
 	call := a.begin("sticker", model)
+	call.turn.Target = usage.TargetFrom(ctx)
 	defer func() { a.finish(call, callErr) }()
 	var item store.Sticker
 	cfg := a.cfgFn()

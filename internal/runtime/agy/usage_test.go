@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/store"
 	"wechat-agent-daemon/internal/usage"
 )
 
@@ -56,5 +58,63 @@ func TestUsageWindow(t *testing.T) {
 		if r.Total == nil || *r.Total != tc.want || r.Quality != tc.quality || r.Write != nil || len(r.Steps) != tc.steps {
 			t.Fatalf("%+v", r)
 		}
+	}
+}
+
+func TestUsageRecoverTail(t *testing.T) {
+	ctx := t.Context()
+	cfg := newTestConfig(t.TempDir())
+	path := filepath.Join(cfg.Daemon.DataDir, "turns.db")
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UpsertChatSession(ctx, store.ChatSession{Channel: "native", ChatID: "owner", Engine: "agy", AgentSessionID: "sid", LastActiveAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	turn := usage.Turn{ID: "original", Engine: "agy", Mode: "persistent", Session: "sid", Counts: usage.Counts{Total: new(int64(15))}, Reported: new(int64(15)), Cursor: &usage.Cursor{LastStep: -1}}
+	if err = db.SaveUsage(ctx, []usage.Turn{turn}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := NewAdapter(Options{Usage: &usageCapture{}, Store: db, Config: func() *config.Config { return cfg }})
+	defer a.Close()
+	p := filepath.Join(cfg.Runtime.Agy.GeminiDir, cfg.Runtime.Agy.AppDataDir, "brain", "sid", transcriptName)
+	if err = os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const row = `{"type":"PLANNER_RESPONSE","status":"DONE","step_index":7,"input_tokens":10,"output_tokens":5,"cache_read_tokens":0}` + "\n"
+	for i, data := range []string{`{"type":"USER_INPUT"}` + "\n" + row, row, row} {
+		if err = os.WriteFile(p, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.RecoverUsage(ctx)
+		rows, err := db.UsageTurns(ctx, store.UsageFilter{}, "original")
+		if err != nil || len(rows) != 1 || len(rows[0].Steps) != min(i, 1) || *rows[0].Total != 15 {
+			t.Fatalf("%d: %+v, %v", i, rows, err)
+		}
+	}
+}
+
+func TestUsageDisabledSkipsTranscripts(t *testing.T) {
+	cfg := newTestConfig(t.TempDir())
+	a := &Adapter{sink: &usageCapture{}}
+	m := measurement{}
+	m.turn.Session = "sid"
+	cfg.Usage.StepDetails = false
+	if a.startUsage(cfg, &m) != nil {
+		t.Fatal("step logging off")
+	}
+	cfg.Usage.StepDetails = true
+	cfg.Usage.Enabled = false
+	if a.startUsage(cfg, &m) != nil {
+		t.Fatal("collection off")
 	}
 }

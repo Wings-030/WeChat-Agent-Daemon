@@ -227,6 +227,9 @@ func run() error {
 		}
 	}()
 	defer func() { stopRetention(); <-retentionDone }()
+	recoverCtx, stopRecovery := context.WithTimeout(ctx, 2*time.Second)
+	agyAdapter.RecoverUsage(recoverCtx)
+	stopRecovery()
 	stopMonitor := agyAdapter.StartMonitor(ctx)
 	defer stopMonitor()
 	pipeEngine := pipeline.NewEngine(pipeline.Options{

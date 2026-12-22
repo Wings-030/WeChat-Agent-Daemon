@@ -42,14 +42,21 @@ func (s *Store) SaveUsage(ctx context.Context, batch []usage.Turn) error {
 				}
 			}
 		}
-		for _, step := range r.Steps {
-			_, err = tx.ExecContext(ctx, `INSERT INTO usage_steps VALUES(?,?,?,?,?,?,?,?,?,?,?)`, r.ID, r.Engine, r.Session, gen, step.Index, step.Model, step.Input, step.Output, step.Read, step.Write, step.Total)
-			if err != nil {
-				return err
-			}
+		if err := insertSteps(ctx, tx, r.ID, r.Engine, r.Session, gen, r.Steps); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func insertSteps(ctx context.Context, tx *sql.Tx, id, engine, session, gen string, steps []usage.Step) error {
+	for _, step := range steps {
+		_, err := tx.ExecContext(ctx, `INSERT INTO usage_steps VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, engine, session, gen, step.Index, step.Model, step.Input, step.Output, step.Read, step.Write, step.Total)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) UsageCursor(ctx context.Context, engine, session string) (usage.Cursor, error) {
@@ -250,6 +257,55 @@ func (s *Store) archiveDay(ctx context.Context, from, to int64) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM usage_turns WHERE started>=? AND started<?", from, to); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CompleteUsageTail attaches delayed steps only when they exactly close the
+// last reported total. Never create a second turn or change a counted total.
+func (s *Store) CompleteUsageTail(ctx context.Context, engine, session string, before, after usage.Cursor, steps []usage.Step) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id string
+	var outstanding int64
+	err = tx.QueryRowContext(ctx, `SELECT id,reported-COALESCE(step_total,0) FROM usage_turns t
+ JOIN usage_cursors c USING(engine,session)
+ WHERE engine=? AND session=? AND generation=? AND offset_bytes=? AND last_step=?
+ AND finished=updated AND reported IS NOT NULL AND (steps=0 OR step_total IS NOT NULL)
+ AND steps=(SELECT COUNT(*) FROM usage_steps WHERE turn_id=t.id)
+ ORDER BY seq DESC LIMIT 1`, engine, session, before.Generation, before.Offset, before.LastStep).Scan(&id, &outstanding)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if outstanding <= 0 {
+		return nil
+	}
+	for _, step := range steps {
+		if step.Total == nil {
+			return nil
+		}
+		outstanding -= *step.Total
+	}
+	if outstanding != 0 {
+		return nil
+	}
+	if err = insertSteps(ctx, tx, id, engine, session, before.Generation, steps); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE usage_turns SET steps=steps+?,step_total=reported,source='both',quality='matched' WHERE id=?`, len(steps), id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE usage_cursors SET offset_bytes=?,last_step=? WHERE engine=? AND session=?`, after.Offset, after.LastStep, engine, session); err != nil {
 		return err
 	}
 	return tx.Commit()

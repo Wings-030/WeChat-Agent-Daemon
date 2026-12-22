@@ -41,6 +41,16 @@ func (c Counts) KnownInput() *int64 {
 type Target struct {
 	Channel, Account, Chat, ChatType, Task string
 }
+
+// Background operations have no SessionSpec. Propagate only attribution,
+// never the chat text or the sender's authorization.
+type targetKey struct{}
+
+func WithTarget(ctx context.Context, t Target) context.Context {
+	return context.WithValue(ctx, targetKey{}, t)
+}
+func TargetFrom(ctx context.Context) Target { t, _ := ctx.Value(targetKey{}).(Target); return t }
+
 type Step struct {
 	Index int64
 	Model string

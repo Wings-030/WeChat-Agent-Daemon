@@ -653,6 +653,23 @@
                 </div>
                 <p class="hint" id="quota-policy">5 小时或周额度用完时暂停对应模型池，重置后自动复查并恢复。关闭后仍显示额度，但不拦截调用。</p>
                 <div class="row checkbox-inline">
+                  <input id="cfg-usage" type="checkbox" data-path="usage.enabled" data-default="true">
+                  <label for="cfg-usage">保存 Token 用量统计</label>
+                </div>
+                <div class="row checkbox-inline">
+                  <input id="cfg-usage-steps" type="checkbox" data-path="usage.step_details" data-default="true">
+                  <label for="cfg-usage-steps">从 agy 日志采集模型步骤</label>
+                </div>
+                <div class="row field">
+                  <label for="cfg-usage-days">调用明细保留天数</label>
+                  <input id="cfg-usage-days" type="number" min="1" max="3650" required data-path="usage.detail_retention_days" data-default="90">
+                </div>
+                <div class="row field">
+                  <label for="cfg-usage-step-days">步骤保留天数（不超过调用明细）</label>
+                  <input id="cfg-usage-step-days" type="number" min="1" max="3650" required data-path="usage.step_retention_days" data-default="30">
+                </div>
+                <p class="hint">缩短保留期会清理过期明细，每日汇总保留。</p>
+                <div class="row checkbox-inline">
                   <input id="cfg-tts-enabled" type="checkbox" data-path="peripherals.tts.enabled" data-default="false">
                   <label for="cfg-tts-enabled">使用语音回复</label>
                 </div>
