@@ -720,3 +720,24 @@ func TestParticipantRoles(t *testing.T) {
 		t.Fatal("stale admin")
 	}
 }
+
+type rejectedPatGateway struct{ fakeGateway }
+
+func (*rejectedPatGateway) NativeAction(context.Context, NativeRequest) (any, error) {
+	return SendResult{Status: "failed"}, &GatewayError{Code: "pat_reference_unavailable", Message: "private"}
+}
+
+func TestRejectedPatAllowsText(t *testing.T) {
+	gw := &rejectedPatGateway{}
+	s := NewServer(ServerOptions{Gateway: gw})
+	b := SessionBinding{Channel: "native", ChatID: "g@chatroom", SenderID: "member", Capabilities: DefaultP0Capabilities()}
+	var failed bool
+	b.Hooks.OnDelivery = func(err error) { failed = failed || err != nil }
+	r := s.executeToolCall(t.Context(), b, "wechat_pat", map[string]any{"user_id": "member"})
+	if !r.IsError || failed || !strings.Contains(r.Content[0].Text, "No eligible recent message") || strings.Contains(r.Content[0].Text, "private") {
+		t.Fatal(r, failed)
+	}
+	if r = s.executeToolCall(t.Context(), b, "wechat_send_text", map[string]any{"text": "hello"}); r.IsError || failed || len(gw.sentTexts) != 1 {
+		t.Fatal(r, failed)
+	}
+}

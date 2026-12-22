@@ -534,7 +534,7 @@ func (s *Server) executeToolCall(ctx context.Context, b SessionBinding, toolName
 			decision = "denied"
 		}
 		s.recordToolAudit(ctx, b, toolName, decision, errCode, time.Since(start))
-		return structuredToolError(errCode, prompt.ToolFailure)
+		return structuredToolError(errCode, prompt.FailureMessage(toolName, errCode))
 	}
 
 	reason := "ok"

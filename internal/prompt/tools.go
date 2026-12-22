@@ -11,6 +11,21 @@ const (
 	ToolUnknown      = "unknown tool %q"
 )
 
+func FailureMessage(tool, code string) string {
+	switch code {
+	case "pat_reference_unavailable":
+		return "Pat failed. No eligible recent message from this participant. Do not retry. You can reply in text."
+	case "send_unconfirmed":
+		return "Delivery unknown. Never repeat the send or claim success."
+	case "send_failed":
+		return "Delivery failed. Do not claim success."
+	}
+	if tool == "wechat_pat" {
+		return "Pat failed. You can still reply in text."
+	}
+	return ToolFailure
+}
+
 type ToolDescription struct {
 	Description string            `json:"description"`
 	Parameters  map[string]string `json:"parameters,omitempty"`
@@ -138,7 +153,7 @@ var tools = map[string]ToolDescription{
 	"wechat_send_video": {Description: "Send a local video.", Parameters: map[string]string{
 		"path": "Video path",
 	}},
-	"wechat_send_voice": {Description: "Speak here, with text fallback. Never repeat or retry uncertain sends.", Parameters: map[string]string{
+	"wechat_send_voice": {Description: "Send voice with text fallback. Never repeat or retry uncertain sends.", Parameters: map[string]string{
 		"text": "Short plain spoken reply.",
 	}},
 }
