@@ -51,7 +51,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 #### `internal/channel/native/` — Agent WeChat integration
 
-- `adapter.go` owns connection lifecycle, provider requests and message transfer. `events.go` owns catch-up, SSE, event conversion, cursor recovery and acknowledgements. `login.go` manages account discovery, selection, QR login and account operation polling.
+- `adapter.go` owns connection lifecycle, provider requests and send confirmation. `media.go` handles deferred attachments, media transfers and upload cleanup. `events.go` owns catch-up, SSE, event conversion, cursor recovery and acknowledgements. `login.go` manages account discovery, selection, QR login and account operation polling.
 - `management.go` validates and executes management operations and polls results. `read.go` handles directory lookups, shared message decoding and chat and message queries. `forward.go` prepares forwarded messages.
 - `reply.go` validates group membership and source messages and resolves quote or mention fields. `tools.go` implements Native actions, sticker preparation and album sends.
 - `saved.go` syncs and downloads saved stickers. `frequency.go` observes sticker usage and refreshes the collection. `sticker_source.go` verifies the selected source before sending.
