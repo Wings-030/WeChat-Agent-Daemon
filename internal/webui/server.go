@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -18,9 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"wechat-agent-daemon/internal/prompt"
-
-	"gopkg.in/yaml.v3"
 
 	"wechat-agent-daemon/internal/backup"
 	"wechat-agent-daemon/internal/channel"
@@ -31,6 +28,7 @@ import (
 	"wechat-agent-daemon/internal/memory"
 	"wechat-agent-daemon/internal/ops"
 	"wechat-agent-daemon/internal/pipeline"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 	"wechat-agent-daemon/web"
@@ -57,10 +55,6 @@ type Options struct {
 	NativeAdapter  func() *native.Adapter
 	WeixinOCGetter func() *weixinoc.Adapter
 	Logger         *slog.Logger
-}
-
-type adminSession struct {
-	expiresAt time.Time
 }
 
 // Server hosts the embedded P0 Chinese WebUI and authenticated admin REST API.
@@ -269,107 +263,6 @@ type statusWriter struct {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (w *statusWriter) WriteHeader(code int)        { w.status = code; w.ResponseWriter.WriteHeader(code) }
-
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if !s.loginLimiter.Allow("login:"+host, 10, time.Minute, time.Now()) {
-		writeJSONError(w, http.StatusTooManyRequests, "登录尝试过于频繁，请 1 分钟后再试")
-		return
-	}
-
-	var req struct{ Username, Password string }
-	if s.cfgMgr == nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
-		writeJSONError(w, 400, "无效的登录请求")
-		return
-	}
-	cfg := s.cfgMgr.Get().WebUI
-	if req.Username != cfg.AdminUsername || !matchesPassword(cfg.AdminPasswordHash, req.Password) {
-		writeJSONError(w, 401, "账号或密码错误")
-		return
-	}
-
-	sid := randomHex(32)
-	s.sessMu.Lock()
-	if current := s.cfgMgr.Get().WebUI; current.AdminUsername != cfg.AdminUsername || current.AdminPasswordHash != cfg.AdminPasswordHash {
-		s.sessMu.Unlock()
-		writeJSONError(w, 401, "账号已变更，请重新登录")
-		return
-	}
-	s.sessions[sid] = adminSession{expiresAt: time.Now().UTC().Add(sessionTTL)}
-	s.sessMu.Unlock()
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    sid,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(sessionTTL.Seconds()),
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
-}
-
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-		s.sessMu.Lock()
-		delete(s.sessions, c.Value)
-		s.sessMu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   -1,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
-}
-
-func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true})
-}
-
-func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.isAuthenticated(r) {
-			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next(w, r)
-	}
-}
-
-func (s *Server) isAuthenticated(r *http.Request) bool {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
-		return false
-	}
-	now := time.Now().UTC()
-	s.sessMu.Lock()
-	defer s.sessMu.Unlock()
-	sess, ok := s.sessions[c.Value]
-	if !ok {
-		return false
-	}
-	if now.After(sess.expiresAt) {
-		delete(s.sessions, c.Value)
-		return false
-	}
-	return true
-}
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -630,54 +523,6 @@ func (s *Server) handleProactiveSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) handleNativeConnect(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	na := s.getNativeAdapter()
-	if na == nil {
-		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
-		return
-	}
-	if err := na.Connect(r.Context()); err != nil {
-		writeDynamicError(w, http.StatusBadGateway, "微信连接失败", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleNativeQRPoll(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	na := s.loginClient(w, r)
-	if na == nil {
-		return
-	}
-	opID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/channels/native/qr/"))
-	if opID == "" || opID == "." || opID == ".." || strings.ContainsAny(opID, "/\\") {
-		writeJSONError(w, http.StatusBadRequest, "missing operation id")
-		return
-	}
-	st, err := na.PollAccountOperation(r.Context(), opID)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "无法查询登录进度，请检查 Agent WeChat 服务")
-		return
-	}
-	resp := map[string]any{"status": st}
-	if st == "awaiting_scan" {
-		pngBytes, qrErr := na.GetLoginQR(r.Context(), opID)
-		if qrErr != nil || len(pngBytes) == 0 {
-			writeJSONError(w, 502, "未获取到登录二维码，请重新尝试")
-			return
-		}
-		resp["qrPngBase64"] = base64.StdEncoding.EncodeToString(pngBytes)
-	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
 func (s *Server) handleWeixinOCQRStart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -766,13 +611,6 @@ func (s *Server) handleWeixinOCToggle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": req.Enabled})
-}
-
-func (s *Server) getNativeAdapter() *native.Adapter {
-	if s.nativeFn == nil {
-		return nil
-	}
-	return s.nativeFn()
 }
 
 func (s *Server) getWeixinOCAdapter() *weixinoc.Adapter {

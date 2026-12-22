@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -138,4 +139,59 @@ func (s *Server) loginClient(w http.ResponseWriter, r *http.Request) *native.Ada
 	}
 	c.AccountID = id
 	return native.New(native.Options{Config: c})
+}
+
+func (s *Server) handleNativeConnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	na := s.getNativeAdapter()
+	if na == nil {
+		writeJSONError(w, http.StatusBadRequest, "agent-wechat-native 渠道未启用")
+		return
+	}
+	if err := na.Connect(r.Context()); err != nil {
+		writeDynamicError(w, http.StatusBadGateway, "微信连接失败", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleNativeQRPoll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	na := s.loginClient(w, r)
+	if na == nil {
+		return
+	}
+	opID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/channels/native/qr/"))
+	if opID == "" || opID == "." || opID == ".." || strings.ContainsAny(opID, "/\\") {
+		writeJSONError(w, http.StatusBadRequest, "missing operation id")
+		return
+	}
+	st, err := na.PollAccountOperation(r.Context(), opID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, "无法查询登录进度，请检查 Agent WeChat 服务")
+		return
+	}
+	resp := map[string]any{"status": st}
+	if st == "awaiting_scan" {
+		pngBytes, qrErr := na.GetLoginQR(r.Context(), opID)
+		if qrErr != nil || len(pngBytes) == 0 {
+			writeJSONError(w, 502, "未获取到登录二维码，请重新尝试")
+			return
+		}
+		resp["qrPngBase64"] = base64.StdEncoding.EncodeToString(pngBytes)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getNativeAdapter() *native.Adapter {
+	if s.nativeFn == nil {
+		return nil
+	}
+	return s.nativeFn()
 }
