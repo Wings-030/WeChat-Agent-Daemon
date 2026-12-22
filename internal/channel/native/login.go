@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
+
+	"wechat-agent-daemon/internal/channel"
 )
 
 // AccountStatus exposes only the fields needed by the console.
@@ -93,4 +98,60 @@ func (op loginOperation) state() string {
 		return op.State
 	}
 	return op.Status
+}
+
+// StartQRLogin initiates an interactive QR login operation for WebUI.
+func (a *Adapter) StartQRLogin(ctx context.Context, forceQR bool) (channel.QRLoginSession, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/auth/login", url.PathEscape(a.cfg.AccountID))
+	body := map[string]any{
+		"allowQr":        true,
+		"forceQr":        forceQR,
+		"timeoutSeconds": 180,
+	}
+	raw, err := a.doJSON(ctx, http.MethodPost, path, body, newIdempotencyKey("login"))
+	if err != nil {
+		return channel.QRLoginSession{}, err
+	}
+	var op loginOperation
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return channel.QRLoginSession{}, fmt.Errorf("native: decode login op: %w", err)
+	}
+	return channel.QRLoginSession{
+		OperationID: op.ID,
+		Status:      op.state(),
+	}, nil
+}
+
+// PollAccountOperation polls GET /v1/accounts/{a}/account-operations/{id}.
+func (a *Adapter) PollAccountOperation(ctx context.Context, opID string) (string, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/account-operations/%s",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(opID))
+	raw, err := a.doJSON(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return "", err
+	}
+	var op loginOperation
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return "", fmt.Errorf("native: decode op status: %w", err)
+	}
+	return op.state(), nil
+}
+
+// GetLoginQR fetches the PNG QR code for an awaiting_scan operation.
+func (a *Adapter) GetLoginQR(ctx context.Context, opID string) ([]byte, error) {
+	path := fmt.Sprintf("/v1/accounts/%s/account-operations/%s/qr",
+		url.PathEscape(a.cfg.AccountID), url.PathEscape(opID))
+	req, err := a.newAuthedRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("native: fetch qr: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseNativeError(resp.StatusCode, resp.Body)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 }
