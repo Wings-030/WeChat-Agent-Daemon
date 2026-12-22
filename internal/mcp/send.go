@@ -47,6 +47,10 @@ func (b SessionBinding) checkDelivery(chat, kind, body string, res SendResult, e
 	if err == nil && res.Status != "skipped" && b.Hooks.OnSent != nil {
 		b.Hooks.OnSent(chat, kind, body, res)
 	}
+	// A pat is optional. Report its error to the caller without cancelling independent text.
+	if kind == "pat" && err != nil {
+		return err
+	}
 	if chat == b.ChatID && b.Hooks.OnDelivery != nil && res.Status != "skipped" {
 		b.Hooks.OnDelivery(err)
 	}
