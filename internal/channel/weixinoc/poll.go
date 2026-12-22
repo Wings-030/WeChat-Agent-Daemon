@@ -99,23 +99,7 @@ func (a *Adapter) pollLoop(ctx context.Context, handler channel.EventHandler, do
 			continue
 		}
 
-		events := make([]channel.InboundEvent, 0, len(resp.Msgs))
-		tokens := make(map[string]string)
-		for i, msg := range resp.Msgs {
-			if msg.FromUserID != "" && msg.ContextToken != "" {
-				tokens[msg.FromUserID] = msg.ContextToken
-			}
-			if msg.MsgID == "" && msg.ClientID == "" {
-				// Stable across retries of a page, even when two entries are identical.
-				data, _ := json.Marshal(msg)
-				msg.MsgID = fmt.Sprintf("oc-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", syncBuf, i, data))))
-			}
-			events = append(events, a.convertMessage(ctx, msg))
-		}
-		cur := store.ChannelCursor{Channel: channelName, AccountID: a.accountKey(), SyncBuf: resp.GetUpdatesBuf}
-		if cur.SyncBuf == syncBuf {
-			cur.SyncBuf = ""
-		}
+		events, tokens, cur := a.convertPage(ctx, syncBuf, resp.GetUpdatesBuf, resp.Msgs)
 		if len(events) > 0 || cur.SyncBuf != "" {
 			if err := channel.Receive(ctx, a.store, cur, events, tokens, 24*time.Hour, handler); err != nil {
 				a.logger.Error("weixinoc delivery failed", "error", err)
@@ -222,4 +206,25 @@ func minDuration(a, b time.Duration) time.Duration {
 		return a
 	}
 	return b
+}
+
+func (a *Adapter) convertPage(ctx context.Context, syncBuf, next string, msgs []ocMessage) ([]channel.InboundEvent, map[string]string, store.ChannelCursor) {
+	events := make([]channel.InboundEvent, 0, len(msgs))
+	tokens := make(map[string]string)
+	for i, msg := range msgs {
+		if msg.FromUserID != "" && msg.ContextToken != "" {
+			tokens[msg.FromUserID] = msg.ContextToken
+		}
+		if msg.MsgID == "" && msg.ClientID == "" {
+			// Stable across retries of a page, even when two entries are identical.
+			data, _ := json.Marshal(msg)
+			msg.MsgID = fmt.Sprintf("oc-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", syncBuf, i, data))))
+		}
+		events = append(events, a.convertMessage(ctx, msg))
+	}
+	cur := store.ChannelCursor{Channel: channelName, AccountID: a.accountKey(), SyncBuf: next}
+	if cur.SyncBuf == syncBuf {
+		cur.SyncBuf = ""
+	}
+	return events, tokens, cur
 }

@@ -267,3 +267,26 @@ func TestOCRejectsAmbiguousResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestPollPageReplayIdentity(t *testing.T) {
+	a := New(Options{Config: config.WeixinOCChannelConfig{BotID: "bot"}, DeferMedia: true})
+	msg := ocMessage{FromUserID: "peer", ContextToken: "token"}
+	page := []ocMessage{msg, msg, {FromUserID: "peer", ContextToken: "next", ClientID: "client"}}
+	first, tokens, cur := a.convertPage(t.Context(), "old", "new", page)
+	again, _, same := a.convertPage(t.Context(), "old", "old", page)
+	if len(first) != 3 || len(again) != 3 || first[0].MessageID == first[1].MessageID || first[2].MessageID != "client" {
+		t.Fatal(first, again)
+	}
+	for i, ev := range first {
+		if ev.MessageID == "" || ev.MessageID != again[i].MessageID {
+			t.Fatal("unstable replay", i)
+		}
+	}
+	if cur.SyncBuf != "new" || cur.AccountID != "bot" || same.SyncBuf != "" || tokens["peer"] != "next" {
+		t.Fatal(cur, same, tokens)
+	}
+	_, _, empty := a.convertPage(t.Context(), "old", "new", nil)
+	if empty != cur {
+		t.Fatal(empty)
+	}
+}
