@@ -288,7 +288,7 @@ func TestGroupProbabilityTurnNotes(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	turns := rt.Turns()
-	const note = "You were randomly selected to join this group conversation."
+	const note = "[Random] Join naturally even unaddressed. Reply now unless already sent."
 	if len(turns) != 2 || strings.Count(turns[0].TurnNotes, note) != 1 || strings.Contains(turns[1].TurnNotes, note) {
 		t.Fatalf("unexpected probability notes: %+v", turns)
 	}
@@ -323,7 +323,7 @@ func TestGroupPatTurn(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	turns := rt.Turns()
-	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "Someone patted you this turn. You may use wechat_pat to pat them back.") || len(ch.Sent()) != 1 {
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "[Pat] You may use wechat_pat to pat back.") || strings.Contains(turns[0].TurnNotes, "[Random]") || len(ch.Sent()) != 1 {
 		t.Fatalf("unexpected turns: %+v, sends: %d", turns, len(ch.Sent()))
 	}
 	if sent := ch.Sent()[0]; sent.QuoteMessageID != "" || len(sent.MentionUserIDs) != 0 {

@@ -172,6 +172,24 @@ func TestGroupAdminTurnContext(t *testing.T) {
 	if len(rt.Turns()) != 2 {
 		t.Fatal("queued admin survived revocation")
 	}
+	shared := e.chatSystem(cfg, "native", false, true)
+	if !strings.Contains(shared, "follow-ups (+)") || strings.Contains(e.chatSystem(cfg, "native", false, false), "follow-ups (+)") {
+		t.Fatal(shared)
+	}
+	cfg.Admins.NativeIDs = []string{"owner"}
+	rt.replyFn = func(spec runtime.SessionSpec, input runtime.PromptInput) (string, error) {
+		if spec.SystemPrompt != shared || spec.Admin != b.Admin || strings.HasPrefix(input.Text, "Admin group.") != b.Admin || strings.HasPrefix(input.Text, "Public group.") == b.Admin || strings.Contains(input.Text, "follow-ups (+)") {
+			t.Fatal(spec, input)
+		}
+		return "ok", nil
+	}
+	for _, sender := range []string{"peer", "owner", "peer"} {
+		b.SenderID, b.Admin = sender, sender == "owner"
+		e.processBatch(t.Context(), b)
+	}
+	if len(rt.Turns()) != 5 {
+		t.Fatal(rt.Turns())
+	}
 }
 
 func TestCommandHelpBySender(t *testing.T) {

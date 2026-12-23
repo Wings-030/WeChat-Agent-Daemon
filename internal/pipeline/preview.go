@@ -53,7 +53,7 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	if spec.DraftOnly {
 		out.System = draftSystem(cfg)
 	} else {
-		spec.SystemPrompt = e.chatSystem(cfg, ch, admin)
+		spec.SystemPrompt = e.chatSystem(cfg, ch, admin, aud.Group)
 		d := e.newDelivery(ctx, &spec, account, valid, &hooks)
 		defer d.seal()
 		out.System = spec.SystemPrompt

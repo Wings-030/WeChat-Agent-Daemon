@@ -105,12 +105,18 @@ func attachHistory(in *runtime.PromptInput, b DebouncedBatch, lines []string, lo
 	in.Text, _ = in.HistoryAfter(0)
 }
 
-func (e *Engine) chatSystem(cfg *config.Config, ch string, admin bool) string {
-	if e.channels == nil {
-		return prompt.System(prompt.Join(cfg.Persona.SystemPrompt, cfg.Prompts.Style), admin, false, false)
+func (e *Engine) chatSystem(cfg *config.Config, ch string, admin, group bool) string {
+	var voice, media bool
+	if e.channels != nil {
+		caps := e.channels.Capabilities(ch)
+		voice = caps.SendVoice && caps.SendText && cfg.Peripherals.TTS.Enabled
+		media = caps.SendImage || caps.SendFile
 	}
-	caps := e.channels.Capabilities(ch)
-	return prompt.System(prompt.Join(cfg.Persona.SystemPrompt, cfg.Prompts.Style), admin, caps.SendVoice && caps.SendText && cfg.Peripherals.TTS.Enabled, caps.SendImage || caps.SendFile)
+	system := prompt.System(prompt.Join(cfg.Persona.SystemPrompt, cfg.Prompts.Style), admin, voice, media)
+	if group {
+		system = prompt.Join(system, prompt.Text("group"))
+	}
+	return system
 }
 
 func draftSystem(cfg *config.Config) string {

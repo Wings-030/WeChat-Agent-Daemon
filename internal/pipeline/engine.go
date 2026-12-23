@@ -274,7 +274,7 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		Audience:        &aud,
 		ChatID:          batch.ChatID,
 		ModelID:         model,
-		SystemPrompt:    e.chatSystem(cfg, batch.Channel, batch.Admin && !batch.IsGroup),
+		SystemPrompt:    e.chatSystem(cfg, batch.Channel, batch.Admin && !batch.IsGroup, aud.Group),
 		MediaSandboxDir: sandboxDir,
 	}
 	mode, patTurn := groupReplyMode(cfg.Access, *batch)

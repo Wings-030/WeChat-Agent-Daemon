@@ -247,7 +247,7 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 		Audience:        &aud,
 		ChatID:          chatID,
 		ModelID:         model,
-		SystemPrompt:    e.chatSystem(cfg, chName, executionAdmin),
+		SystemPrompt:    e.chatSystem(cfg, chName, executionAdmin, aud.Group),
 		MediaSandboxDir: sandboxDir,
 	}
 	spec.TraceID = trace
