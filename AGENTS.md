@@ -24,12 +24,12 @@ wxagd is a modular monolith. One pure Go daemon runs the message pipeline, sched
 
 | Location | Responsibility |
 | --- | --- |
-| `AGENTS.md`, `README.md`, `README.zh-CN.md` | Development guide and paired user guides. Keep both READMEs synchronized for workflow changes. |
+| `AGENTS.md`, `README.md`, `README.zh-CN.md`, `LICENSE` | Development guide, paired user guides and AGPL-3.0 license. Keep both READMEs synchronized for workflow changes. |
 | `go.mod`, `go.sum`, `.gitignore` | Go module requirements, dependency checksums and local artifact exclusions. Reuse existing dependencies first. |
 | `cmd/` | Executable entry points. The daemon and its isolated preview share `cmd/wxagd/`. |
 | `internal/` | Private Go packages organized by responsibility. Use the package map below to find the implementation. |
 | `configs/` | [config.example.yaml](configs/config.example.yaml) documents settings and example values. Keep live configuration and credentials out of Git. |
-| `docs/` | [contracts.md](docs/contracts.md) covers protocols. [memory-architecture.md](docs/memory-architecture.md) defines identity and visibility. [deployment.md](docs/deployment.md) and [deployment.zh-CN.md](docs/deployment.zh-CN.md) cover manual installation, backup and rollback. |
+| `docs/` | [contracts.md](docs/contracts.md) covers protocols. [memory-architecture.md](docs/memory-architecture.md) defines identity and visibility. [deployment.md](docs/deployment.md) and [deployment.zh-CN.md](docs/deployment.zh-CN.md) cover manual installation, backup and rollback. `previews/` stores console screenshots embedded in the READMEs. |
 | `install.sh`, `update.sh`, `uninstall.sh` | User entry points for managed installations. Shared lifecycle logic lives in `scripts/deploy.sh`. |
 | `scripts/` | `build-linux.ps1` builds Linux binaries. `deploy.sh` manages releases. `restore.sh` stops the service and invokes offline restore. `test-webui.py` runs browser regression against its own preview. |
 | `scripts/` service files | `wxagd.service` is the user unit. `operations.conf` and `journald@wxagd.conf` configure system service operations and journal retention. Check the installation type before changing paths. |
