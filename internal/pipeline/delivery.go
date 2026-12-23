@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	prompts "wechat-agent-daemon/internal/prompt"
 
@@ -33,6 +34,8 @@ type delivery struct {
 	group                 mcp.TextSender
 	closed, wrote         bool
 	replayFinal           bool
+	scheduled             bool
+	sentElsewhere         atomic.Bool
 	failed                error
 	stickers              []mcp.SendStickerRequest
 	modes                 map[string]string
@@ -41,7 +44,7 @@ type delivery struct {
 }
 
 func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, account string, valid func() bool, hooks *mcp.TurnHooks) *delivery {
-	d := &delivery{e: e, account: account, chat: spec.ChatID, sender: spec.SenderID, valid: valid, group: hooks.Text, replayFinal: spec.Ephemeral}
+	d := &delivery{e: e, account: account, chat: spec.ChatID, sender: spec.SenderID, valid: valid, group: hooks.Text, replayFinal: spec.Ephemeral, scheduled: spec.Purpose == "scheduled"}
 	if e.channels != nil {
 		d.ch, _ = e.channels.Get(spec.Channel)
 	}
@@ -107,6 +110,11 @@ func (e *Engine) rememberOutgoing(account, ch, chat, id, kind, body string) {
 func (d *delivery) rememberReplayable(chat, kind, body string, res mcp.SendResult) {
 	if d.ch == nil {
 		return
+	}
+	if d.scheduled && chat != d.chat {
+		// A confirmed task send counts even when the scheduling chat stays silent.
+		// MCP media callbacks can run outside d.mu. Keep d.wrote chat-local.
+		d.sentElsewhere.Store(true)
 	}
 	// A nonempty ID lets the recipient's chat cursor pick up sends outside
 	// its own model response, even when the channel returns no message ID.
@@ -277,7 +285,7 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 	}
 	if out.Skipped && !out.Empty {
 		d.stickers = nil
-		out.Skipped = !d.wrote
+		out.Skipped = !d.wrote && !d.sentElsewhere.Load()
 		return out, nil
 	}
 	if !d.valid() || ctx.Err() != nil || d.ch == nil {
@@ -323,6 +331,6 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 			return out, err
 		}
 	}
-	out.Skipped = !d.wrote
+	out.Skipped = !d.wrote && !d.sentElsewhere.Load()
 	return out, nil
 }

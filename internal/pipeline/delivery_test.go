@@ -194,17 +194,24 @@ func TestToolDeliveryWithSkip(t *testing.T) {
 		skip, fail bool
 	}{
 		{"text", false, false}, {"media", false, false}, {"silent", true, false}, {"unknown", false, true}, {"other", true, false},
+		{"scheduled-text", false, false}, {"scheduled-image", false, false}, {"scheduled-silent", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ch := &stubChannel{name: "native"}
 			e := Engine{channels: channel.NewRegistry()}
 			e.channels.Register(ch)
 			h := mcp.TurnHooks{}
-			d := e.newDelivery(t.Context(), &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "bot", func() bool { return true }, &h)
+			purpose := "chat"
+			if strings.HasPrefix(tc.name, "scheduled-") {
+				purpose = "scheduled"
+			}
+			d := e.newDelivery(t.Context(), &runtime.SessionSpec{Purpose: purpose, TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "chat"}, "bot", func() bool { return true }, &h)
 			switch tc.name {
-			case "text", "other":
+			case "scheduled-image":
+				h.OnSent("other", "image", "", mcp.SendResult{Status: "sent"})
+			case "text", "other", "scheduled-text":
 				target := "chat"
-				if tc.name == "other" {
+				if tc.name != "text" {
 					target = "other"
 				}
 				if _, err := h.SendText(t.Context(), mcp.SendTextRequest{ChatID: target, Text: "done"}); err != nil {
@@ -217,6 +224,9 @@ func TestToolDeliveryWithSkip(t *testing.T) {
 				h.OnDelivery(nil)
 			}
 			out, err := d.finish(t.Context(), runtime.TurnResult{Text: "[SKIP]"}, config.PipelineConfig{}, false)
+			if purpose == "scheduled" && d.wrote {
+				t.Fatal("cross-chat delivery marked the scheduling chat as answered")
+			}
 			if (err != nil) != tc.fail || err == nil && out.Skipped != tc.skip || len(out.Bubbles) > 0 {
 				t.Fatal(out, err)
 			}
