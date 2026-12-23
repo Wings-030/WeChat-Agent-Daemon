@@ -30,7 +30,16 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		if q.Message == "all" {
 			err = s.queueAllAnalysis(r.Context(), q.Account)
 		} else {
-			err = s.store.QueueAnalysis(r.Context(), q.Account, q.Message, q.ID)
+			kind := q.Message
+			if q.ID != "" {
+				switch kind {
+				case "describe":
+					kind = "refresh"
+				case "embed":
+					kind = "reembed"
+				}
+			}
+			err = s.store.QueueAnalysis(r.Context(), q.Account, kind, q.ID)
 		}
 	case "sticker_settings", "save_sticker_settings":
 		var p store.StickerSettings

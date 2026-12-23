@@ -17,6 +17,7 @@ import (
 	"wechat-agent-daemon/internal/logging"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/sticker"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -75,11 +76,35 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 				if e.cfgFn != nil {
 					d.turnNotes = e.cfgFn().Prompts.Sticker
 				}
-				d.turnNotes = prompts.Join(d.turnNotes, fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit))
+				var available []string
+				if p.Mode == "category" {
+					items, _ := e.store.Saved(ctx, account)
+					recent, cooling, err := e.store.RecentStickers(ctx, account, d.chat, p)
+					if err == nil && !cooling {
+						available = availableCategories(items, p, recent)
+					}
+				}
+				d.turnNotes = prompts.Join(d.turnNotes, fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit), prompts.StickerGuidance(p.Mode, p.Tendency, available))
 			}
 		}
 	}
 	return d
+}
+
+func availableCategories(items []store.Sticker, p store.StickerPolicy, recent map[string]bool) []string {
+	counts := map[string]int{}
+	for _, x := range items {
+		if allowedSticker(x, p) && !recent[x.ID] {
+			counts[x.Category]++
+		}
+	}
+	var out []string
+	for _, label := range sticker.Categories() {
+		if n := counts[label]; n > 0 {
+			out = append(out, fmt.Sprintf("%s (%d)", label, n))
+		}
+	}
+	return out
 }
 
 // Keep credential protection independent of the sender's tool permissions.

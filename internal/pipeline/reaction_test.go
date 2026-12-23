@@ -37,3 +37,11 @@ func TestStickerSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestAvailableCategories(t *testing.T) {
+	cats := []string{"开心", "日常"}
+	got := availableCategories([]store.Sticker{{ID: "1", Category: "开心"}, {ID: "2", Category: "日常", Disabled: true}, {ID: "3", Category: "日常"}, {Category: "其他"}}, store.StickerPolicy{Categories: &cats}, map[string]bool{"3": true})
+	if len(got) != 1 || got[0] != "开心 (1)" {
+		t.Fatal(got)
+	}
+}

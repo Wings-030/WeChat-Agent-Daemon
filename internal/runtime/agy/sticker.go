@@ -9,6 +9,7 @@ import (
 	"strings"
 	prompts "wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
+	"wechat-agent-daemon/internal/sticker"
 	"wechat-agent-daemon/internal/store"
 	"wechat-agent-daemon/internal/usage"
 )
@@ -34,7 +35,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	}
 	defer client.Close()
 	call.stage = "session_new"
-	sid, e := client.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.StickerAnalysis, prompts.StickerAnalysis()))
+	sid, e := client.SessionNew(ctx, cwd, nil, prompts.Join(cfg.Prompts.StickerAnalysis, prompts.StickerAnalysis(sticker.Categories())))
 	if e != nil {
 		return item, e
 	}
@@ -56,7 +57,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return store.Sticker{}, errQuotaPaused
 	}
 	call.stage = "prompt"
-	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.StickerAnalysis(), images, nil, func(u SessionUpdate) {
+	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.StickerAnalysis(sticker.Categories()), images, nil, func(u SessionUpdate) {
 		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
@@ -99,5 +100,5 @@ func parseSticker(text string) (store.Sticker, error) {
 		}
 		tags = strings.Join(list, ", ")
 	}
-	return store.Sticker{Description: wire.Description, Text: wire.Text, Category: wire.Category, Emotion: wire.Emotion, Scene: wire.Scene, Tags: tags}, nil
+	return store.Sticker{Description: wire.Description, Text: wire.Text, Category: sticker.Category(wire.Category), Emotion: wire.Emotion, Scene: wire.Scene, Tags: tags}, nil
 }

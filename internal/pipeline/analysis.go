@@ -115,9 +115,6 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 			}
 			return true, true, ""
 		}
-		if item.Description != "" {
-			return true, true, ""
-		}
 		describerRuntime, isDescriber := e.rt.(describer)
 		if !isDescriber {
 			return true, false, "engine does not support sticker description"

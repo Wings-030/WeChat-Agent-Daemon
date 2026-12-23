@@ -6,15 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
+	"wechat-agent-daemon/internal/sticker"
 )
 
-type Sticker struct {
-	ID, Caption, Category, Description, Tags, Emotion, Text, Scene string
-	Disabled, Excluded, Removed                                    bool
-	Weight                                                         int
-}
+type Sticker = sticker.Item
 
 type StickerPolicy struct {
 	Enabled                 *bool
@@ -49,6 +45,11 @@ func (s *Store) StickerPolicy(ctx context.Context, account, chat string) (Sticke
 			if json.Unmarshal([]byte(raw), &p) != nil || !p.Valid() {
 				return effective, local, errors.New("invalid sticker policy")
 			}
+			if p.Categories != nil {
+				for i, category := range *p.Categories {
+					(*p.Categories)[i] = sticker.Category(category)
+				}
+			}
 			if id == chat {
 				local = p
 			}
@@ -82,6 +83,13 @@ func (s *Store) StickerPolicy(ctx context.Context, account, chat string) (Sticke
 }
 
 func (s *Store) SaveStickerPolicy(ctx context.Context, account, chat string, p StickerPolicy) error {
+	if p.Categories != nil {
+		for _, category := range *p.Categories {
+			if category != sticker.Category(category) {
+				return errors.New("invalid sticker category")
+			}
+		}
+	}
 	if !p.Valid() {
 		return errors.New("invalid sticker policy")
 	}
@@ -207,6 +215,9 @@ func (s *Store) Saved(ctx context.Context, account string) ([]Sticker, error) {
 		if err = json.Unmarshal([]byte(raw), &item); err != nil {
 			return nil, err
 		}
+		if item.Category != "" {
+			item.Category = sticker.Category(item.Category)
+		}
 		item.ID, item.Caption, item.Removed = id, caption, removed
 		list = append(list, item)
 	}
@@ -220,6 +231,24 @@ func (s *Store) Annotate(ctx context.Context, account string, items []Sticker) e
 	}
 	defer tx.Rollback()
 	for _, item := range items {
+		var prior string
+		if e := tx.QueryRowContext(ctx, "SELECT annotation FROM saved_stickers WHERE account=? AND id=?", account, item.ID).Scan(&prior); e != nil {
+			return e
+		}
+		var old Sticker
+		if e := json.Unmarshal([]byte(prior), &old); e != nil {
+			return e
+		}
+		if item.Category != "" && item.Category != sticker.Category(item.Category) && item.Category != old.Category {
+			return errors.New("invalid sticker category")
+		}
+		if item.Category != "" {
+			item.Category = sticker.Category(item.Category)
+		}
+		if old.Category != "" {
+			old.Category = sticker.Category(old.Category)
+		}
+		item.TrackEdits(old)
 		raw, _ := json.Marshal(item)
 		if item.Weight < 1 || item.Weight > 100 || len(raw) > 8192 {
 			return errors.New("invalid sticker annotation")
@@ -267,10 +296,6 @@ func (s *Store) RecordSticker(ctx context.Context, account, chat, id string) err
 	return e
 }
 
-func (item Sticker) Keywords() string {
-	return strings.Join([]string{item.Category, item.Caption, item.Description, item.Emotion, item.Text, item.Scene, item.Tags}, " ")
-}
-
 // SavedSticker is called after Native verifies membership. A previously unseen
 // sticker has default settings until the first full sync.
 func (s *Store) SavedSticker(ctx context.Context, account, id string) (Sticker, error) {
@@ -285,6 +310,9 @@ func (s *Store) SavedSticker(ctx context.Context, account, id string) (Sticker, 
 		return item, err
 	}
 	err = json.Unmarshal([]byte(raw), &item)
+	if item.Category != "" {
+		item.Category = sticker.Category(item.Category)
+	}
 	item.ID, item.Removed = id, removed
 	return item, err
 }

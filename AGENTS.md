@@ -107,6 +107,10 @@ Each heading names a directory. File names are relative to that directory. Look 
 
 - `usage.go` owns nullable token counters, turns, steps, collection checkpoints, the bounded asynchronous recorder and storage contracts. Keep provider parsing in its runtime adapter.
 
+#### `internal/sticker/` — saved reaction vocabulary
+
+- `item.go` defines sticker metadata, fixed categories and manual field ownership. Storage and model execution stay outside this package.
+
 #### `internal/store/` — operational SQLite database
 
 - `usage.go` stores usage turns, steps and collection cursors transactionally, queries statistics and rolls expired turns into daily aggregates.

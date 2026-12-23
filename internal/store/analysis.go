@@ -15,8 +15,28 @@ type AnalysisJob struct {
 
 func (s *Store) QueueAnalysis(ctx context.Context, a, kind, id string) error {
 	if kind == "retry" {
-		_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state='waiting' WHERE account=? AND state='failed' AND id IN (SELECT id FROM saved_stickers WHERE account=sticker_jobs.account AND removed=0)", a)
+		_, e := s.db.ExecContext(ctx, "UPDATE sticker_jobs SET state='waiting',reason='' WHERE account=? AND state='failed' AND id IN (SELECT id FROM saved_stickers WHERE account=sticker_jobs.account AND removed=0)", a)
 		return e
+	}
+	// Explicit refresh is separate from filling gaps. Never replace an
+	// in-flight job or reset failures on a passive collection sync.
+	if kind == "refresh" || (id != "" && kind == "reembed") {
+		if kind == "refresh" {
+			kind = "describe"
+		} else {
+			kind = "embed"
+		}
+		res, err := s.db.ExecContext(ctx, `INSERT INTO sticker_jobs(account,id,kind,state)
+          SELECT account,id,?,'waiting' FROM saved_stickers WHERE account=? AND removed=0 AND (id=? OR ?='')
+          AND (?='describe' OR COALESCE(json_extract(annotation,'$.Description'),'')!='')
+          ON CONFLICT(account,id,kind) DO UPDATE SET state='waiting',reason='' WHERE sticker_jobs.state!='waiting'`, kind, a, id, id, kind)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 && id != "" {
+			return ErrNotFound
+		}
+		return nil
 	}
 	if kind != "describe" && kind != "embed" {
 		return ErrNotFound
@@ -78,11 +98,7 @@ func (s *Store) MergeDescription(ctx context.Context, a, id string, found Sticke
 	if e = json.Unmarshal([]byte(raw), &item); e != nil {
 		return e
 	}
-	for dst, v := range map[*string]string{&item.Description: found.Description, &item.Category: found.Category, &item.Text: found.Text, &item.Emotion: found.Emotion, &item.Scene: found.Scene, &item.Tags: found.Tags} {
-		if *dst == "" {
-			*dst = v
-		}
-	}
+	item.ApplyAnalysis(found)
 	data, _ := json.Marshal(item)
 	if _, e = tx.ExecContext(ctx, "UPDATE saved_stickers SET annotation=? WHERE account=? AND id=?", string(data), a, id); e != nil {
 		return e

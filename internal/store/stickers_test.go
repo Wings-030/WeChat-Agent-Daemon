@@ -96,3 +96,45 @@ func TestAutoAnalyzeOnlyNewSaved(t *testing.T) {
 		t.Fatal(jobs)
 	}
 }
+
+func TestStickerRefreshKeepsManualChanges(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.SyncSaved(ctx, "a", []Sticker{{ID: "x"}}))
+	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "old", Category: "Anime"}))
+	items, err := db.Saved(ctx, "a")
+	check(err)
+	if items[0].Category != "其他" {
+		t.Fatal(items)
+	}
+	items[0].Category = "开心"
+	check(db.Annotate(ctx, "a", items))
+	check(db.QueueAnalysis(ctx, "a", "refresh", "x"))
+	jobs, err := db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 1 || jobs[0].Kind != "describe" {
+		t.Fatal(jobs)
+	}
+	check(db.FinishAnalysis(ctx, "a", jobs[0], false, "failed"))
+	check(db.QueueAnalysis(ctx, "a", "refresh", "x"))
+	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "新图", Category: "搞怪"}))
+	item, err := db.SavedSticker(ctx, "a", "x")
+	check(err)
+	if item.Description != "新图" || item.Category != "开心" {
+		t.Fatal(item)
+	}
+	item.Category = "random label"
+	if db.Annotate(ctx, "a", []Sticker{item}) == nil {
+		t.Fatal("arbitrary label")
+	}
+}
