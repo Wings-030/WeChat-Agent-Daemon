@@ -121,7 +121,7 @@ Tracking starts when enabled. It does not import entire prior conversations. The
 
 Native checks the speaker’s WeChat ID on every turn. Administrators can target another chat from a DM or an allowed group. Specify the recipient for pats, voice, videos, albums, contact cards, shared links, group notes, stickers and group history. The destination’s sticker settings and voice limits apply.
 
-A pat needs an eligible message from the person being patted. If the pat fails, the assistant can still reply in text. When reviewing group messages, administrators can see recent pat-back results where available (up to 100 per group in 24 hours). An unknown result is never retried automatically.
+In Native DMs and groups, the assistant decides whether to pat back when someone pats it. A pat needs an eligible message from the person being patted. If the pat fails, the assistant can still reply in text. When reviewing group messages, administrators can see recent pat-back results where available (up to 100 per group in 24 hours). An unknown result is never retried automatically.
 
 The table lists private chat permissions. **Only administrators can use commands in groups**, and they must mention the assistant directly first, for example `@Assistant /help`. This also applies to custom shortcuts. Everyone in the group can see replies.
 

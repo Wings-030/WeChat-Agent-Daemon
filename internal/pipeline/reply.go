@@ -2,10 +2,8 @@ package pipeline
 
 import (
 	"context"
-	"slices"
 	"sync"
 
-	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/store"
@@ -79,15 +77,12 @@ func (e *Engine) groupReply(batch DebouncedBatch, mode string, valid func() bool
 	}
 }
 
-func groupReplyMode(access config.AccessConfig, batch DebouncedBatch) (string, bool) {
-	mode := access.GroupReply
-	if override := access.GroupReplies[batch.ChatID]; override != "" {
-		mode = override
+func groupReplyMode(access config.AccessConfig, chat string, pat bool) string {
+	if pat {
+		return "plain"
 	}
-	patTurn := batch.IsGroup && slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return it.Kind == channel.KindPat && it.Mention })
-	if patTurn {
-		// A later text in the same batch must not reintroduce targeting.
-		mode = "plain"
+	if override := access.GroupReplies[chat]; override != "" {
+		return override
 	}
-	return mode, patTurn
+	return access.GroupReply
 }

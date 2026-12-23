@@ -64,16 +64,15 @@ func TestGroupToolPreservesExplicitDestination(t *testing.T) {
 
 func TestGroupReplyModePrecedence(t *testing.T) {
 	access := config.AccessConfig{GroupReply: "quote", GroupReplies: map[string]string{"room": "mention"}}
-	batch := DebouncedBatch{IsGroup: true, ChatID: "other"}
-	if mode, pat := groupReplyMode(access, batch); mode != "quote" || pat {
-		t.Fatal(mode, pat)
+	if mode := groupReplyMode(access, "other", false); mode != "quote" {
+		t.Fatal(mode)
 	}
-	batch.ChatID = "room"
-	if mode, pat := groupReplyMode(access, batch); mode != "mention" || pat {
-		t.Fatal(mode, pat)
+	if mode := groupReplyMode(access, "room", false); mode != "mention" {
+		t.Fatal(mode)
 	}
-	batch.Items = []DebouncedItem{{Kind: channel.KindPat, Mention: true}, {Kind: channel.KindText}}
-	if mode, pat := groupReplyMode(access, batch); mode != "plain" || !pat {
-		t.Fatal(mode, pat)
+	batch := DebouncedBatch{Items: []DebouncedItem{{Kind: channel.KindPat, Mention: true, MessageID: "first"}, {Kind: channel.KindPat, Mention: true, MessageID: "last"}, {Kind: channel.KindText}}}
+	pat := batch.directedPat()
+	if pat == nil || pat.MessageID != "last" || groupReplyMode(access, "room", pat != nil) != "plain" {
+		t.Fatal(pat)
 	}
 }

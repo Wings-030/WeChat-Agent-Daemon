@@ -85,6 +85,37 @@ func TestPatSenderAndReply(t *testing.T) {
 	}
 }
 
+func TestDirectPatTarget(t *testing.T) {
+	a := &Adapter{}
+	var m nativeMessage
+	if err := json.Unmarshal([]byte(`{"threadId":"peer","senderId":"peer","type":49,"appMessageType":62,"body":"nickname patted me","summary":{"kind":"pat","fromId":"peer","pattedId":"me","targetsSelf":true}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	convert := func() channel.InboundEvent { return a.convertMessage(t.Context(), nativeEvent{}, m, "incoming") }
+	if ev := convert(); !ev.MentionsSelf || ev.IsGroup || ev.SenderID != "peer" || ev.Text != m.Body {
+		t.Fatal(ev)
+	}
+	m.Direction = "outgoing"
+	if convert().MentionsSelf {
+		t.Fatal("outgoing pat")
+	}
+	m.Direction = "incoming"
+	m.Summary.TargetsSelf = false
+	if convert().MentionsSelf {
+		t.Fatal("wrong target")
+	}
+	m.Summary.TargetsSelf = true
+	m.ThreadID = "another"
+	if convert().MentionsSelf {
+		t.Fatal("wrong DM")
+	}
+	m.ThreadID = "peer"
+	m.Summary = nil
+	if convert().MentionsSelf {
+		t.Fatal("unverified pat")
+	}
+}
+
 func TestGroupPatMembershipBeforeSend(t *testing.T) {
 	sends := 0
 	a, _ := managementFixture(t, func(w http.ResponseWriter, r *http.Request) {

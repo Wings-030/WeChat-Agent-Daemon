@@ -52,6 +52,7 @@ func Quote(sender, text string) string {
 	return fmt.Sprintf(quoteNamed, sender, text)
 }
 func Fact(scope, category, text string) string { return fmt.Sprintf(memoryLine, scope, category, text) }
+func PatBack(sender string) string             { return fmt.Sprintf(Text("pat"), sender) }
 func Task(text string) string                  { return taskHeader + "\n" + text }
 func Scheduled(text string) string             { return scheduledHeader + "\n" + text }
 func SystemUpdate(system, text string) string {

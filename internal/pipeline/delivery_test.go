@@ -430,7 +430,7 @@ func TestRepeatedPromptBudget(t *testing.T) {
 		{"public", public, 40},
 		{"admin", admin, 85},
 		{"random", prompt.Text("group_probability"), 100},
-		{"pat", prompt.Text("pat"), 100},
+		{"pat", prompt.PatBack("peer"), 100},
 	} {
 		n := utf8.RuneCountInString(tc.text)
 		t.Logf("%s: %d characters", tc.name, n)

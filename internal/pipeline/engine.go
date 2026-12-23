@@ -277,15 +277,12 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 		SystemPrompt:    e.chatSystem(cfg, batch.Channel, batch.Admin && !batch.IsGroup, aud.Group),
 		MediaSandboxDir: sandboxDir,
 	}
-	mode, patTurn := groupReplyMode(cfg.Access, *batch)
+	pat := batch.directedPat()
+	mode := groupReplyMode(cfg.Access, batch.ChatID, pat != nil)
 	reply := e.groupReply(*batch, mode, valid)
 	hooks := mcp.TurnHooks{Text: reply}
-	if patTurn {
-		for _, item := range batch.Items {
-			if item.Kind == channel.KindPat {
-				hooks.PatMessageID = item.MessageID
-			}
-		}
+	if pat != nil {
+		hooks.PatMessageID = pat.MessageID
 	}
 	if batch.Admin {
 		hooks.Admin = e.adminTurn(cfg, *batch, valid)
@@ -339,8 +336,8 @@ func (e *Engine) runBatch(ctx context.Context, batch *DebouncedBatch) {
 	attachHistory(&input, *batch, lines, logs, cfg.Pipeline, userText)
 	input.RecoverText = recoveryText(*batch, lines, logs, cfg.Pipeline, userText)
 	input.Images, input.Audio, input.TurnNotes = images, audio, delivery.turnNotes
-	if patTurn {
-		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("pat"))
+	if pat != nil {
+		input.TurnNotes = prompt.Join(input.TurnNotes, prompt.PatBack(batch.SenderID))
 	} else if batch.IsGroup && !slices.ContainsFunc(batch.Items, func(it DebouncedItem) bool { return !it.ProbabilityHit }) {
 		// An explicit wake in the same batch takes precedence over random participation.
 		input.TurnNotes = strings.TrimSpace(input.TurnNotes + "\n" + prompt.Text("group_probability"))

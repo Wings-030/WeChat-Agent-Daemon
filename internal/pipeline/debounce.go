@@ -40,6 +40,16 @@ type DebouncedBatch struct {
 	Items      []DebouncedItem
 }
 
+// A later text must not hide the last pat directed at the assistant.
+func (b DebouncedBatch) directedPat() *DebouncedItem {
+	for i := len(b.Items) - 1; i >= 0; i-- {
+		if it := &b.Items[i]; it.Kind == channel.KindPat && it.Mention {
+			return it
+		}
+	}
+	return nil
+}
+
 type pendingBatch struct {
 	batch DebouncedBatch
 	timer *time.Timer

@@ -29,6 +29,18 @@ func TestNativeSendBoundary(t *testing.T) {
 	}
 }
 
+func TestDirectPatRecipient(t *testing.T) {
+	s := NewServer(ServerOptions{})
+	b := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "peer"}, ChatID: "peer"}
+	for _, id := range []string{"peer", "other"} {
+		r := NativeRequest{Tool: "wechat_pat"}
+		err := s.buildSend(b, &r, map[string]any{"user_id": id})
+		if (err == nil) != (id == "peer") || err == nil && (r.Chat != "peer" || r.Body["userId"] != "peer" || r.Body["kind"] != "pat") {
+			t.Fatal(id, r, err)
+		}
+	}
+}
+
 func TestAdminSenderTargets(t *testing.T) {
 	s := &Server{}
 	for _, b := range []SessionBinding{

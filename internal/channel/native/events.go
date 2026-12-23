@@ -462,17 +462,21 @@ func (a *Adapter) convertMessage(ctx context.Context, ev nativeEvent, m nativeMe
 		}
 	}
 
-	if kind == channel.KindPat && out.IsGroup {
+	if kind == channel.KindPat {
 		sender := m.patSender()
+		// In a DM the verified sender must also be the conversation peer.
+		if !out.IsGroup && sender != out.ChatID {
+			sender = ""
+		}
 		out.MentionsSelf = sender != "" && m.Summary.TargetsSelf && !out.IsFromSelf && sender != m.Summary.PattedID
 		out.MentionsAll = false
 		if sender != "" {
 			out.SenderID = sender
 		}
-		if out.MentionsSelf {
+		if out.IsGroup && out.MentionsSelf {
 			out.Text = fmt.Sprintf(prompt.Text("pat_event"), sender)
-		} else {
-			out.Text = fmt.Sprintf(prompt.Text("pat_context"), out.Text)
+		} else if out.IsGroup || (out.MentionsSelf && strings.TrimSpace(out.Text) == "") {
+			out.Text = strings.TrimSpace(fmt.Sprintf(prompt.Text("pat_context"), out.Text))
 		}
 	}
 

@@ -294,6 +294,38 @@ func TestGroupProbabilityTurnNotes(t *testing.T) {
 	}
 }
 
+func TestDirectPatTurn(t *testing.T) {
+	cfg := config.Default()
+	cfg.Channels.Native.Enabled = true
+	cfg.Channels.Native.AccountID = "a"
+	cfg.Access.DMMode = "open"
+	cfg.Pipeline.DebounceWindow = 0
+	reg := channel.NewRegistry()
+	ch := &stubChannel{name: "native"}
+	reg.Register(ch)
+	rt := &stubRuntime{}
+	e := NewEngine(Options{Config: func() *config.Config { return cfg }, Channels: reg, Runtime: rt})
+	defer e.Close()
+	for i, id := range []string{"pat", "text"} {
+		ev := channel.InboundEvent{Type: channel.EventMessage, Channel: "native", AccountID: "a", ChatID: "peer", SenderID: "peer", SenderName: "other", Kind: channel.KindText, EventID: id, MessageID: id, Text: "other patted me", OccurredAt: time.Now()}
+		if i == 0 {
+			ev.Kind = channel.KindPat
+			ev.MentionsSelf = true
+		}
+		e.HandleEvent(t.Context(), ev)
+		for deadline := time.Now().Add(2 * time.Second); len(ch.Sent()) <= i && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		turns := rt.Turns()
+		if len(turns) != i+1 || len(ch.Sent()) != i+1 {
+			t.Fatal(turns, ch.Sent())
+		}
+		if !strings.Contains(turns[i].Text, ev.Text) || strings.Contains(turns[i].TurnNotes, `You may pat back via wechat_pat(user_id="peer")`) != (i == 0) {
+			t.Fatal(turns[i])
+		}
+	}
+}
+
 func TestGroupPatTurn(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, ":memory:")
@@ -323,7 +355,7 @@ func TestGroupPatTurn(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	turns := rt.Turns()
-	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, "[Pat] You may use wechat_pat to pat back.") || strings.Contains(turns[0].TurnNotes, "[Random]") || len(ch.Sent()) != 1 {
+	if len(turns) != 1 || !strings.Contains(turns[0].Text, "peer patted you") || !strings.Contains(turns[0].Text, "群友互拍") || !strings.Contains(turns[0].TurnNotes, `[Pat] You may pat back via wechat_pat(user_id="peer")`) || strings.Contains(turns[0].TurnNotes, "[Random]") || len(ch.Sent()) != 1 {
 		t.Fatalf("unexpected turns: %+v, sends: %d", turns, len(ch.Sent()))
 	}
 	if sent := ch.Sent()[0]; sent.QuoteMessageID != "" || len(sent.MentionUserIDs) != 0 {
