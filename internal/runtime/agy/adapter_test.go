@@ -99,6 +99,14 @@ func TestHelperACPServer(t *testing.T) {
 				Meta map[string]any `json:"_meta"`
 			}
 			_ = json.Unmarshal(msg.Params, &p)
+			if mode == "sticker" {
+				meta := fmt.Sprint(p.Meta["antigravity"])
+				for _, part := range []string{"custom-analysis", "JSON object", "开心, 亲密, 悲伤, 生气, 惊讶, 搞怪, 日常, 其他"} {
+					if strings.Count(meta, part) != 1 {
+						t.Fatalf("missing or repeated %q in %s", part, meta)
+					}
+				}
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
@@ -268,7 +276,7 @@ func TestHelperACPServer(t *testing.T) {
 				},
 			})
 			reply := fmt.Sprintf("sid=%s turn=%d loaded=%v model=%s sets=%d text=%s", p.SessionID, turnCount, loaded, model, modelSets, promptText)
-			if mode == "sticker" && len(p.Prompt) == 2 && p.Prompt[1].Type == "image" {
+			if mode == "sticker" && promptText == "Analyze this sticker." && len(p.Prompt) == 2 && p.Prompt[1].Type == "image" {
 				b, _ := json.Marshal(map[string]string{"Description": p.Prompt[1].MimeType + ":" + p.Prompt[1].Data})
 				reply = string(b)
 			}
@@ -360,6 +368,7 @@ func TestParseSticker(t *testing.T) {
 
 func TestStickerOriginalBytes(t *testing.T) {
 	cfg := newTestConfig(t.TempDir())
+	cfg.Prompts.StickerAnalysis = "custom-analysis"
 	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, CommandFactory: fakeCommandFactory("sticker", "")})
 	defer a.Close()
 	for mime, raw := range map[string]string{"image/gif": "GIF89a-original", "image/png": "\x89PNG\r\n\x1a\n-original"} {

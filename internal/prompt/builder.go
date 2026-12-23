@@ -36,7 +36,7 @@ func System(persona string, admin, voice, media bool) string {
 	return Join(persona, Text("core")+"\n"+Text("memory"), strings.Join(capabilities, " "), Text(role))
 }
 func StickerAnalysis(categories []string) string {
-	return Text("sticker_request") + " " + Text("sticker") + " " + strings.Join(categories, ", ")
+	return Text("sticker") + " " + strings.Join(categories, ", ")
 }
 
 // StickerGuidance describes the active strategy without exposing unavailable choices.

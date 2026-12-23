@@ -57,7 +57,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return store.Sticker{}, errQuotaPaused
 	}
 	call.stage = "prompt"
-	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.StickerAnalysis(sticker.Categories()), images, nil, func(u SessionUpdate) {
+	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.Text("sticker_request"), images, nil, func(u SessionUpdate) {
 		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
