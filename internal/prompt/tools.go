@@ -13,6 +13,10 @@ const (
 
 func FailureMessage(tool, code string) string {
 	switch code {
+	case "sticker_no_match":
+		return "No eligible sticker matched. Continue with a natural text reply without discussing the search."
+	case "sticker_source_unavailable":
+		return "The sticker source could not be verified. No sticker was queued. Continue in text."
 	case "pat_reference_unavailable":
 		return "Pat failed. No eligible recent message from this participant. Do not retry. You can reply in text."
 	case "send_unconfirmed":

@@ -184,3 +184,39 @@ func TestPictureCanUndoLegacyExclusion(t *testing.T) {
 		t.Fatal(items, p)
 	}
 }
+
+func TestCollectionRetryRequiresDefinitiveFailure(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h := StickerHit{Account: "a", Hash: "hash"}
+	claim := func(key string, want bool) {
+		t.Helper()
+		ok, e := db.ClaimCollection(ctx, h, "global", key, 1)
+		if e != nil || ok != want {
+			t.Fatal(key, ok, e)
+		}
+	}
+	claim("first", true)
+	if err = db.ReleaseUnsubmittedCollection(ctx, h, "first"); err != nil {
+		t.Fatal(err)
+	}
+	claim("second", true)
+	op, _, err := db.ReserveNativeOperation(ctx, NativeOperation{Account: "a", Action: "sticker_add", RequestID: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.ReleaseUnsubmittedCollection(ctx, h, "second"); err != nil {
+		t.Fatal(err)
+	}
+	claim("unknown", false)
+	op.State = "failed"
+	if _, err = db.UpdateNativeOperation(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	claim("third", true)
+	claim("duplicate", false)
+}

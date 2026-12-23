@@ -89,7 +89,7 @@ window.nativePanel = ({post, node, stateLabel, actionLabel, pickNative, chatName
           result = await call("poll", {requestId});
         }
         if (action==="sticker_sync" && ["queued","running","pending"].includes(result?.state)) {
-          toast(tr("同步完成，原图还在下载，稍后刷新即可"));
+          toast(english?"Sync is still running. Check Operations for the result.":"同步仍在进行，请稍后到操作记录查看结果。");
           await done(result);
           return;
         }

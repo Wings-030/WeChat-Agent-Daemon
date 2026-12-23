@@ -1,6 +1,7 @@
 package native
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,7 +66,7 @@ func TestStickerSyncDownloadsPendingOriginals(t *testing.T) {
 			}
 			io.WriteString(w, `{"id":"job-sync","accountId":"a","state":"succeeded"}`)
 		case r.Method == http.MethodGet && path == "custom-stickers":
-			io.WriteString(w, `{"items":[{"id":"s1","original":null},{"id":"s2","original":null}]}`)
+			io.WriteString(w, `{"revision":"v1","items":[{"id":"s1","original":null},{"id":"s2","original":null}]}`)
 		case r.Method == http.MethodGet && path == "custom-stickers/s1":
 			io.WriteString(w, `{"id":"s1","original":{"id":"m1","state":"available"}}`)
 		case r.Method == http.MethodGet && path == "custom-stickers/s2":
@@ -128,5 +130,85 @@ func TestStickerSyncDownloadsPendingOriginals(t *testing.T) {
 	res, err := a.Manage(t.Context(), auth, ManagementRequest{Action: "poll", Account: "a", RequestID: "sync-request-0001"})
 	if err != nil || res.Operation == nil || res.Operation.State != "available" {
 		t.Fatalf("poll after completion: %+v %v", res.Operation, err)
+	}
+}
+
+func TestObserveStickerWaitsForOriginal(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		ctx := t.Context()
+		var gets, posts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch strings.TrimPrefix(r.URL.Path, "/v1/accounts/a/") {
+			case "messages/m/media":
+				if gets.Add(1) == 1 {
+					job := ""
+					if existing {
+						job = "job"
+					}
+					fmt.Fprintf(w, `{"items":[{"id":"asset","kind":"sticker","accountId":"a","messageId":"m","variant":"original","state":"pending","jobId":%q}]}`, job)
+				} else {
+					fmt.Fprintf(w, `{"items":[{"id":"asset","kind":"sticker","accountId":"a","messageId":"m","variant":"original","state":"available","sha256":"%x"}]}`, sha256.Sum256([]byte("original")))
+				}
+			case "messages/m/media-transfers":
+				posts.Add(1)
+				io.WriteString(w, `{"id":"job","state":"available"}`)
+			case "media-jobs/job":
+				io.WriteString(w, `{"id":"job","state":"available"}`)
+			case "media/asset/content":
+				io.WriteString(w, "original")
+			default:
+				t.Error(r.URL)
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		db, err := store.Open(ctx, ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		settings, err := db.StickerSettings(ctx, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.AutoSave = true
+		if err = db.SetStickerSettings(ctx, "a", settings); err != nil {
+			t.Fatal(err)
+		}
+		a := New(Options{Config: config.NativeChannelConfig{Enabled: true, AccountID: "a", BaseURL: srv.URL}, Store: db})
+		h := store.StickerHit{Account: "a", Message: "m", Chat: "c", At: time.Now().Unix()}
+		a.ObserveSticker(ctx, h, func() bool { return true })
+		h.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte("original")))
+		settings.Global = 1
+		hits, _, err := db.StickerSources(ctx, h, settings)
+		if err != nil || len(hits) != 1 || gets.Load() != 2 || existing && posts.Load() != 0 || !existing && posts.Load() != 1 {
+			t.Fatal(existing, hits, err, posts.Load())
+		}
+	}
+}
+
+func TestStickerSyncStopsOnUpstreamFailure(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/sticker-syncs") {
+			t.Error("read stale snapshot", r.URL)
+		}
+		io.WriteString(w, `{"id":"job","accountId":"a","state":"failed"}`)
+	}))
+	defer srv.Close()
+	a := New(Options{Config: config.NativeChannelConfig{Enabled: true, AccountID: "a", BaseURL: srv.URL}, Store: db})
+	op, _, err := db.ReserveNativeOperation(ctx, store.NativeOperation{Account: "a", Action: "sticker_sync", RequestID: "sync-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.runStickerSync(ctx, op)
+	op, err = db.NativeOperation(ctx, "a", "sync-test")
+	if err != nil || op.State != "failed" {
+		t.Fatal(op, err)
 	}
 }

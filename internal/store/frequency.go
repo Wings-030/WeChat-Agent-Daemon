@@ -122,14 +122,28 @@ func (s *Store) StickerSources(ctx context.Context, h StickerHit, p StickerSetti
 func (s *Store) ClaimCollection(ctx context.Context, h StickerHit, reason, key string, maxDaily int) (bool, error) {
 	now := time.Now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
-	res, e := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_collections SELECT ?,?,?,?,?,?
- WHERE (SELECT count(*) FROM sticker_collections WHERE account=? AND at>=?)<?`, h.Account, h.Hash, h.Content, reason, key, now.Unix(), h.Account, day, maxDaily)
+	// Only a definitive rejection can be reclaimed on a later observation.
+	// Pending and unknown outcomes must never result in another submission.
+	res, e := s.db.ExecContext(ctx, `INSERT INTO sticker_collections SELECT ?,?,?,?,?,?
+ WHERE (SELECT count(*) FROM sticker_collections c
+    WHERE c.account=? AND c.at>=? AND NOT EXISTS (
+       SELECT 1 FROM native_operations o WHERE o.account=c.account AND o.request_id=c.request_id
+       AND o.action='sticker_add' AND o.state IN ('failed','cancelled')))<?
+ ON CONFLICT(account,hash) DO UPDATE SET content=excluded.content,reason=excluded.reason,request_id=excluded.request_id,at=excluded.at
+ WHERE EXISTS (SELECT 1 FROM native_operations o WHERE o.account=sticker_collections.account AND o.request_id=sticker_collections.request_id
+ AND o.action='sticker_add' AND o.state IN ('failed','cancelled'))`, h.Account, h.Hash, h.Content, reason, key, now.Unix(), h.Account, day, maxDaily)
 	if e != nil {
 		return false, e
 	}
 	n, e := res.RowsAffected()
 	return n == 1, e
 }
+func (s *Store) ReleaseUnsubmittedCollection(ctx context.Context, h StickerHit, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sticker_collections WHERE account=? AND hash=? AND request_id=?
+    AND NOT EXISTS(SELECT 1 FROM native_operations WHERE account=? AND request_id=?)`, h.Account, h.Hash, key, h.Account, key)
+	return err
+}
+
 func (s *Store) CollectionHistory(ctx context.Context, a string) ([]map[string]string, error) {
 	rows, e := s.db.QueryContext(ctx, `SELECT content,reason,c.request_id,COALESCE(o.state,'unknown') FROM sticker_collections c LEFT JOIN native_operations o USING(account,request_id) WHERE c.account=? ORDER BY at DESC LIMIT 50`, a)
 	if e != nil {

@@ -124,6 +124,15 @@ func (s *Store) SyncSaved(ctx context.Context, account string, items []Sticker) 
 		if err != nil {
 			return err
 		}
+		// Removal drops the vector, but the saved description survives.
+		if _, err = tx.ExecContext(ctx, `INSERT INTO sticker_jobs(account,id,kind,state)
+ SELECT s.account,s.id,'embed','waiting' FROM saved_stickers s JOIN sticker_settings p ON p.account=s.account
+ JOIN json_each(?) j ON s.id=j.value
+ WHERE s.account=? AND s.removed=1 AND json_extract(p.settings,'$.AutoAnalyze')=1
+ AND COALESCE(json_extract(s.annotation,'$.Description'),'')!=''
+ ON CONFLICT(account,id,kind) DO UPDATE SET state='waiting',reason='' WHERE sticker_jobs.state='done'`, string(data), account); err != nil {
+			return err
+		}
 		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO sticker_jobs(account,id,kind,state)
  SELECT p.account,j.value,'describe','waiting'
  FROM sticker_settings p JOIN json_each(?) j

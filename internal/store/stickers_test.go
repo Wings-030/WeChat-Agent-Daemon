@@ -203,3 +203,32 @@ func TestStickerUsageSurvivesRecentPruning(t *testing.T) {
 		t.Fatal(stats, err)
 	}
 }
+
+func TestReaddedStickerReindexesWithoutDescribing(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	p, err := db.StickerSettings(ctx, "a")
+	check(err)
+	p.AutoAnalyze = true
+	check(db.SetStickerSettings(ctx, "a", p))
+	items := []Sticker{{ID: "x", Description: "hello", Weight: 1}}
+	check(db.SyncSaved(ctx, "a", items))
+	check(db.Annotate(ctx, "a", items))
+	check(db.SyncSaved(ctx, "a", []Sticker{}))
+	check(db.SyncSaved(ctx, "a", items))
+	jobs, err := db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 1 || jobs[0].Kind != "embed" {
+		t.Fatal(jobs)
+	}
+}

@@ -204,7 +204,7 @@ func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest, index in
 		if d.e.logger != nil {
 			d.e.logger.Warn("sticker source verification failed", "source", r.SourceKind)
 		}
-		return &mcp.GatewayError{Code: "not_found"}
+		return &mcp.GatewayError{Code: "sticker_source_unavailable"}
 	}
 	p, _, err := d.e.store.StickerPolicy(ctx, d.account, r.ChatID)
 	if err != nil || !*p.Enabled || (d.modes[r.ChatID] != "" && p.Mode != d.modes[r.ChatID]) {
@@ -312,6 +312,9 @@ func (d *delivery) finish(ctx context.Context, res runtime.TurnResult, cfg confi
 		return out, d.failed
 	}
 	if out.Skipped && !out.Empty {
+		for _, queued := range d.stickers {
+			_, _ = d.e.store.RecordAudit(context.WithoutCancel(ctx), store.AuditLog{Channel: "native", ChatID: queued.ChatID, SenderID: d.sender, ToolName: "sticker_delivery", Decision: "skipped", Reason: "final_skip"})
+		}
 		d.stickers = nil
 		out.Skipped = !d.wrote && !d.sentElsewhere.Load()
 		return out, nil

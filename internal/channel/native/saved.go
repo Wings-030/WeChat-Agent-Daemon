@@ -109,6 +109,7 @@ func (a *Adapter) runStickerSync(ctx context.Context, op store.NativeOperation) 
 	}()
 	if jobID, err := a.upstreamStickerSync(ctx, op); err != nil {
 		a.logger.Warn("native sticker sync request failed", "error", err)
+		return
 	} else if jobID != "" {
 		op.UpstreamID = jobID
 		if _, err := a.store.UpdateNativeOperation(context.WithoutCancel(ctx), op); err != nil {
@@ -121,6 +122,9 @@ func (a *Adapter) runStickerSync(ctx context.Context, op store.NativeOperation) 
 		return
 	}
 	if len(pending) == 0 {
+		if a.RefreshSaved(ctx, op.Account) != nil {
+			return
+		}
 		final = "available"
 		return
 	}
@@ -143,7 +147,7 @@ func (a *Adapter) runStickerSync(ctx context.Context, op store.NativeOperation) 
 	}
 	close(jobs)
 	wg.Wait()
-	if failed.Load() > 0 {
+	if a.RefreshSaved(ctx, op.Account) != nil || failed.Load() > 0 {
 		final = "partial"
 		return
 	}
@@ -155,29 +159,31 @@ func (a *Adapter) upstreamStickerSync(ctx context.Context, op store.NativeOperat
 	if err != nil {
 		return "", err
 	}
-	var job struct{ ID, AccountID, State string }
-	if json.Unmarshal(raw, &job) != nil || !safeID(job.ID) || job.AccountID != op.Account {
-		return "", errors.New("invalid sticker sync job")
-	}
+	return a.waitStickerJob(ctx, raw, stickerSyncPollDelay)
+}
+
+func (a *Adapter) waitStickerJob(ctx context.Context, raw []byte, delay time.Duration) (string, error) {
+	var id string
 	for {
+		var job struct{ ID, AccountID, State string }
+		if json.Unmarshal(raw, &job) != nil || !safeID(job.ID) || job.AccountID != a.cfg.AccountID || id != "" && job.ID != id {
+			return id, errors.New("invalid sticker job")
+		}
+		id = job.ID
 		switch job.State {
 		case "available", "succeeded", "accepted":
-			return job.ID, nil
+			return id, nil
 		case "queued", "pending", "running":
 		default:
-			return job.ID, fmt.Errorf("sticker sync job %s", job.State)
+			return id, fmt.Errorf("sticker job %s", job.State)
 		}
-		select {
-		case <-ctx.Done():
-			return job.ID, ctx.Err()
-		case <-time.After(stickerSyncPollDelay):
+		if !sleepCtx(ctx, delay) {
+			return id, ctx.Err()
 		}
-		raw, err = a.doJSON(ctx, "GET", a.root()+"media-jobs/"+url.PathEscape(job.ID), nil, "")
+		var err error
+		raw, err = a.doJSON(ctx, "GET", a.root()+"media-jobs/"+url.PathEscape(id), nil, "")
 		if err != nil {
-			return job.ID, err
-		}
-		if json.Unmarshal(raw, &job) != nil {
-			return job.ID, errors.New("invalid sticker sync job")
+			return id, err
 		}
 	}
 }
@@ -227,29 +233,6 @@ func (a *Adapter) downloadSticker(ctx context.Context, requestID, stickerID stri
 		a.logger.Warn("native sticker download request failed", "sticker", stickerID, "error", err)
 		return false
 	}
-	var job struct{ ID, AccountID, State string }
-	if json.Unmarshal(raw, &job) != nil || !safeID(job.ID) || job.AccountID != a.cfg.AccountID {
-		return false
-	}
-	for {
-		switch job.State {
-		case "available", "succeeded", "accepted":
-			return true
-		case "queued", "pending", "running":
-		default:
-			return false
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(stickerDownloadDelay):
-		}
-		raw, err = a.doJSON(ctx, "GET", a.root()+"media-jobs/"+url.PathEscape(job.ID), nil, "")
-		if err != nil {
-			return false
-		}
-		if json.Unmarshal(raw, &job) != nil {
-			return false
-		}
-	}
+	_, err = a.waitStickerJob(ctx, raw, stickerDownloadDelay)
+	return err == nil
 }

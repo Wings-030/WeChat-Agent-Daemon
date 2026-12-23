@@ -215,6 +215,10 @@ func (a *Adapter) triggerAndWaitMediaTransfer(ctx context.Context, messageID, as
 	if err := json.Unmarshal(raw, &job); err != nil || job.ID == "" {
 		return fmt.Errorf("native: invalid media transfer response")
 	}
+	return a.waitMediaJob(ctx, job)
+}
+
+func (a *Adapter) waitMediaJob(ctx context.Context, job mediaJob) error {
 	if job.done() {
 		return nil
 	}

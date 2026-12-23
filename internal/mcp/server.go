@@ -642,7 +642,7 @@ func mapGatewayErrCode(err error) string {
 	var gwErr *GatewayError
 	if errors.As(err, &gwErr) && gwErr.Code != "" {
 		switch gwErr.Code {
-		case "pat_reference_unavailable", "invalid_request", "invalid_arguments", "daemon_paused", "permission_denied", "send_failed", "send_unconfirmed", "missing_context_token", "unsupported", "auth_required", "rate_limited", "not_found", "paused", "channel_unavailable":
+		case "sticker_no_match", "sticker_source_unavailable", "pat_reference_unavailable", "invalid_request", "invalid_arguments", "daemon_paused", "permission_denied", "send_failed", "send_unconfirmed", "missing_context_token", "unsupported", "auth_required", "rate_limited", "not_found", "paused", "channel_unavailable":
 			return gwErr.Code
 		}
 	}

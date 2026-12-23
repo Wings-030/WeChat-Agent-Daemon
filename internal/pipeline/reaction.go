@@ -130,7 +130,7 @@ func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
 		d.e.logger.Info("sticker selection", "mode", p.Mode, "candidates", result.Candidates, "best", top, "threshold", result.Threshold, "vectors", result.VectorStatus, "matched", id != "")
 	}
 	if id == "" {
-		return &mcp.GatewayError{Code: "not_found"}
+		return &mcp.GatewayError{Code: "sticker_no_match"}
 	}
 	return d.queue(ctx, mcp.SendStickerRequest{ChatID: chat, SourceKind: "saved", StickerID: id})
 }
