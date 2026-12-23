@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"wechat-agent-daemon/internal/channel/native"
+	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/pipeline"
+	"wechat-agent-daemon/internal/sticker"
 	"wechat-agent-daemon/internal/store"
 )
 
@@ -26,6 +29,30 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		writeJSON(w, 200, map[string]any{"data": result})
 	}()
 	switch q.Action {
+	case "sticker_search":
+		if len([]rune(q.Search)) > 80 || len([]rune(q.Message)) > 80 || strings.TrimSpace(q.Search+q.Message) == "" {
+			err = store.ErrNotFound
+			return
+		}
+		p, _, e := s.store.StickerPolicy(r.Context(), q.Account, "")
+		if e != nil {
+			err = e
+			return
+		}
+		// A global semantic preview never queues a send, applies chat cooldown,
+		// or consumes a chat's recent history.
+		p.Mode = "semantic"
+		c := s.cfgMgr.Get().Peripherals.Embedding
+		if s.previewNative != nil {
+			c.Enabled = false
+		}
+		hits, e := pipeline.SearchStickers(r.Context(), s.store, q.Account, c, p, nil, mcp.Reaction{Emotion: strings.TrimSpace(q.Search), Description: strings.TrimSpace(q.Message)})
+		if e != nil {
+			err = e
+			return
+		}
+		hits.Matches = hits.Matches[:min(len(hits.Matches), 5)]
+		result = hits
 	case "analysis":
 		if q.Message == "all" {
 			err = s.queueAllAnalysis(r.Context(), q.Account)
@@ -118,7 +145,17 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		}
 		embeddingReady := cfg.Enabled && strings.TrimSpace(cfg.BaseURL) != "" &&
 			strings.TrimSpace(cfg.Model) != "" && strings.TrimSpace(cfg.APIKey) != ""
+		totals, e := s.store.StickerTotals(r.Context(), q.Account)
+		if e != nil {
+			err = e
+			return
+		}
+		indexed := make(map[string]bool, len(vectors))
+		for id := range vectors {
+			indexed[id] = true
+		}
 		result = map[string]any{
+			"categories": sticker.Categories(), "indexed": indexed, "totals": totals,
 			"settings": p, "history": history, "jobs": jobs, "total": total, "described": described,
 			"vectors": len(vectors), "frequent": frequent, "embeddingReady": embeddingReady,
 			"embeddingModel": cfg.Model, "modelReady": strings.TrimSpace(p.Model) != "",
@@ -126,7 +163,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 	case "annotate":
 		var items []store.Sticker
 		if err = json.Unmarshal(q.Data, &items); err == nil {
-			err = s.store.EditStickers(r.Context(), q.Account, items, s.cfgMgr.Get().Peripherals.Embedding.Enabled)
+			err = s.store.EditStickers(r.Context(), q.Account, items, store.StickerEdit{CategoryOnly: q.Message == "category", Reindex: s.cfgMgr.Get().Peripherals.Embedding.Enabled})
 		}
 	case "policy", "save_policy":
 		if q.Action == "save_policy" {
@@ -140,7 +177,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 		}
 		var effective, local store.StickerPolicy
 		effective, local, err = s.store.StickerPolicy(r.Context(), q.Account, q.ID)
-		result = map[string]any{"effective": effective, "local": local}
+		result = map[string]any{"effective": effective, "local": local, "categories": sticker.Categories()}
 	}
 }
 

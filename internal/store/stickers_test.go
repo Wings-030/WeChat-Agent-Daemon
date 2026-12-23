@@ -158,7 +158,7 @@ func TestStickerVectorFollowsEdits(t *testing.T) {
 	check(db.SaveVector(ctx, "a", "model", x, []float32{1}))
 	old := x
 	x.Emotion = "sad"
-	check(db.EditStickers(ctx, "a", []Sticker{x}, true))
+	check(db.EditStickers(ctx, "a", []Sticker{x}, StickerEdit{Reindex: true}))
 	jobs, err := db.AnalysisJobs(ctx, "a")
 	check(err)
 	if len(jobs) != 1 || jobs[0].Kind != "embed" {
@@ -173,11 +173,33 @@ func TestStickerVectorFollowsEdits(t *testing.T) {
 		t.Fatal(vectors)
 	}
 	x.Tags = "kitten"
-	check(db.EditStickers(ctx, "a", []Sticker{x}, true))
+	check(db.EditStickers(ctx, "a", []Sticker{x}, StickerEdit{Reindex: true}))
 	check(db.FinishAnalysis(ctx, "a", jobs[0], true, ""))
 	jobs, err = db.AnalysisJobs(ctx, "a")
 	check(err)
 	if len(jobs) != 1 || jobs[0].State != "waiting" {
 		t.Fatal(jobs)
+	}
+}
+
+func TestStickerUsageSurvivesRecentPruning(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for range 102 {
+		if err = db.RecordSticker(ctx, "a", "chat", "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := db.StickerTotals(ctx, "a")
+	if err != nil || stats["x"].Sends != 102 || stats["x"].LastUsed <= 0 {
+		t.Fatal(stats, err)
+	}
+	stats, err = db.StickerTotals(ctx, "b")
+	if err != nil || len(stats) != 0 {
+		t.Fatal(stats, err)
 	}
 }

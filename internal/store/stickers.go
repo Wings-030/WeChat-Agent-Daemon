@@ -225,13 +225,15 @@ func (s *Store) Saved(ctx context.Context, account string) ([]Sticker, error) {
 }
 
 func (s *Store) Annotate(ctx context.Context, account string, items []Sticker) error {
-	return s.EditStickers(ctx, account, items, false)
+	return s.EditStickers(ctx, account, items, StickerEdit{})
 }
+
+type StickerEdit struct{ CategoryOnly, Reindex bool }
 
 // EditStickers commits manual annotations and their requested reindex together.
 // Replacing a queued job gives it a new sequence so an older completion cannot
 // consume changes made while the embedding request was in flight.
-func (s *Store) EditStickers(ctx context.Context, account string, items []Sticker, reindex bool) error {
+func (s *Store) EditStickers(ctx context.Context, account string, items []Sticker, edit StickerEdit) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -243,9 +245,15 @@ func (s *Store) EditStickers(ctx context.Context, account string, items []Sticke
 		if e := tx.QueryRowContext(ctx, "SELECT annotation,caption,removed FROM saved_stickers WHERE account=? AND id=?", account, item.ID).Scan(&prior, &caption, &removed); e != nil {
 			return e
 		}
-		var old Sticker
+		old := Sticker{Weight: 1}
 		if e := json.Unmarshal([]byte(prior), &old); e != nil {
 			return e
+		}
+		if edit.CategoryOnly {
+			old.ID = item.ID
+			category := item.Category
+			item = old
+			item.Category = category
 		}
 		if item.Category != "" && item.Category != sticker.Category(item.Category) && item.Category != old.Category {
 			return errors.New("invalid sticker category")
@@ -258,7 +266,7 @@ func (s *Store) EditStickers(ctx context.Context, account string, items []Sticke
 		}
 		item.TrackEdits(old)
 		old.Caption, item.Caption = caption, caption
-		if reindex && !removed && item.Description != "" && old.EmbeddingText() != item.EmbeddingText() {
+		if edit.Reindex && !removed && item.Description != "" && old.EmbeddingText() != item.EmbeddingText() {
 			if _, e := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_jobs(account,id,kind,state) VALUES(?,?,'embed','waiting')", account, item.ID); e != nil {
 				return e
 			}
@@ -329,4 +337,24 @@ func (s *Store) SavedSticker(ctx context.Context, account, id string) (Sticker, 
 	}
 	item.ID, item.Removed = id, removed
 	return item, err
+}
+
+type StickerUsage struct{ Sends, LastUsed int64 }
+
+func (s *Store) StickerTotals(ctx context.Context, account string) (map[string]StickerUsage, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT sticker,sends,last_used FROM sticker_totals WHERE account=?", account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]StickerUsage{}
+	for rows.Next() {
+		var id string
+		var u StickerUsage
+		if err = rows.Scan(&id, &u.Sends, &u.LastUsed); err != nil {
+			return nil, err
+		}
+		out[id] = u
+	}
+	return out, rows.Err()
 }

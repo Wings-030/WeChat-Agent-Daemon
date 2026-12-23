@@ -568,6 +568,16 @@ body:has(.starfield-stage.expanded) { overflow: hidden; }
 .tag-picker .chip.active { background:var(--ink); color:var(--paper); border-color:var(--ink); }
 #native-body img, #native-body canvas { display:block; max-width:min(100%,360px); margin:16px 0; }
 #native-body > div { overflow-wrap:anywhere; }
+.sticker-filters,.sticker-checks:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0; }
+.sticker-filters button { min-height:34px; padding:6px 12px; font-size:13px; }
+.sticker-filters button[aria-pressed="true"] { background:var(--ink); color:var(--paper); font-weight:700; }
+.sticker-checks label { display:inline-flex; align-items:center; gap:8px; cursor:pointer; padding:6px; }
+.sticker-search { margin:16px 0; border:1px solid var(--line); border-radius:12px; padding:14px; }
+.sticker-search summary { font-weight:600; cursor:pointer; }
+.sticker-search small,.sticker-metrics small { display:block; color:var(--dim); margin:6px 0; overflow-wrap:anywhere; }
+.sticker-match { display:grid; grid-template-columns:68px minmax(0,1fr); gap:14px; align-items:center; padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.sticker-match .sticker-thumb { width:68px; height:68px; }
+.sticker-match div { font-size:14px; }
 .sticker-wall { display:grid; grid-template-columns:repeat(auto-fill, minmax(104px, 1fr)); gap:10px; margin:18px 0; }
 .sticker-wall > p { grid-column:1/-1; }
 .sticker-tile { position:relative; min-width:0; }

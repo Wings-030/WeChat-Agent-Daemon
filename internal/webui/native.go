@@ -58,7 +58,7 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch q.Action {
-		case "policy", "sticker_settings":
+		case "policy", "sticker_settings", "sticker_search":
 			s.stickerSettings(w, r, q)
 			return
 		case "contacts", "contact", "requests", "labels", "discover", "profile", "avatar", "own_avatar", "own_cover", "qr", "operations", "poll", "stickers", "sticker_preview":
@@ -83,7 +83,7 @@ func (s *Server) nativeManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch q.Action {
-	case "analysis", "sticker_settings", "save_sticker_settings", "annotate", "policy", "save_policy":
+	case "analysis", "sticker_search", "sticker_settings", "save_sticker_settings", "annotate", "policy", "save_policy":
 		s.stickerSettings(w, r, q)
 		return
 	}

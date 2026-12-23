@@ -27,6 +27,10 @@ The console follows your browser language on first use. Choose English or Simpli
 | Monitoring and backups | Check message history, connection status and remaining AI quota. Pause replies, schedule backups and get email alerts when WeChat goes offline. |
 | Service maintenance | Install, update and uninstall with scripts. Updates back up the installation and attempt to restore it if the new service fails its startup check. |
 
+In **WeChat management → Stickers**, filter Saved by Joy, Affection, Sadness, Anger, Surprise, Silliness, Everyday or Other. Assign categories individually or in batches. Usage preferences can restrict categories globally or per chat. Test semantic search to inspect ranked results without sending a message. The query goes to the configured embedding service when an index is available. Scores measure ranking, not probability.
+
+Use **Auto-save → Analyze all** to fill gaps, including outdated vectors. **Reanalyze all** sends images to agy again and may incur charges. New manual edits are preserved. Older annotations lack edit history and may be replaced. Unknown legacy categories appear as Other. Send totals start with retained delivery records.
+
 After 30 minutes of inactivity, background learning processes remaining complete private exchanges and eligible group messages in separate batches per chat. Set `pipeline.idle_review` to `0s` to disable idle review. Independently, at 04:00 server local time the daemon processes outstanding batches, flags directly opposing preferences and archives eligible duplicates. A missed run starts when available later that day.
 
 ### Data storage and privacy

@@ -187,6 +187,13 @@ CREATE TABLE usage_daily(
  reports INTEGER,known_input INTEGER,known_read INTEGER,known_count INTEGER,peak INTEGER,
  PRIMARY KEY(started,engine,model,purpose,mode,status,channel,account,chat,chat_type,task)
 );
+`}, {version: 18, sql: `
+CREATE TABLE sticker_totals(account TEXT NOT NULL, sticker TEXT NOT NULL, sends INTEGER NOT NULL, last_used INTEGER NOT NULL, PRIMARY KEY(account,sticker));
+INSERT INTO sticker_totals SELECT account,sticker,count(*),max(used) FROM sticker_usage GROUP BY account,sticker;
+CREATE TRIGGER track_sticker_usage AFTER INSERT ON sticker_usage BEGIN
+ INSERT INTO sticker_totals VALUES(new.account,new.sticker,1,new.used)
+ ON CONFLICT(account,sticker) DO UPDATE SET sends=sends+1,last_used=max(last_used,excluded.last_used);
+END;
 `}}
 
 func (s *Store) migrate(ctx context.Context) error {

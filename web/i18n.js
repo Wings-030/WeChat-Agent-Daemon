@@ -976,7 +976,7 @@ window.wxLocale = (() => {
     "将 ": "Move ",
     " 个表情改为「": " stickers to “",
     "批量改分类": "Edit categories",
-    "给选中的表情统一设置分类：勾选表情 → 填分类名 → 点「设为该分类」": "Select stickers, enter a category and click Apply category",
+    "给选中的表情统一设置分类：勾选表情 → 选择分类 → 点「设为该分类」": "Select stickers, choose a category and click Apply category",
     "退出批量改分类": "Exit bulk edit",
     "已选 ": "Selected: ",
     "共 ": "Total: ",

@@ -152,7 +152,7 @@ Each heading names a directory. File names are relative to that directory. Look 
 #### `web/` — embedded console
 
 - When adding a panel script, update both the asset list in `embed.go` and the deferred script order in `index.html`. Load panel factories before `app.js`. `index.html` owns markup and controls, `style.css` shared layout and appearance, `glass.css` and `lake.webp` the twilight theme, and `wxagd.svg` the application icon.
-- `i18n.js` selects the console language and translates UI strings. `app.js` manages shared UI state, API requests and settings. `native.js` handles Native management views. `usage.js` manages usage filters, charts, rankings and turn details. `tasks.js` manages task editing, scheduling previews and timers. `memory.js` owns the memory views, requests and editor. `stargraph.js` renders the interactive memory graph. Reuse existing controls and preserve graph interactions. Keep native HTML, CSS and JavaScript with matching Simplified Chinese and English labels.
+- `i18n.js` selects the console language and translates UI strings. `app.js` manages shared UI state, API requests and settings. `native.js` handles Native management and account-bound requests. `stickers.js` owns the saved sticker browser, search preview, analysis and policy controls. `usage.js` manages usage filters, charts, rankings and turn details. `tasks.js` manages task editing, scheduling previews and timers. `memory.js` owns the memory views, requests and editor. `stargraph.js` renders the interactive memory graph. Reuse existing controls and preserve graph interactions. Keep native HTML, CSS and JavaScript with matching Simplified Chinese and English labels.
 
 ## Invariants to test
 
