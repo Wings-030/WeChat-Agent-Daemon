@@ -201,6 +201,9 @@ func (d *delivery) check(ctx context.Context, r mcp.SendStickerRequest, index in
 		return context.Canceled
 	}
 	if err := src.CheckSticker(ctx, d.account, r); err != nil {
+		if d.e.logger != nil {
+			d.e.logger.Warn("sticker source verification failed", "source", r.SourceKind)
+		}
 		return &mcp.GatewayError{Code: "not_found"}
 	}
 	p, _, err := d.e.store.StickerPolicy(ctx, d.account, r.ChatID)

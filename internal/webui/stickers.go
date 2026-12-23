@@ -126,7 +126,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 	case "annotate":
 		var items []store.Sticker
 		if err = json.Unmarshal(q.Data, &items); err == nil {
-			err = s.store.Annotate(r.Context(), q.Account, items)
+			err = s.store.EditStickers(r.Context(), q.Account, items, s.cfgMgr.Get().Peripherals.Embedding.Enabled)
 		}
 	case "policy", "save_policy":
 		if q.Action == "save_policy" {

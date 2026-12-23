@@ -26,8 +26,10 @@ type Item struct {
 	Weight                                                         int
 }
 
-func (item Item) Keywords() string {
-	return strings.Join([]string{item.Category, item.Caption, item.Description, item.Emotion, item.Text, item.Scene, item.Tags}, " ")
+// EmbeddingText is also the cache identity. Include explicit context even
+// when the visual description contains no emotion words.
+func (item Item) EmbeddingText() string {
+	return strings.Join([]string{item.Emotion, item.Scene, item.Category, item.Tags, item.Text, item.Caption, item.Description}, "\n")
 }
 
 // TrackEdits derives field ownership on the server, including explicit clears.

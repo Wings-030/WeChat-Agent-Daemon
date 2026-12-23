@@ -48,9 +48,15 @@ func (e *Engine) analysisLoop() {
 			continue
 		}
 		var wg sync.WaitGroup
+		describing := map[string]bool{}
+		for _, job := range jobs {
+			if job.Kind == "describe" && job.State == "waiting" {
+				describing[job.ID] = true
+			}
+		}
 		started := 0
 		for _, job := range jobs {
-			if job.State != "waiting" || (job.Kind != "embed" && e.quotaBlocked(settings.Model)) {
+			if job.State != "waiting" || (job.Kind == "embed" && describing[job.ID]) || (job.Kind != "embed" && e.quotaBlocked(settings.Model)) {
 				continue
 			}
 			wg.Add(1)
@@ -103,9 +109,9 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 				return true, false, "embedding disabled or description missing"
 			}
 			emb := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
-			v, err := emb.Embed(ctx, []string{item.Description})
+			v, err := emb.Embed(ctx, []string{item.EmbeddingText()})
 			if err != nil {
-				return true, false, "embed: " + err.Error()
+				return true, false, "embed: " + store.ErrorClass(err)
 			}
 			if len(v) != 1 || !current(ctx) {
 				return true, false, "embedding superseded"
@@ -143,7 +149,9 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 		// AutoAnalyze only gates automatic enqueue on sync. A manually queued
 		// description still proceeds to embedding when available.
 		if cfg.Peripherals.Embedding.Enabled {
-			_ = e.store.QueueAnalysis(ctx, account, "embed", item.ID)
+			if err := e.store.QueueAnalysis(ctx, account, "embed", item.ID); err != nil {
+				return true, false, "queue embedding failed"
+			}
 		}
 		return true, true, ""
 	}

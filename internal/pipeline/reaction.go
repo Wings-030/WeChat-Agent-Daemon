@@ -2,82 +2,76 @@ package pipeline
 
 import (
 	"context"
-	"math"
-	"math/rand/v2"
 	"slices"
 	"strings"
 
+	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/sticker"
 	"wechat-agent-daemon/internal/store"
 )
 
 func allowedSticker(x store.Sticker, p store.StickerPolicy) bool {
-	return !x.Disabled && !x.Removed && (len(*p.Categories) == 0 || slices.Contains(*p.Categories, x.Category))
+	return !x.Disabled && !x.Removed && (p.Categories == nil || len(*p.Categories) == 0 || slices.Contains(*p.Categories, x.Category))
 }
 
-func cosine(a, b []float32) float64 {
-	if len(a) != len(b) || len(a) == 0 {
-		return 0
-	}
-	var dot, aa, bb float64
-	for i := range a {
-		x, y := float64(a[i]), float64(b[i])
-		dot += x * y
-		aa += x * x
-		bb += y * y
-	}
-	if aa == 0 || bb == 0 {
-		return 0
-	}
-	return dot / math.Sqrt(aa*bb)
-}
-
-func pickSticker(items []store.Sticker, p store.StickerPolicy, recent map[string]bool, hint mcp.Reaction, query []float32, vectors map[string][]float32) string {
-	var id string
-	var best, total float64
-	for _, x := range items {
-		if !allowedSticker(x, p) || recent[x.ID] || hint.Category != "" && x.Category != hint.Category {
-			continue
+func rankStickers(items []store.Sticker, p store.StickerPolicy, recent map[string]bool, hint mcp.Reaction, query []float32, vectors map[string][]float32) sticker.Results {
+	var candidates []sticker.Item
+	for _, item := range items {
+		if allowedSticker(item, p) && !recent[item.ID] {
+			candidates = append(candidates, item)
 		}
-		weight := 1.0
-		switch p.Mode {
-		case "random":
-		case "category":
-			if hint.Category == "" {
-				continue
-			}
-		case "semantic", "mixed":
-			var score float64
-			if len(query) > 0 && len(vectors[x.ID]) == len(query) {
-				score = cosine(query, vectors[x.ID])
-			} else {
-				words := strings.ToLower(x.Keywords())
-				for _, term := range []string{hint.Emotion, hint.Description, hint.Category} {
-					if term != "" && strings.Contains(words, strings.ToLower(term)) {
-						score += 0.7
+	}
+	return sticker.Rank(candidates, p.Mode, hint.Emotion, hint.Description, hint.Category, query, vectors)
+}
+
+// SearchStickers shares read-only selection between delivery and the console.
+// It has no access to the outbound channel or the turn queue.
+func SearchStickers(ctx context.Context, db *store.Store, account string, c config.PeripheralHTTPConfig, p store.StickerPolicy, recent map[string]bool, hint mcp.Reaction) (sticker.Results, error) {
+	items, err := db.Saved(ctx, account)
+	if err != nil {
+		return sticker.Results{}, err
+	}
+	var vectors map[string][]float32
+	var query []float32
+	status := "disabled"
+	text := strings.TrimSpace(hint.Emotion + " " + hint.Description)
+	if p.Mode == "semantic" || p.Mode == "mixed" {
+		if text == "" && hint.Category == "" {
+			return sticker.Results{}, &mcp.GatewayError{Code: "invalid_arguments"}
+		}
+		if c.Enabled && text != "" {
+			vectors, err = db.SearchVectors(ctx, account, c.BaseURL+"#"+c.Model, items)
+			switch {
+			case err != nil:
+				status = "index_error"
+			case len(vectors) == 0:
+				status = "missing"
+			default:
+				client := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
+				v, err := client.Embed(ctx, []string{text})
+				if err != nil || len(v) != 1 {
+					status = "query_failed"
+				} else {
+					query = v[0]
+					status = "dimension_mismatch"
+					for _, vec := range vectors {
+						if len(vec) == len(query) {
+							status = "ready"
+							break
+						}
 					}
 				}
 			}
-			if score < 0.60 {
-				continue
-			}
-			if p.Mode == "semantic" {
-				if score > best {
-					best, id = score, x.ID
-				}
-				continue
-			}
-			weight = score * float64(max(1, x.Weight))
-		default:
-			return ""
-		}
-		total += weight
-		if rand.Float64()*total < weight {
-			id = x.ID
 		}
 	}
-	return id
+	if ctx.Err() != nil {
+		return sticker.Results{}, ctx.Err()
+	}
+	result := rankStickers(items, p, recent, hint, query, vectors)
+	result.VectorStatus = status
+	return result, nil
 }
 
 func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
@@ -116,29 +110,25 @@ func (d *delivery) react(ctx context.Context, hint mcp.Reaction) error {
 	}
 	d.modes[chat] = p.Mode
 	d.mu.Unlock()
-	items, err := d.e.store.Saved(ctx, d.account)
+	if !d.valid() || d.e.IsPaused() {
+		return context.Canceled
+	}
+	var emb config.PeripheralHTTPConfig
+	if p.Mode == "semantic" || p.Mode == "mixed" {
+		emb = d.e.cfgFn().Peripherals.Embedding
+	}
+	result, err := SearchStickers(ctx, d.e.store, d.account, emb, p, recent, hint)
 	if err != nil {
 		return err
 	}
-	var query []float32
-	var vectors map[string][]float32
-	text := strings.TrimSpace(hint.Emotion + " " + hint.Description)
-	if p.Mode == "semantic" || p.Mode == "mixed" {
-		if text == "" && hint.Category == "" {
-			return &mcp.GatewayError{Code: "invalid_arguments"}
+	id := result.Choose(p.Mode)
+	if d.e.logger != nil {
+		top := 0.0
+		if len(result.Matches) > 0 {
+			top = result.Matches[0].Score
 		}
-		c := d.e.cfgFn().Peripherals.Embedding
-		if c.Enabled && text != "" {
-			vectors, _ = d.e.store.StickerVectors(ctx, d.account, c.BaseURL+"#"+c.Model, items)
-			if len(vectors) > 0 && d.valid() && !d.e.IsPaused() && ctx.Err() == nil {
-				client := memory.NewOpenAICompatEmbedder(c.BaseURL, c.APIKey, c.Model, c.Timeout.Std())
-				if v, err := client.Embed(ctx, []string{text}); err == nil && len(v) == 1 {
-					query = v[0]
-				}
-			}
-		}
+		d.e.logger.Info("sticker selection", "mode", p.Mode, "candidates", result.Candidates, "best", top, "threshold", result.Threshold, "vectors", result.VectorStatus, "matched", id != "")
 	}
-	id := pickSticker(items, p, recent, hint, query, vectors)
 	if id == "" {
 		return &mcp.GatewayError{Code: "not_found"}
 	}

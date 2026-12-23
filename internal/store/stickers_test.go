@@ -138,3 +138,46 @@ func TestStickerRefreshKeepsManualChanges(t *testing.T) {
 		t.Fatal("arbitrary label")
 	}
 }
+
+func TestStickerVectorFollowsEdits(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	x := Sticker{ID: "x", Weight: 1, Description: "cat", Emotion: "joy"}
+	check(db.SyncSaved(ctx, "a", []Sticker{x}))
+	check(db.Annotate(ctx, "a", []Sticker{x}))
+	check(db.SaveVector(ctx, "a", "model", x, []float32{1}))
+	old := x
+	x.Emotion = "sad"
+	check(db.EditStickers(ctx, "a", []Sticker{x}, true))
+	jobs, err := db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 1 || jobs[0].Kind != "embed" {
+		t.Fatal(jobs)
+	}
+	if db.SaveVector(ctx, "a", "model", old, []float32{1}) == nil {
+		t.Fatal("stale vector accepted")
+	}
+	vectors, err := db.StickerVectors(ctx, "a", "model", []Sticker{x})
+	check(err)
+	if len(vectors) != 0 {
+		t.Fatal(vectors)
+	}
+	x.Tags = "kitten"
+	check(db.EditStickers(ctx, "a", []Sticker{x}, true))
+	check(db.FinishAnalysis(ctx, "a", jobs[0], true, ""))
+	jobs, err = db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 1 || jobs[0].State != "waiting" {
+		t.Fatal(jobs)
+	}
+}

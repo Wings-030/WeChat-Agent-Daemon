@@ -225,14 +225,22 @@ func (s *Store) Saved(ctx context.Context, account string) ([]Sticker, error) {
 }
 
 func (s *Store) Annotate(ctx context.Context, account string, items []Sticker) error {
+	return s.EditStickers(ctx, account, items, false)
+}
+
+// EditStickers commits manual annotations and their requested reindex together.
+// Replacing a queued job gives it a new sequence so an older completion cannot
+// consume changes made while the embedding request was in flight.
+func (s *Store) EditStickers(ctx context.Context, account string, items []Sticker, reindex bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, item := range items {
-		var prior string
-		if e := tx.QueryRowContext(ctx, "SELECT annotation FROM saved_stickers WHERE account=? AND id=?", account, item.ID).Scan(&prior); e != nil {
+		var prior, caption string
+		var removed bool
+		if e := tx.QueryRowContext(ctx, "SELECT annotation,caption,removed FROM saved_stickers WHERE account=? AND id=?", account, item.ID).Scan(&prior, &caption, &removed); e != nil {
 			return e
 		}
 		var old Sticker
@@ -249,6 +257,12 @@ func (s *Store) Annotate(ctx context.Context, account string, items []Sticker) e
 			old.Category = sticker.Category(old.Category)
 		}
 		item.TrackEdits(old)
+		old.Caption, item.Caption = caption, caption
+		if reindex && !removed && item.Description != "" && old.EmbeddingText() != item.EmbeddingText() {
+			if _, e := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_jobs(account,id,kind,state) VALUES(?,?,'embed','waiting')", account, item.ID); e != nil {
+				return e
+			}
+		}
 		raw, _ := json.Marshal(item)
 		if item.Weight < 1 || item.Weight > 100 || len(raw) > 8192 {
 			return errors.New("invalid sticker annotation")
