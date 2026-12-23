@@ -6,7 +6,7 @@ window.stickerPanel = async ({view, panel, preview, call, mutate, load, node, bu
   const jobName=j=>j.Kind==="embed"?(english?"Embedding":"向量化"):tr("识图");
   const jobState=j=>j.State==="failed"?(english?"Failed":"失败")+" · "+j.Reason:(english?"Queued":"排队中");
   if (view==="sticker_settings") {
-    const {settings,jobs,total,described,vectors,frequent,embeddingReady,embeddingModel}=await call("sticker_settings");
+    const {settings,jobs,total,described,vectors,legacy,frequent,embeddingReady,embeddingModel}=await call("sticker_settings");
     const waiting=(jobs||[]).filter(j=>j.State==="waiting").length;
     const failed=(jobs||[]).filter(j=>j.State==="failed").length;
     const wall=node("div","","frequent-wall");
@@ -46,6 +46,8 @@ window.stickerPanel = async ({view, panel, preview, call, mutate, load, node, bu
     if (!embeddingReady) analysis.append(node("p",english?"Embeddings unavailable. Image analysis can still run.":"向量服务未就绪，仍可单独识图。"));
     analysis.append(node("h2",tr("分析")), progress,breakdown, row(analyze,retry,refresh,button(tr("刷新"),load)),
       node("small",blockers.length?blockers.join("；"):tr("首次同步建立基线。自动分析只处理新增收藏，失败或超时后需手动重试。")));
+    const oldCount=Object.keys(legacy||{}).length;
+    if (oldCount) analysis.append(node("small",english?oldCount+" older vectors remain searchable. Analyze to update vectors or reanalyze all to refresh categories.":oldCount+" 张旧向量仍可搜索。点「一键分析」更新向量，点「全部重新识图」重新分类。"));
     if (failed) {
       const failures=node("details");
       failures.append(node("summary",english?"Failure details":"失败详情"));
@@ -152,7 +154,7 @@ window.stickerPanel = async ({view, panel, preview, call, mutate, load, node, bu
   if (view==="stickers") {
     const {items,revision:version}=await call("stickers");
     const query=input(tr("搜索分类、标签、描述")), count=node("small"), results=node("div","","sticker-wall"), pager=node("div","","sticker-pager");
-    const {categories,totals,indexed,jobs,embeddingReady}=await call("sticker_settings");
+    const {categories,totals,indexed,legacy,jobs,embeddingReady}=await call("sticker_settings");
     function categorySelect(value="") {
       const select=node("select");
       select.setAttribute("aria-label",tr("分类"));
@@ -275,7 +277,7 @@ window.stickerPanel = async ({view, panel, preview, call, mutate, load, node, bu
       const usage=totals[id], last=usage?.LastUsed?new Date(usage.LastUsed*1000).toLocaleString(language):(english?"Never":"暂无");
       const metrics=node("div","","sticker-metrics");
       metrics.append(node("small",english?"Sent "+(usage?.Sends||0)+" times · Last sent "+last:"累计发送 "+(usage?.Sends||0)+" 次 · 最近发送 "+last),
-        node("small",[x.Description?(english?"Described":"已有描述"):(english?"Not analyzed":"待识图"),indexed[id]?(english?"Indexed":"向量已更新"):(english?"Index missing or outdated":"向量缺失或待更新")].join(" · ")));
+        node("small",[x.Description?(english?"Described":"已有描述"):(english?"Not analyzed":"待识图"),legacy?.[id]?(english?"Legacy vector":"旧向量可用"):indexed[id]?(english?"Indexed":"向量已更新"):(english?"Index missing or outdated":"向量缺失或待更新")].join(" · ")));
       for(const j of jobs||[]) if(j.ID===id) metrics.append(node("small",jobName(j)+" · "+jobState(j)));
       const actions=[row(button(tr("保存标注"),()=>{
         const data={ID:id};

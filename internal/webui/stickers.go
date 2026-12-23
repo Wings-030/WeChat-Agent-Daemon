@@ -104,7 +104,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 			return
 		}
 		cfg := s.cfgMgr.Get().Peripherals.Embedding
-		vectors, e := s.store.StickerVectors(r.Context(), q.Account, cfg.BaseURL+"#"+cfg.Model, items)
+		vectors, legacy, e := s.store.SearchVectors(r.Context(), q.Account, cfg.BaseURL+"#"+cfg.Model, items)
 		if e != nil {
 			err = e
 			return
@@ -155,7 +155,7 @@ func (s *Server) stickerSettings(w http.ResponseWriter, r *http.Request, q nativ
 			indexed[id] = true
 		}
 		result = map[string]any{
-			"categories": sticker.Categories(), "indexed": indexed, "totals": totals,
+			"categories": sticker.Categories(), "indexed": indexed, "legacy": legacy, "totals": totals,
 			"settings": p, "history": history, "jobs": jobs, "total": total, "described": described,
 			"vectors": len(vectors), "frequent": frequent, "embeddingReady": embeddingReady,
 			"embeddingModel": cfg.Model, "modelReady": strings.TrimSpace(p.Model) != "",

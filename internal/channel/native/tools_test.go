@@ -40,7 +40,7 @@ func TestStickerTools(t *testing.T) {
 	if err := db.SyncSaved(t.Context(), "a", []store.Sticker{{ID: "s"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MergeDescription(t.Context(), "a", "s", store.Sticker{Description: "happy cat"}); err != nil {
+	if err := db.MergeDescription(t.Context(), "a", "s", store.Sticker{Description: "happy cat"}, false); err != nil {
 		t.Fatal(err)
 	}
 	a := New(Options{Store: db, Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})

@@ -276,7 +276,7 @@ func (s *Store) EditStickers(ctx context.Context, account string, items []Sticke
 		item.TrackEdits(old)
 		old.Caption, item.Caption = caption, caption
 		if edit.Reindex && !removed && item.Description != "" && old.EmbeddingText() != item.EmbeddingText() {
-			if _, e := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_jobs(account,id,kind,state) VALUES(?,?,'embed','waiting')", account, item.ID); e != nil {
+			if e := queueStickerVector(ctx, tx, account, item.ID); e != nil {
 				return e
 			}
 		}

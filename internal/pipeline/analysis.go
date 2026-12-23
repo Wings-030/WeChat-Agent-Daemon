@@ -143,15 +143,8 @@ func (e *Engine) runAnalysis(ctx context.Context, account string, job store.Anal
 		if !current(ctx) {
 			return true, false, "analysis superseded"
 		}
-		if e.store.MergeDescription(ctx, account, item.ID, found) != nil {
+		if e.store.MergeDescription(ctx, account, item.ID, found, cfg.Peripherals.Embedding.Enabled) != nil {
 			return true, false, "save description failed"
-		}
-		// AutoAnalyze only gates automatic enqueue on sync. A manually queued
-		// description still proceeds to embedding when available.
-		if cfg.Peripherals.Embedding.Enabled {
-			if err := e.store.QueueAnalysis(ctx, account, "embed", item.ID); err != nil {
-				return true, false, "queue embedding failed"
-			}
 		}
 		return true, true, ""
 	}

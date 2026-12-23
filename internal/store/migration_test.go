@@ -29,6 +29,7 @@ func TestMigrationRemovesLegacyRoleColumns(t *testing.T) {
 		}
 	}
 	if _, err = db.ExecContext(ctx, `
+INSERT INTO sticker_usage(account,chat,sticker,used) VALUES('acc','room','x',10),('acc','room2','x',20),('else','room','x',30);
 INSERT INTO chat_sessions(channel,chat_id,engine,profile,agent_session_id,model_id,last_active_at_ms,last_reply_at_ms,created_at_ms,updated_at_ms,prompt_hash)
 VALUES('native','room','agy','old-a','sid-keep','model-keep',10,20,30,40,'hash-keep');
 INSERT INTO schedules(id,channel,account,chat,owner,profile,prompt,cron,next_ms,status,source)
@@ -47,6 +48,10 @@ VALUES('native','room','sender','old-b','agy','tool-keep','allowed','reason-keep
 		t.Fatal(err)
 	}
 	defer s.Close()
+	stats, err := s.StickerTotals(ctx, "acc")
+	if err != nil || stats["x"].Sends != 2 || stats["x"].LastUsed != 20 {
+		t.Fatal(stats, err)
+	}
 	for _, table := range []string{"chat_sessions", "schedules", "audit_logs"} {
 		rows, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
 		if err != nil {

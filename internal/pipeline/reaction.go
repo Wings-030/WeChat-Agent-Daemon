@@ -42,7 +42,7 @@ func SearchStickers(ctx context.Context, db *store.Store, account string, c conf
 			return sticker.Results{}, &mcp.GatewayError{Code: "invalid_arguments"}
 		}
 		if c.Enabled && text != "" {
-			vectors, err = db.SearchVectors(ctx, account, c.BaseURL+"#"+c.Model, items)
+			vectors, _, err = db.SearchVectors(ctx, account, c.BaseURL+"#"+c.Model, items)
 			switch {
 			case err != nil:
 				status = "index_error"

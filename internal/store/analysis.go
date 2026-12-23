@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"unicode/utf8"
@@ -85,7 +86,7 @@ func (s *Store) FinishAnalysis(ctx context.Context, a string, j AnalysisJob, ok 
 	return e
 }
 
-func (s *Store) MergeDescription(ctx context.Context, a, id string, found Sticker) error {
+func (s *Store) MergeDescription(ctx context.Context, a, id string, found Sticker, reindex bool) error {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -104,7 +105,17 @@ func (s *Store) MergeDescription(ctx context.Context, a, id string, found Sticke
 	if _, e = tx.ExecContext(ctx, "UPDATE saved_stickers SET annotation=? WHERE account=? AND id=?", string(data), a, id); e != nil {
 		return e
 	}
+	if reindex && item.Description != "" {
+		if e = queueStickerVector(ctx, tx, a, id); e != nil {
+			return e
+		}
+	}
 	return tx.Commit()
+}
+
+func queueStickerVector(ctx context.Context, tx *sql.Tx, account, id string) error {
+	_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO sticker_jobs(account,id,kind,state) VALUES(?,?,'embed','waiting')", account, id)
+	return err
 }
 
 func stickerDigest(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
@@ -144,19 +155,19 @@ func (s *Store) SaveVector(ctx context.Context, a, model string, x Sticker, v []
 	return tx.Commit()
 }
 func (s *Store) StickerVectors(ctx context.Context, a, model string, items []Sticker) (map[string][]float32, error) {
-	return s.loadStickerVectors(ctx, a, model, items, false)
+	vectors, _, err := s.loadStickerVectors(ctx, a, model, items, false)
+	return vectors, err
 }
 
-// Search can use a matching legacy description until the operator rebuilds
-// the index. Coverage and backfill must still detect these outdated rows.
-func (s *Store) SearchVectors(ctx context.Context, a, model string, items []Sticker) (map[string][]float32, error) {
+// SearchVectors includes description-only vectors until the user rebuilds them.
+func (s *Store) SearchVectors(ctx context.Context, a, model string, items []Sticker) (map[string][]float32, map[string]bool, error) {
 	return s.loadStickerVectors(ctx, a, model, items, true)
 }
 
-func (s *Store) loadStickerVectors(ctx context.Context, a, model string, items []Sticker, legacy bool) (map[string][]float32, error) {
+func (s *Store) loadStickerVectors(ctx context.Context, a, model string, items []Sticker, legacy bool) (map[string][]float32, map[string]bool, error) {
 	rows, e := s.db.QueryContext(ctx, "SELECT id,digest,vector FROM sticker_vectors WHERE account=? AND model=?", a, model)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	defer rows.Close()
 	wanted := map[string]string{}
@@ -169,19 +180,23 @@ func (s *Store) loadStickerVectors(ctx context.Context, a, model string, items [
 			}
 		}
 	}
+	old := map[string]bool{}
 	out := map[string][]float32{}
 	for rows.Next() {
 		var id, digest string
 		var raw []byte
 		if e = rows.Scan(&id, &digest, &raw); e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		if digest != "" && (wanted[id] == digest || previous[id] == digest) {
 			var v []float32
-			if json.Unmarshal(raw, &v) == nil {
+			if json.Unmarshal(raw, &v) == nil && len(v) > 0 {
+				if previous[id] == digest {
+					old[id] = true
+				}
 				out[id] = v
 			}
 		}
 	}
-	return out, rows.Err()
+	return out, old, rows.Err()
 }

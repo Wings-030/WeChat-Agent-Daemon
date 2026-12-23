@@ -49,7 +49,7 @@ func TestAvailableCategories(t *testing.T) {
 	}
 }
 
-func TestStickerSearchServiceFallback(t *testing.T) {
+func TestStickerSearchService(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, ":memory:")
 	if err != nil {
@@ -63,7 +63,13 @@ func TestStickerSearchServiceFallback(t *testing.T) {
 	if err = db.Annotate(ctx, "a", []store.Sticker{x}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(429) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok/embeddings" {
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1]}]}`))
+			return
+		}
+		w.WriteHeader(429)
+	}))
 	defer srv.Close()
 	c := config.PeripheralHTTPConfig{Enabled: true, APIKey: "test", BaseURL: srv.URL, Model: "mock"}
 	if err = db.SaveVector(ctx, "a", c.BaseURL+"#mock", x, []float32{1}); err != nil {
@@ -72,5 +78,17 @@ func TestStickerSearchServiceFallback(t *testing.T) {
 	result, err := SearchStickers(ctx, db, "a", c, store.StickerPolicy{Mode: "semantic"}, nil, mcp.Reaction{Emotion: "得意"})
 	if err != nil || result.VectorStatus != "query_failed" || result.Choose("semantic") != "s" {
 		t.Fatal(result, err)
+	}
+	c.BaseURL += "/ok"
+	if err = db.SaveVector(ctx, "a", c.BaseURL+"#mock", x, []float32{1}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = SearchStickers(ctx, db, "a", c, store.StickerPolicy{Mode: "semantic"}, nil, mcp.Reaction{Emotion: "自豪"})
+	if err != nil || result.VectorStatus != "ready" || result.Choose("semantic") != "s" {
+		t.Fatal(result, err)
+	}
+	stats, err := db.StickerTotals(ctx, "a")
+	if err != nil || len(stats) != 0 {
+		t.Fatal(stats, err)
 	}
 }

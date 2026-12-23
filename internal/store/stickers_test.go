@@ -111,7 +111,7 @@ func TestStickerRefreshKeepsManualChanges(t *testing.T) {
 		}
 	}
 	check(db.SyncSaved(ctx, "a", []Sticker{{ID: "x"}}))
-	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "old", Category: "Anime"}))
+	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "old", Category: "Anime"}, false))
 	items, err := db.Saved(ctx, "a")
 	check(err)
 	if items[0].Category != "其他" {
@@ -127,7 +127,7 @@ func TestStickerRefreshKeepsManualChanges(t *testing.T) {
 	}
 	check(db.FinishAnalysis(ctx, "a", jobs[0], false, "failed"))
 	check(db.QueueAnalysis(ctx, "a", "refresh", "x"))
-	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "新图", Category: "搞怪"}))
+	check(db.MergeDescription(ctx, "a", "x", Sticker{Description: "新图", Category: "搞怪"}, false))
 	item, err := db.SavedSticker(ctx, "a", "x")
 	check(err)
 	if item.Description != "新图" || item.Category != "开心" {
@@ -230,5 +230,48 @@ func TestReaddedStickerReindexesWithoutDescribing(t *testing.T) {
 	check(err)
 	if len(jobs) != 1 || jobs[0].Kind != "embed" {
 		t.Fatal(jobs)
+	}
+}
+
+func TestLegacyVectorsAndBatchCategories(t *testing.T) {
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := Open(ctx, ":memory:")
+	check(err)
+	defer db.Close()
+	items := []Sticker{{ID: "x", Weight: 7, Disabled: true, Description: "old"}, {ID: "y", Weight: 1, Description: "second"}}
+	check(db.SyncSaved(ctx, "a", items))
+	check(db.Annotate(ctx, "a", items))
+	_, err = db.db.ExecContext(ctx, "INSERT INTO sticker_vectors(account,id,model,digest,dimensions,vector) VALUES('a','x','model',?,1,'[1]')", stickerDigest("old"))
+	check(err)
+	current, err := db.StickerVectors(ctx, "a", "model", items)
+	check(err)
+	all, legacy, err := db.SearchVectors(ctx, "a", "model", items)
+	check(err)
+	if len(current) != 0 || len(all["x"]) != 1 || !legacy["x"] {
+		t.Fatal(current, all, legacy)
+	}
+	check(db.EditStickers(ctx, "a", []Sticker{{ID: "x", Category: "开心"}, {ID: "y", Category: "开心"}}, StickerEdit{CategoryOnly: true, Reindex: true}))
+	jobs, err := db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 2 {
+		t.Fatal(jobs)
+	}
+	check(db.FinishAnalysis(ctx, "a", jobs[0], false, "timeout"))
+	check(db.MergeDescription(ctx, "a", "x", Sticker{Category: "悲伤", Description: "new"}, true))
+	jobs, err = db.AnalysisJobs(ctx, "a")
+	check(err)
+	if len(jobs) != 2 || jobs[1].ID != "x" || jobs[1].State != "waiting" {
+		t.Fatal(jobs)
+	}
+	x, err := db.SavedSticker(ctx, "a", "x")
+	check(err)
+	if x.Category != "开心" || x.Description != "old" || !x.Disabled || x.Weight != 7 {
+		t.Fatal(x)
 	}
 }

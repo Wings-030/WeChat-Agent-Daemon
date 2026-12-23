@@ -64,7 +64,7 @@ func TestAnalysisSkipsWhileChatBusy(t *testing.T) {
 	if err = db.SyncSaved(ctx, "a", []store.Sticker{{ID: "x", Description: "desc"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.MergeDescription(ctx, "a", "x", store.Sticker{Description: "desc"}); err != nil {
+	if err = db.MergeDescription(ctx, "a", "x", store.Sticker{Description: "desc"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.QueueAnalysis(ctx, "a", "embed", "x"); err != nil {
@@ -101,7 +101,7 @@ func TestAnalysisFailureRecordsReason(t *testing.T) {
 	if err = db.SyncSaved(ctx, "a", []store.Sticker{{ID: "x", Description: "desc"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.MergeDescription(ctx, "a", "x", store.Sticker{Description: "desc"}); err != nil {
+	if err = db.MergeDescription(ctx, "a", "x", store.Sticker{Description: "desc"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.QueueAnalysis(ctx, "a", "embed", "x"); err != nil {
