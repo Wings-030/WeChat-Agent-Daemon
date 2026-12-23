@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"embed"
+	"fmt"
 	"strings"
 )
 
@@ -39,26 +40,17 @@ func StickerAnalysis(categories []string) string {
 	return Text("sticker") + " " + strings.Join(categories, ", ")
 }
 
-// StickerGuidance describes the active strategy without exposing unavailable choices.
-func StickerGuidance(mode, tendency string, available []string) string {
-	frequency := map[string]string{
-		"low":    "Use stickers sparingly, for strong reactions.",
-		"normal": "Use a sticker when it naturally adds to the conversation.",
-		"high":   "Often consider a sticker in casual conversation. Keep serious replies appropriate.",
-	}[tendency]
-	switch mode {
-	case "exact":
-		return Join(frequency, "Call wechat_list_stickers, choose by description or caption and call wechat_send_sticker with source_kind=saved and the matching sticker_id.")
-	case "category":
-		if len(available) == 0 {
-			return "No saved categories available for this chat. Reply without a sticker."
-		}
-		return Join(frequency, "Call wechat_react_sticker with one exact category label. Available categories and counts: "+strings.Join(available, ", "))
-	case "random":
-		return Join(frequency, "Call wechat_react_sticker without hints for a random sticker.")
-	default:
-		return Join(frequency, "Call wechat_react_sticker with a brief Simplified Chinese emotion and scene. Omit category. Prioritize the feeling over character or appearance.")
+const StickersUnavailable = "[Sticker: unavailable]"
+
+func StickerGuidance(mode, tendency string, limit int, available []string) string {
+	state := fmt.Sprintf("[Sticker: %s, %s, max=%d]", mode, tendency, limit)
+	if mode != "category" {
+		return state
 	}
+	if len(available) == 0 {
+		return StickersUnavailable
+	}
+	return state + "\nAvailable: " + strings.Join(available, ", ")
 }
 
 func Join(parts ...string) string {

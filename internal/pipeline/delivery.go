@@ -60,6 +60,8 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 	if spec.Channel == "native" && d.ch != nil {
 		hooks.SendText = d.toolText
 		if _, ok := d.ch.(stickerSource); ok && e.store != nil {
+			spec.SystemPrompt = prompts.Join(spec.SystemPrompt, prompts.Text("stickers"))
+			d.turnNotes = prompts.StickersUnavailable
 			d.modes = make(map[string]string)
 			d.allowTargets = spec.IsNativeAdmin()
 			if d.allowTargets {
@@ -74,21 +76,31 @@ func (e *Engine) newDelivery(ctx context.Context, spec *runtime.SessionSpec, acc
 					hooks.React = d.react
 				}
 				if e.cfgFn != nil {
-					d.turnNotes = e.cfgFn().Prompts.Sticker
+					spec.SystemPrompt = prompts.Join(spec.SystemPrompt, e.cfgFn().Prompts.Sticker)
 				}
-				var available []string
-				if p.Mode == "category" {
-					items, _ := e.store.Saved(ctx, account)
-					recent, cooling, err := e.store.RecentStickers(ctx, account, d.chat, p)
-					if err == nil && !cooling {
-						available = availableCategories(items, p, recent)
-					}
-				}
-				d.turnNotes = prompts.Join(d.turnNotes, fmt.Sprintf(prompts.Text("stickers"), p.Tendency, p.Mode, *p.Limit), prompts.StickerGuidance(p.Mode, p.Tendency, available))
+				d.turnNotes = e.stickerNotes(ctx, account, d.chat, p)
 			}
 		}
 	}
 	return d
+}
+
+func (e *Engine) stickerNotes(ctx context.Context, account, chat string, p store.StickerPolicy) string {
+	var available []string
+	if p.Mode == "category" || *p.Cooldown > 0 {
+		recent, cooling, err := e.store.RecentStickers(ctx, account, chat, p)
+		if err != nil || cooling {
+			return prompts.StickersUnavailable
+		}
+		if p.Mode == "category" {
+			items, err := e.store.Saved(ctx, account)
+			if err != nil {
+				return prompts.StickersUnavailable
+			}
+			available = availableCategories(items, p, recent)
+		}
+	}
+	return prompts.StickerGuidance(p.Mode, p.Tendency, *p.Limit, available)
 }
 
 func availableCategories(items []store.Sticker, p store.StickerPolicy, recent map[string]bool) []string {

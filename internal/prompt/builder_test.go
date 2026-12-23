@@ -33,3 +33,9 @@ func TestRenderedContext(t *testing.T) {
 		}
 	}
 }
+
+func TestStickerCategoryState(t *testing.T) {
+	if got := StickerGuidance("category", "low", 1, []string{"开心 (2)", "其他 (1)"}); got != "[Sticker: category, low, max=1]\nAvailable: 开心 (2), 其他 (1)" {
+		t.Fatal(got)
+	}
+}

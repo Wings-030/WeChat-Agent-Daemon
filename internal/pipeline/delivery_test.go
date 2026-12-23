@@ -106,7 +106,7 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	}
 	r := mcp.SendStickerRequest{ChatID: "chat", SourceKind: "saved", StickerID: "x"}
 	d := start()
-	if lastSpec.SystemPrompt != "stable system prompt" || !strings.Contains(d.turnNotes, "Stickers:") {
+	if lastSpec.SystemPrompt != prompt.Join("stable system prompt", prompt.Text("stickers")) || d.turnNotes != "[Sticker: random, normal, max=1]" {
 		t.Fatalf("sticker policy must use per-turn notes, got prompt=%q notes=%q", lastSpec.SystemPrompt, d.turnNotes)
 	}
 	if err = h.React(ctx, mcp.Reaction{}); err != nil {
@@ -121,7 +121,9 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	if _, err = d.finish(ctx, runtime.TurnResult{}, config.PipelineConfig{}, false); err == nil || len(ch.events) != 0 {
 		t.Fatal("sent after disable")
 	}
-	start()
+	if disabled := start(); disabled.turnNotes != prompt.StickersUnavailable {
+		t.Fatal(disabled.turnNotes)
+	}
 	if h.Queue != nil || h.React != nil {
 		t.Fatal("disabled hooks")
 	}
@@ -144,10 +146,30 @@ func TestStickerPolicyAtQueueAndDelivery(t *testing.T) {
 	seconds := 60
 	p.Cooldown = &seconds
 	save()
-	start()
+	if cooling := start(); cooling.turnNotes != prompt.StickersUnavailable {
+		t.Fatal(cooling.turnNotes)
+	}
 	r.StickerID = "y"
 	if h.Queue(ctx, r) == nil {
 		t.Fatal("cooldown")
+	}
+	cfg := config.Default()
+	cfg.Prompts.Sticker = "我的表情规则"
+	e.cfgFn = func() *config.Config { return cfg }
+	wantSystem := prompt.Join("stable system prompt", prompt.Text("stickers"), cfg.Prompts.Sticker)
+	limit := 2
+	for _, mode := range []string{"exact", "random", "semantic", "mixed", "category"} {
+		p = store.StickerPolicy{Mode: mode, Tendency: "high", Limit: &limit}
+		save()
+		turn := start()
+		want := "[Sticker: " + mode + ", high, max=2]"
+		if mode == "category" {
+			want = prompt.StickersUnavailable
+		}
+		if lastSpec.SystemPrompt != wantSystem || turn.turnNotes != want || (h.React == nil) != (mode == "exact") {
+			t.Fatalf("%s: %q %q", mode, lastSpec.SystemPrompt, turn.turnNotes)
+		}
+		turn.seal()
 	}
 }
 
@@ -404,7 +426,7 @@ func TestRepeatedPromptBudget(t *testing.T) {
 		name, text string
 		limit      int
 	}{
-		{"sticker", d.turnNotes, 397},
+		{"sticker", d.turnNotes, 40},
 		{"public", public, 160},
 		{"admin", admin, 280},
 		{"random", prompt.Text("group_probability"), 182},

@@ -51,7 +51,7 @@ func TestToolCatalogCopies(t *testing.T) {
 }
 
 func TestRenderedTemplates(t *testing.T) {
-	for key, args := range map[string][]any{"pat_event": {"peer"}, "pat_context": {"body"}, "stickers": {"normal", "exact", 1}} {
+	for key, args := range map[string][]any{"pat_event": {"peer"}, "pat_context": {"body"}} {
 		if got := fmt.Sprintf(Text(key), args...); strings.Contains(got, "%!") {
 			t.Errorf("%s: %s", key, got)
 		}

@@ -53,9 +53,10 @@ func (e *Engine) PreviewPrompt(ctx context.Context, r ProactiveRequest) (PromptP
 	if spec.DraftOnly {
 		out.System = draftSystem(cfg)
 	} else {
-		out.System = e.chatSystem(cfg, ch, admin)
+		spec.SystemPrompt = e.chatSystem(cfg, ch, admin)
 		d := e.newDelivery(ctx, &spec, account, valid, &hooks)
 		defer d.seal()
+		out.System = spec.SystemPrompt
 		input.TurnNotes = d.turnNotes
 		if live, ok := e.rt.(interface {
 			PreviewInput(runtime.SessionSpec, runtime.PromptInput) runtime.PromptInput
