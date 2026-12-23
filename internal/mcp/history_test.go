@@ -95,6 +95,21 @@ func TestHistoryScopeAndPaging(t *testing.T) {
 	if got := read(nil); len(got.Messages) != 2 {
 		t.Fatal(got)
 	}
+	scheduled := runtime.SessionSpec{
+		TurnPermissions: runtime.ProactivePermissions("native", true, false),
+		Purpose:         "scheduled", ChatID: chat, Audience: &a, Valid: b.Valid,
+	}
+	s.AttachTurn(ctx, &scheduled, b.Capabilities, TurnHooks{})
+	token, _, release, err := scheduled.BindMCP("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	task := s.sessions[token]
+	result, _, err := s.groupHistory(ctx, task, map[string]any{"chat_id": "else@chatroom"})
+	if err != nil || len(result.(historyPage).Messages) != 1 || task.IsNativeAdmin() {
+		t.Fatal("scheduled administrator cross-group read", result, err)
+	}
 	groupAdmin := b
 	groupAdmin.Admin = true
 	other, _, err := s.groupHistory(ctx, groupAdmin, map[string]any{"chat_id": "else@chatroom"})

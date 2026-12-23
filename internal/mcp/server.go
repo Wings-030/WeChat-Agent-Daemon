@@ -44,6 +44,7 @@ type TurnHooks struct {
 // and the verified sender's live administrator status.
 type SessionBinding struct {
 	runtime.TurnPermissions
+	scheduled       bool
 	patSource       string
 	Hooks           TurnHooks
 	Audience        *memory.Audience
@@ -182,6 +183,7 @@ func (s *Server) AttachTurn(ctx context.Context, spec *runtime.SessionSpec, caps
 	spec.SetOutputDir = func(dir string) { output.Store(&dir) }
 	binding := SessionBinding{
 		TurnPermissions: spec.TurnPermissions,
+		scheduled:       spec.Purpose == "scheduled",
 		Hooks:           hooks,
 		Audience:        spec.Audience,
 		ChatID:          spec.ChatID,

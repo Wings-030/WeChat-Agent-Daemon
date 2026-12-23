@@ -14,8 +14,14 @@ import (
 	"wechat-agent-daemon/internal/runtime"
 )
 
+// Scheduled administrators can explicitly read other groups without
+// granting automated turns the identity of a live Native speaker.
+func (b SessionBinding) canReadOtherGroups() bool {
+	return b.IsNativeAdmin() || (b.scheduled && b.Channel == "native" && b.Admin && !b.DraftOnly)
+}
+
 func (s *Server) historyAccount(b SessionBinding) string {
-	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.IsNativeAdmin() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
+	if s.state == nil || s.memory == nil || s.config == nil || b.Valid == nil || !b.Capabilities.ReadMessages || b.Channel != "native" || b.Audience == nil || !(b.canReadOtherGroups() || (strings.HasSuffix(b.ChatID, "@chatroom") && b.Audience.Group)) {
 		return ""
 	}
 	cfg := s.config()
@@ -30,15 +36,18 @@ func (s *Server) historyAccount(b SessionBinding) string {
 }
 
 func historyTool(b SessionBinding) toolDefinition {
-	props := b.targetProps(map[string]any{
+	props := map[string]any{
 		"before":  map[string]any{"type": "integer", "minimum": 1},
 		"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
 		"keyword": stringProp(),
 		"since":   stringProp(),
 		"until":   stringProp(),
-	})
+	}
+	if b.canReadOtherGroups() {
+		props["chat_id"] = stringProp()
+	}
 	var required []string
-	if b.IsNativeAdmin() && !strings.HasSuffix(b.ChatID, "@chatroom") {
+	if b.canReadOtherGroups() && !strings.HasSuffix(b.ChatID, "@chatroom") {
 		required = []string{"chat_id"}
 	}
 	return defineTool("wechat_group_history", props, required)
@@ -112,8 +121,14 @@ func (s *Server) groupHistory(ctx context.Context, b SessionBinding, args map[st
 	if account == "" || !b.Valid() {
 		return nil, "permission_denied", denied
 	}
-	chat, err := s.nativeTarget(b, args)
-	if err != nil || !strings.HasSuffix(chat, "@chatroom") {
+	chat := b.ChatID
+	if _, explicit := args["chat_id"]; explicit {
+		if !b.canReadOtherGroups() {
+			return nil, "permission_denied", denied
+		}
+		chat = strings.TrimSpace(strArg(args, "chat_id"))
+	}
+	if !safeID(chat) || !strings.HasSuffix(chat, "@chatroom") {
 		return nil, "permission_denied", denied
 	}
 	window := memory.Window(b.Channel, account, chat)

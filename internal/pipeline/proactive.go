@@ -85,11 +85,20 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 	cfg := e.cfgFn()
 	model = cfg.Runtime.Agy.ModelFor(chName, chatID)
 	isGroup, admin := proactiveTarget(cfg, chName, chatID)
+	// The destination controls audience and formatting. The current task owner
+	// controls execution, without impersonating a live WeChat speaker.
+	executionAdmin := admin
+	if task := req.scheduled; task != nil {
+		executionAdmin = runtime.IsAdmin(cfg.Admins, chName, task.Owner, false)
+	}
 	account, enabled := channelAccount(cfg, chName)
 	valid := func() bool {
 		current := e.cfgFn()
-		if req.scheduled != nil && (!e.taskAllowed(current, req.scheduled.Target) || !e.store.TaskExists(ctx, req.scheduled.ID)) {
-			return false
+		if task := req.scheduled; task != nil {
+			if runtime.IsAdmin(current.Admins, chName, task.Owner, false) != executionAdmin ||
+				!e.taskAllowed(current, task.Target) || !e.store.TaskExists(ctx, task.ID) {
+				return false
+			}
 		}
 		if VerifiedPair(current) != VerifiedPair(cfg) {
 			return false
@@ -234,11 +243,11 @@ func (e *Engine) TriggerProactive(ctx context.Context, req ProactiveRequest) (re
 
 	spec := runtime.SessionSpec{
 		AccountID:       account,
-		TurnPermissions: runtime.ProactivePermissions(chName, admin, false),
+		TurnPermissions: runtime.ProactivePermissions(chName, executionAdmin, false),
 		Audience:        &aud,
 		ChatID:          chatID,
 		ModelID:         model,
-		SystemPrompt:    e.chatSystem(cfg, chName, admin),
+		SystemPrompt:    e.chatSystem(cfg, chName, executionAdmin),
 		MediaSandboxDir: sandboxDir,
 	}
 	spec.TraceID = trace

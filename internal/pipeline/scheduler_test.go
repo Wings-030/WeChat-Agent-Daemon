@@ -77,7 +77,7 @@ func TestDispatchScheduled(t *testing.T) {
 	}
 }
 
-func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
+func TestDispatchScheduledUsesCurrentOwnerPermissions(t *testing.T) {
 	ctx := t.Context()
 	c := config.Default()
 	c.Channels.Native.Enabled = true
@@ -102,8 +102,8 @@ func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
 		owner     string
 		wantAdmin bool
 	}{
-		{"admin-group", "group@chatroom", "owner", false},
-		{"admin-friend", "friend", "owner", false},
+		{"admin-group", "group@chatroom", "owner", true},
+		{"admin-friend", "friend", "owner", true},
 		{"admin-self", "owner", "owner", true},
 		{"member-self", "friend", "friend", false},
 	} {
@@ -114,6 +114,32 @@ func TestDispatchScheduledDerivesCapabilitiesFromTargetChat(t *testing.T) {
 					t.Errorf("unexpected scheduled session: ephemeral=%v purpose=%q chat=%q", spec.Ephemeral, spec.Purpose, spec.ChatID)
 				}
 				gotAdmin = spec.Admin
+				policy := runtime.NewPolicyEngine(c.Security, nil)
+				for _, tool := range []string{"read_file", "invoke_subagent"} {
+					decision := policy.Evaluate(ctx, runtime.PermissionRequest{
+						TurnPermissions: spec.TurnPermissions, ChatID: spec.ChatID, Engine: "agy",
+						ToolName: tool, Args: map[string]any{"path": "/root/schedules/group_tasks.md"},
+					})
+					if decision.Allowed != tc.wantAdmin {
+						t.Errorf("%s: %+v", tool, decision)
+					}
+				}
+				if spec.IsNativeAdmin() || spec.Audience == nil || spec.Audience.Admin != (tc.chat == "owner") || spec.Audience.Group != strings.HasSuffix(tc.chat, "@chatroom") {
+					t.Fatalf("unexpected speaker or audience: %+v %+v", spec.TurnPermissions, spec.Audience)
+				}
+				if !spec.Valid() {
+					t.Fatal("initial binding invalid")
+				}
+				if tc.wantAdmin {
+					previous := c
+					updated := *c
+					updated.Admins.NativeIDs = nil
+					c = &updated
+					if spec.Valid() {
+						t.Error("binding survived owner revocation")
+					}
+					c = previous
+				}
 				return "ok", nil
 			}
 			now := time.Now()

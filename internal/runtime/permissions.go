@@ -49,10 +49,10 @@ type TurnPermissions struct {
 
 const webUISender = "webui_admin"
 
-// ProactivePermissions uses the destination's privileges for agent actions.
+// ProactivePermissions uses the verified execution role for automated actions.
 // Drafts keep their audience for reads but never run as administrators.
-func ProactivePermissions(channel string, targetAdmin, draft bool) TurnPermissions {
-	return TurnPermissions{Channel: channel, SenderID: webUISender, Admin: targetAdmin && !draft, DraftOnly: draft}
+func ProactivePermissions(channel string, executionAdmin, draft bool) TurnPermissions {
+	return TurnPermissions{Channel: channel, SenderID: webUISender, Admin: executionAdmin && !draft, DraftOnly: draft}
 }
 
 // IsNativeAdmin identifies an actual Native administrator speaking this turn.
