@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -368,6 +370,50 @@ func TestStickerTargetFollowsSpeaker(t *testing.T) {
 		rows, err := db.TargetHistory(ctx, "native", "a", chat, time.Time{}, 10)
 		if err != nil || len(rows) != want {
 			t.Fatal(chat, rows, err)
+		}
+	}
+}
+
+// Measure only repeated instructions, excluding the message and system prompt.
+// Character counts are deterministic across providers and are not token counts.
+func TestRepeatedPromptBudget(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := &Engine{channels: channel.NewRegistry(), store: db}
+	e.channels.Register(&deliveryChannel{stubChannel: stubChannel{name: "native"}})
+	if err := db.SaveStickerPolicy(ctx, "a", "g", store.StickerPolicy{Mode: "semantic"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "native"}, ChatID: "g"}
+	d := e.newDelivery(ctx, &spec, "a", func() bool { return true }, &mcp.TurnHooks{})
+	defer d.seal()
+	header := func(admin bool) string {
+		b := DebouncedBatch{IsGroup: true, TurnPermissions: runtime.TurnPermissions{Admin: admin}, Items: []DebouncedItem{{}}}
+		timeline := groupTimeline(b, []string{"hello"}, nil, config.PipelineConfig{})
+		return timeline[:strings.LastIndexByte(timeline, '\n')]
+	}
+	public, admin := header(false), header(true)
+	if public == admin || !strings.Contains(d.turnNotes, "semantic") {
+		t.Fatal(public, admin, d.turnNotes)
+	}
+	for _, tc := range []struct {
+		name, text string
+		limit      int
+	}{
+		{"sticker", d.turnNotes, 397},
+		{"public", public, 160},
+		{"admin", admin, 280},
+		{"random", prompt.Text("group_probability"), 182},
+		{"pat", prompt.Text("pat"), 143},
+	} {
+		n := utf8.RuneCountInString(tc.text)
+		t.Logf("%s: %d characters", tc.name, n)
+		if n == 0 || n > tc.limit {
+			t.Errorf("%s: expected 1..%d characters, got %d", tc.name, tc.limit, n)
 		}
 	}
 }
