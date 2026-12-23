@@ -202,11 +202,14 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		return PermissionDecision{Allowed: true, Reason: "admin_allow"}
 	}
 
-	// agy reports MCP calls as execute. Allow only wxagd's exact pat tool;
-	// its handler still binds the destination to the active conversation.
+	// agy reports MCP calls as execute. Only allow named wxagd interactions
+	// whose handlers enforce the current chat and delivery policy.
 	kind := strings.ToLower(strings.TrimSpace(req.ToolKind))
-	if req.Channel == "native" && req.Engine == "agy" && kind != "edit" && kind != "delete" && isPatRequest(req) {
-		return PermissionDecision{Allowed: true, Reason: "public_allow_wechat_pat"}
+	if req.Channel == "native" && req.Engine == "agy" && kind != "edit" && kind != "delete" {
+		switch tool := interactionTool(req); tool {
+		case "wechat_pat", "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_send_sticker", "wechat_react_sticker":
+			return PermissionDecision{Allowed: true, Reason: "public_allow_" + tool}
+		}
 	}
 	// 3. Everyone else enforces strict default-deny.
 	switch kind {
@@ -266,19 +269,22 @@ func (p *PolicyEngine) recordDecision(ctx context.Context, req PermissionRequest
 	})
 }
 
-func isPatRequest(req PermissionRequest) bool {
-	if req.ToolName == "mcp__wxagd__wechat_pat" || req.ToolName == "wechat_pat" {
-		return true
-	}
+func interactionTool(req PermissionRequest) string {
 	if req.ToolName != "call_mcp_tool" {
-		return false
+		return strings.TrimPrefix(req.ToolName, "mcp__wxagd__")
 	}
-	// Depending on the ACP version string values may still be JSON-quoted.
-	matches := func(key, want string) bool {
-		v, ok := req.Args[key].(string)
-		return ok && (v == want || v == fmt.Sprintf("%q", want))
+	// Some ACP versions keep the JSON quotes around string arguments.
+	field := func(key string) string {
+		value, _ := req.Args[key].(string)
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			return value[1 : len(value)-1]
+		}
+		return value
 	}
-	return matches("ServerName", "wxagd") && matches("ToolName", "wechat_pat")
+	if field("ServerName") != "wxagd" {
+		return ""
+	}
+	return field("ToolName")
 }
 
 func normalizeToolNames(toolName string) (full string, base string) {

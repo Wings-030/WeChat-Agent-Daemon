@@ -213,13 +213,16 @@ func TestAuditNeverIncludesNestedSecrets(t *testing.T) {
 	}
 }
 
-func TestPatPermission(t *testing.T) {
+func TestInteractionPermission(t *testing.T) {
 	p := NewPolicyEngine(config.Default().Security, nil)
 	req := PermissionRequest{TurnPermissions: TurnPermissions{Channel: "native"}, Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool"}
 	for _, tc := range []struct {
 		server, tool string
 		allow        bool
 	}{
+		{"wxagd", "wechat_list_stickers", true}, {"wxagd", "wechat_list_sticker_packs", true},
+		{"wxagd", "wechat_send_sticker", true}, {"wxagd", "wechat_react_sticker", true},
+		{"other", "wechat_send_sticker", false}, {"wxagd", "wechat_prepare_sticker", false},
 		{"wxagd", "wechat_pat", true}, {`"wxagd"`, `"wechat_pat"`, true}, {"other", "wechat_pat", false}, {"wxagd", "wechat_send_text", false}, {"", "", false},
 	} {
 		req.Args = map[string]any{"ServerName": tc.server, "ToolName": tc.tool, "Arguments": "{}"}

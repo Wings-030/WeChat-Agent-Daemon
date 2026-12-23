@@ -11,6 +11,7 @@ import (
 	"testing"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/store"
 )
 
 func TestStickerTools(t *testing.T) {
@@ -31,10 +32,24 @@ func TestStickerTools(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	a := New(Options{Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})
+	db, err := store.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.SyncSaved(t.Context(), "a", []store.Sticker{{ID: "s"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MergeDescription(t.Context(), "a", "s", store.Sticker{Description: "happy cat"}); err != nil {
+		t.Fatal(err)
+	}
+	a := New(Options{Store: db, Config: config.NativeChannelConfig{AccountID: "a", BaseURL: srv.URL}})
 	for _, r := range []mcp.NativeRequest{{Tool: "wechat_list_stickers"}, {Tool: "wechat_list_stickers", Pack: "p"}, {Tool: "wechat_list_sticker_packs"}, {Tool: "wechat_prepare_sticker", Job: "j"}} {
 		out, err := a.NativeAction(t.Context(), r)
 		raw, _ := json.Marshal(out)
+		if strings.Contains(string(raw), "happy cat") != (r.Tool == "wechat_list_stickers" && r.Pack == "") {
+			t.Fatal(string(raw))
+		}
 		if err != nil || strings.Contains(string(raw), "secret") {
 			t.Fatal(out, err)
 		}

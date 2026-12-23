@@ -341,6 +341,23 @@ func newTestConfig(dir string) *config.Config {
 	return cfg
 }
 
+func TestParseSticker(t *testing.T) {
+	for _, raw := range []string{
+		"{\"description\":\"smile\",\"tags\":\"a, b\"}",
+		"```json\r\n{\"Description\":\"smile\",\"Tags\":[\"a\",\"b\"],\"Disabled\":true}\r\n```",
+	} {
+		item, err := parseSticker(raw)
+		if err != nil || item.Description != "smile" || item.Tags != "a, b" || item.Disabled {
+			t.Fatal(item, err)
+		}
+	}
+	for _, raw := range []string{"{}", "{\"Description\":\" \"}", "{\"Description\":\"x\"} trailing", "{\"Description\":\"x\",\"Tags\":42}"} {
+		if _, err := parseSticker(raw); err == nil {
+			t.Fatal(raw)
+		}
+	}
+}
+
 func TestStickerOriginalBytes(t *testing.T) {
 	cfg := newTestConfig(t.TempDir())
 	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, CommandFactory: fakeCommandFactory("sticker", "")})

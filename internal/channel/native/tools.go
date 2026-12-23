@@ -10,10 +10,12 @@ import (
 )
 
 type stickerItem struct {
-	ID      string `json:"id"`
-	Name    string `json:"name,omitempty"`
-	Caption string `json:"caption,omitempty"`
-	Pack    string `json:"packId,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Caption     string `json:"caption,omitempty"`
+	Pack        string `json:"packId,omitempty"`
+	Description string `json:"description,omitempty"`
+	Emotion     string `json:"emotion,omitempty"`
 }
 
 func (a *Adapter) NativeAction(ctx context.Context, r mcp.NativeRequest) (any, error) {
@@ -59,6 +61,22 @@ func (a *Adapter) NativeAction(ctx context.Context, r mcp.NativeRequest) (any, e
 	}
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return nil, err
+	}
+	if path == "custom-stickers" && a.store != nil {
+		saved, err := a.store.Saved(ctx, a.cfg.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[string]int, len(result.Items))
+		for i, item := range result.Items {
+			byID[item.ID] = i
+		}
+		for _, item := range saved {
+			if i, ok := byID[item.ID]; ok && !item.Removed && !item.Disabled {
+				result.Items[i].Description = item.Description
+				result.Items[i].Emotion = item.Emotion
+			}
+		}
 	}
 	return result, nil
 }

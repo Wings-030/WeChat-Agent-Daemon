@@ -3,6 +3,7 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -55,7 +56,7 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 		return store.Sticker{}, errQuotaPaused
 	}
 	call.stage = "prompt"
-	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.Text("sticker_request"), images, nil, func(u SessionUpdate) {
+	call.stop, call.usage, e = client.SessionPrompt(ctx, sid, prompts.StickerAnalysis(), images, nil, func(u SessionUpdate) {
 		a.observeTool(call, u)
 		if u.Type == "agent_message_chunk" && text.Len() < 8192 {
 			text.WriteString(u.Text)
@@ -71,8 +72,32 @@ func (a *Adapter) DescribeSticker(ctx context.Context, model string, original []
 	if text.Len() > 6000 {
 		return item, errLarge
 	}
-	if json.Unmarshal([]byte(text.String()), &item) != nil || strings.TrimSpace(item.Description) == "" {
-		return store.Sticker{}, errInvalid
+	return parseSticker(text.String())
+}
+
+func parseSticker(text string) (store.Sticker, error) {
+	text = strings.TrimSpace(text)
+	if header, body, ok := strings.Cut(text, "\n"); ok && (strings.EqualFold(strings.TrimSpace(header), "```json") || strings.TrimSpace(header) == "```") && strings.HasSuffix(body, "```") {
+		text = strings.TrimSpace(strings.TrimSuffix(body, "```"))
 	}
-	return item, nil
+	// Only accept annotation fields. Model output cannot set IDs or policy.
+	var wire struct {
+		Description, Text, Category, Emotion, Scene string
+		Tags                                        json.RawMessage
+	}
+	if json.Unmarshal([]byte(text), &wire) != nil {
+		return store.Sticker{}, fmt.Errorf("%w: expected one sticker JSON object with string fields", errInvalid)
+	}
+	if strings.TrimSpace(wire.Description) == "" {
+		return store.Sticker{}, fmt.Errorf("%w: missing sticker description", errInvalid)
+	}
+	var tags string
+	if len(wire.Tags) > 0 && json.Unmarshal(wire.Tags, &tags) != nil {
+		var list []string
+		if json.Unmarshal(wire.Tags, &list) != nil {
+			return store.Sticker{}, fmt.Errorf("%w: expected sticker tags as text or a string list", errInvalid)
+		}
+		tags = strings.Join(list, ", ")
+	}
+	return store.Sticker{Description: wire.Description, Text: wire.Text, Category: wire.Category, Emotion: wire.Emotion, Scene: wire.Scene, Tags: tags}, nil
 }
