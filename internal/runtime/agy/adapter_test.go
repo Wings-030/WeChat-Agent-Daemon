@@ -183,6 +183,10 @@ func TestHelperACPServer(t *testing.T) {
 				promptText = p.Prompt[0].Text
 			}
 
+			if mode == "cancel_second" && turnCount == 2 {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": "cancelled"}})
+				continue
+			}
 			if mode == "draft_empty" || mode == "draft_cancel" {
 				if mode == "draft_cancel" {
 					send(map[string]any{"jsonrpc": "2.0", "id": "1", "method": "session/request_permission", "params": map[string]any{"sessionId": p.SessionID, "toolCall": map[string]any{"name": "run_command", "kind": "execute", "args": map[string]any{"input": "private-prompt"}}, "options": []map[string]string{{"optionId": "deny", "kind": "reject_once"}}}})

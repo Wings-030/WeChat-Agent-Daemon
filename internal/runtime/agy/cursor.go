@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"maps"
 	"strings"
 	"wechat-agent-daemon/internal/runtime"
 )
@@ -33,14 +34,19 @@ func (c promptCursor) prepare(spec runtime.SessionSpec, in runtime.PromptInput, 
 		in.AdminProfile = ""
 	}
 	if len(in.MemoryItems) > 0 {
-		next.facts = map[string]bool{}
 		var lines []string
 		for _, item := range in.MemoryItems {
 			key := promptDigest(item.Version + "\n" + item.Line)
-			next.facts[key] = true
-			if !c.facts[key] {
-				lines = append(lines, item.Line)
+			if next.facts[key] {
+				continue
 			}
+			// A preview or failed turn must leave the live cursor untouched.
+			if len(lines) == 0 {
+				next.facts = make(map[string]bool, len(c.facts)+len(in.MemoryItems))
+				maps.Copy(next.facts, c.facts)
+			}
+			next.facts[key] = true
+			lines = append(lines, item.Line)
 		}
 		in.MemoryContext = strings.Join(lines, "\n")
 	}

@@ -290,12 +290,15 @@ func (a *Adapter) RunTurn(
 
 	now := time.Now().UTC()
 	a.procMu.Lock()
-	mp.cursor = nextCursor
+	completed := turnCtx.Err() == nil && (stopReason == "" || stopReason == "end_turn")
+	if completed {
+		mp.cursor = nextCursor
+		mp.systemPrompt = spec.SystemPrompt
+	}
 	mp.lastUsed = now
-	mp.systemPrompt = spec.SystemPrompt
 	a.procMu.Unlock()
 
-	if !spec.Ephemeral && a.store != nil {
+	if completed && !spec.Ephemeral && a.store != nil {
 		_ = a.store.UpsertChatSession(context.Background(), store.ChatSession{
 			Channel:        spec.Channel,
 			ChatID:         spec.ChatID,
