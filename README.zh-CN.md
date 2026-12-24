@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Wings-030/WeChat-Agent-Daemon/releases">Releases 下载</a> ·
   <a href="#30-秒本地预览零依赖云吸一口喵">本地预览</a> ·
   <a href="#效果预览">实机截图</a> ·
   <a href="#核心亮点">核心亮点</a> ·
@@ -99,7 +100,7 @@ go run ./cmd/wxagd -preview
 
 ## 快速安装
 
-准备把 `wxagd` 正式请回你的 Linux 服务器啦？跟着下面 4 步走就搞定喵！服务器没装 Go 的话，可以参考[手动部署指南](docs/deployment.zh-CN.md)在别的电脑编译好再传上去。
+准备把 `wxagd` 正式请回你的 Linux 服务器啦？跟着下面 4 步走就搞定喵！服务器没装 Go 的话，可以直接从 [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases) 下载预编译的 Linux（`amd64` / `arm64`）二进制压缩包（或在别的电脑上编译），按[手动部署指南](docs/deployment.zh-CN.md)安装。
 
 ### 1. 准备服务器
 

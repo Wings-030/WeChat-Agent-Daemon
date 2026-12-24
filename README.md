@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Wings-030/WeChat-Agent-Daemon/releases">Releases</a> ·
   <a href="#try-it-in-30-seconds-local-preview">Local Preview</a> ·
   <a href="#preview">Screenshots</a> ·
   <a href="#highlights">Highlights</a> ·
@@ -99,7 +100,7 @@ Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** and sign in with `admin`
 
 ## Quick Start
 
-Ready to adopt `wxagd` on your Linux server? Follow these 4 easy steps! No Go on the server? Build on another machine and upload via the [Manual Deployment Guide](docs/deployment.md).
+Ready to adopt `wxagd` on your Linux server? Follow these 4 easy steps! No Go on the server? Download a prebuilt Linux (`amd64` / `arm64`) archive from [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases) (or build on another machine) and follow the [Manual Deployment Guide](docs/deployment.md).
 
 ### 1. Prepare the server
 

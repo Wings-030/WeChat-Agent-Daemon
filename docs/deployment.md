@@ -3,14 +3,32 @@
 [Back to the README](../README.md) · [Simplified Chinese](deployment.zh-CN.md)
 
 - **New installation with Go on the server** — Follow the [quick start](../README.md#quick-start).
-- **No Go on the server** — Build on another computer and upload the files as described below.
-- **Already installed** — Use [`./update.sh`](../README.md#updates-and-removal) for a script installation or [manual updates and rollback](#manual-updates-and-rollback) for a manual installation.
+- **No Go on the server** — Download a prebuilt Linux (`amd64` / `arm64`) release archive from [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases), or build on another computer and upload the files as described below.
+- **Already installed** — Use [`./update.sh`](../README.md#troubleshooting-and-maintenance) for a script installation or [manual updates and rollback](#manual-updates-and-rollback) for a manual installation.
 
 ## Manual deployment
 
 These examples target an x86-64 Linux server. Run `agy`, Agent WeChat and this service under the same regular Linux account. Follow the [server preparation and AI sign-in steps](../README.md#1-prepare-the-server) first. The server needs systemd user services and the runtime tools. Only the build machine needs Git and Go.
 
-### 1. Build the program
+### 1. Obtain the Linux binary
+
+You can either download a prebuilt archive from [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases) or build from source.
+
+**Option A: Download from GitHub Releases (recommended without Go)**
+
+Download `wxagd_<version>_linux_amd64.tar.gz` (or `arm64`) and `checksums.txt` onto the server, verify the checksum, and extract the archive into `$HOME/wxagd-upload`:
+
+```bash
+mkdir -m 700 "$HOME/wxagd-upload"
+# After downloading the archive and checksums.txt into "$HOME/wxagd-upload":
+cd "$HOME/wxagd-upload"
+sha256sum -c checksums.txt --ignore-missing
+tar -xzf wxagd_*_linux_*.tar.gz --strip-components=1
+```
+
+Each release archive already contains `wxagd`, `config.example.yaml`, `wxagd.service`, and `LICENSE`. If you used Option A, skip step 2 and in step 3 replace `install -m 755 wxagd-linux-amd64 "$live/wxagd"` with `install -m 755 wxagd "$live/wxagd"`.
+
+**Option B: Build from source on another machine**
 
 Use Go 1.27.4 or later. From the repository root on the build machine, choose the commands for your operating system.
 

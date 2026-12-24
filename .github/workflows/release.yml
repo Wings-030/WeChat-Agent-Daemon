@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify before release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "${unformatted}" ]; then
+            echo "The following Go files are not formatted with gofmt:"
+            echo "${unformatted}"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Check shell scripts
+        run: bash -n install.sh update.sh uninstall.sh scripts/deploy.sh scripts/restore.sh
+
+  release:
+    name: Build & publish Linux release
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG_NAME: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and package Linux archives
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME}"
+          commit="$(git rev-parse --short HEAD)"
+          build_time="$(date -u +%FT%TZ)"
+          ldflags="-s -w -X main.version=${version} -X main.commit=${commit} -X main.buildTime=${build_time}"
+
+          rm -rf dist
+          mkdir -p dist
+
+          for arch in amd64 arm64; do
+            pkg_name="wxagd_${version}_linux_${arch}"
+            pkg_dir="dist/${pkg_name}"
+            mkdir -p "${pkg_dir}"
+
+            echo "Building ${pkg_name}..."
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" \
+              go build -trimpath -ldflags "${ldflags}" -o "${pkg_dir}/wxagd" ./cmd/wxagd
+            chmod 0755 "${pkg_dir}/wxagd"
+
+            cp configs/config.example.yaml "${pkg_dir}/config.example.yaml"
+            cp scripts/wxagd.service "${pkg_dir}/wxagd.service"
+            cp LICENSE "${pkg_dir}/LICENSE"
+
+            tar -czf "dist/${pkg_name}.tar.gz" -C dist "${pkg_name}"
+          done
+
+          "dist/wxagd_${version}_linux_amd64/wxagd" -version | grep -F "wxagd ${version} "
+
+          (
+            cd dist
+            sha256sum wxagd_*.tar.gz > checksums.txt
+            cat checksums.txt
+          )
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME}"
+          cat <<'EOF' | sed -e "s|__VERSION__|${version}|g" -e "s|__REPO__|${GITHUB_REPOSITORY}|g" > dist/release-notes.md
+          Prebuilt pure-Go Linux binaries for **WeChat Agent Daemon (`wxagd`) __VERSION__** (zero CGo, embedded web console).
+
+          ### Assets
+          - `wxagd___VERSION___linux_amd64.tar.gz` — Linux x86-64 (`amd64`)
+          - `wxagd___VERSION___linux_arm64.tar.gz` — Linux ARM64 (`arm64`)
+          - `checksums.txt` — SHA-256 checksums for all archives
+
+          Each archive includes `wxagd`, `config.example.yaml`, `wxagd.service`, and `LICENSE` (AGPL-3.0).
+
+          ### Verify & Extract
+          ```bash
+          sha256sum -c checksums.txt --ignore-missing
+          tar -xzf wxagd___VERSION___linux_amd64.tar.gz
+          ```
+
+          See the [Manual Deployment Guide](https://github.com/__REPO__/blob/__VERSION__/docs/deployment.md) ([中文指南](https://github.com/__REPO__/blob/__VERSION__/docs/deployment.zh-CN.md)) for installation and upgrade steps.
+          EOF
+
+          if gh release view "${version}" >/dev/null 2>&1; then
+            gh release upload "${version}" dist/*.tar.gz dist/checksums.txt --clobber
+          else
+            extra_args=()
+            if [[ "${version}" == *-* ]]; then
+              extra_args+=(--prerelease)
+            fi
+            gh release create "${version}" \
+              dist/*.tar.gz dist/checksums.txt \
+              --verify-tag \
+              --title "${version}" \
+              --notes-file dist/release-notes.md \
+              --generate-notes \
+              "${extra_args[@]}"
+          fi

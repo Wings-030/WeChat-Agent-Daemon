@@ -3,14 +3,32 @@
 [返回首页](../README.zh-CN.md) · [English](deployment.md)
 
 - **第一次安装，服务器有 Go**：用首页的[快速安装](../README.zh-CN.md#快速安装)即可。
-- **服务器没有 Go**：按下面的步骤在其他电脑上编译，再上传到服务器。
-- **已经安装**：脚本安装用 [`./update.sh`](../README.zh-CN.md#更新与卸载)，手动安装用[手动更新与回滚](#手动更新与回滚)。
+- **服务器没有 Go**：直接从 [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases) 下载预编译的 Linux（`amd64` / `arm64`）压缩包，或按下面的步骤在其他电脑上编译后上传到服务器。
+- **已经安装**：脚本安装用 [`./update.sh`](../README.zh-CN.md#运维与故障排查)，手动安装用[手动更新与回滚](#手动更新与回滚)。
 
 ## 手动部署
 
 示例适用于 x86-64 Linux 服务器。用同一个普通 Linux 用户运行 `agy`、Agent WeChat 和本服务。先完成首页的[环境准备和 AI 登录](../README.zh-CN.md#1-准备服务器)，手动部署的服务器需要 systemd 用户服务和相应的运行工具。Git 和 Go 只在编译机上使用。
 
-### 1. 在编译机上生成程序
+### 1. 获取 Linux 程序包
+
+你可以直接从 [GitHub Releases](https://github.com/Wings-030/WeChat-Agent-Daemon/releases) 下载预编译归档，或在编译机上自行编译。
+
+**方式 A：从 GitHub Releases 下载预编译包（服务器无 Go 时推荐）**
+
+下载对应架构的 `wxagd_<version>_linux_amd64.tar.gz`（或 `arm64`）和 `checksums.txt` 到服务器，校验后解压到 `$HOME/wxagd-upload`：
+
+```bash
+mkdir -m 700 "$HOME/wxagd-upload"
+# 将压缩包与 checksums.txt 下载到 "$HOME/wxagd-upload" 后执行：
+cd "$HOME/wxagd-upload"
+sha256sum -c checksums.txt --ignore-missing
+tar -xzf wxagd_*_linux_*.tar.gz --strip-components=1
+```
+
+每个 Release 压缩包内已包含 `wxagd`、`config.example.yaml`、`wxagd.service` 和 `LICENSE`。使用方式 A 时可跳过第 2 步，在第 3 步中将 `install -m 755 wxagd-linux-amd64 "$live/wxagd"` 改为 `install -m 755 wxagd "$live/wxagd"` 即可。
+
+**方式 B：在编译机上从源码生成程序**
 
 使用 Go 1.27.4 或更高版本。在仓库根目录根据你的系统选择一组命令。
 

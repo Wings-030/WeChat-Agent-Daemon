@@ -25,6 +25,7 @@ wxagd is a modular monolith. One pure Go daemon runs the message pipeline, sched
 | Location | Responsibility |
 | --- | --- |
 | `AGENTS.md`, `README.md`, `README.zh-CN.md`, `LICENSE` | Development guide, paired user guides and AGPL-3.0 license. Keep both READMEs synchronized for workflow changes. |
+| `.github/workflows/` | `ci.yml` runs formatting, `go vet`, `go test`, shell syntax checks and Linux builds. `release.yml` verifies, builds Linux `amd64`/`arm64` archives with checksums and publishes GitHub Releases on `v*` tags. |
 | `go.mod`, `go.sum`, `.gitignore` | Go module requirements, dependency checksums and local artifact exclusions. Reuse existing dependencies first. |
 | `cmd/` | Executable entry points. The daemon and its isolated preview share `cmd/wxagd/`. |
 | `internal/` | Private Go packages organized by responsibility. Use the package map below to find the implementation. |
