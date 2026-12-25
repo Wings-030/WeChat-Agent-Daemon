@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"wechat-agent-daemon/internal/config"
@@ -41,14 +42,16 @@ func (e *Engine) groupReply(batch DebouncedBatch, mode string, valid func() bool
 		if !ok {
 			return res, context.Canceled
 		}
-		req := mcp.SendTextRequest{ChatID: batch.ChatID}
-		if first {
+		resolve := func(replyMode, sourceID string) (mcp.SendTextRequest, error) {
 			resolver, ok := ch.(groupResolver)
 			if !ok {
-				return res, &mcp.GatewayError{Code: "target_unavailable"}
+				return mcp.SendTextRequest{}, &mcp.GatewayError{Code: "target_unavailable"}
 			}
 			var ids []string
 			for _, it := range batch.Items {
+				if sourceID != "" && it.MessageID != sourceID {
+					continue
+				}
 				if e.store != nil {
 					recalled, e := e.store.IsRecalled(ctx, batch.Channel, batch.ChatID, it.MessageID)
 					if e != nil || recalled {
@@ -57,16 +60,36 @@ func (e *Engine) groupReply(batch DebouncedBatch, mode string, valid func() bool
 				}
 				ids = append(ids, it.MessageID)
 			}
-			req, err = resolver.GroupTarget(ctx, batch.AccountID, batch.ChatID, batch.SenderID, mode, ids)
+			return resolver.GroupTarget(ctx, batch.AccountID, batch.ChatID, batch.SenderID, replyMode, ids)
+		}
+		send := func(req mcp.SendTextRequest) (mcp.SendResult, error) {
+			if !valid() || ctx.Err() != nil {
+				return mcp.SendResult{}, context.Canceled
+			}
+			req.Text = text
+			return ch.SendText(ctx, req)
+		}
+		req := mcp.SendTextRequest{ChatID: batch.ChatID}
+		if first {
+			req, err = resolve(mode, "")
 			if err != nil {
 				return res, err
 			}
 		}
-		if !valid() || ctx.Err() != nil {
-			return res, context.Canceled
+		res, err = send(req)
+		// Only a definitive pre-queue refusal permits a second submission.
+		// Revalidate the exact source, never switch to an older batch item.
+		var rejection *mcp.GatewayError
+		if req.QuoteMessageID != "" && res.Status == "failed" && errors.As(err, &rejection) && rejection.Code == "unsupported_quote_type" {
+			if !valid() || ctx.Err() != nil {
+				return res, context.Canceled
+			}
+			plain, resolveErr := resolve("plain", req.QuoteMessageID)
+			if resolveErr != nil {
+				return res, resolveErr
+			}
+			res, err = send(plain)
 		}
-		req.Text = text
-		res, err = ch.SendText(ctx, req)
 		if err == nil {
 			err = res.Check()
 		}

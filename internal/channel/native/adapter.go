@@ -419,6 +419,15 @@ func (a *Adapter) submitSend(ctx context.Context, body map[string]any, kind stri
 	var rejection *mcp.GatewayError
 	if ctx.Err() == nil && errors.As(err, &rejection) && rejection.HTTPStatus >= 400 && rejection.HTTPStatus < 500 {
 		switch rejection.Code {
+		case "unsupported_quote_type", "quote_content_unavailable", "quote_sender_unavailable", "quote_target_ambiguous",
+			"quote_target_mismatch", "quote_target_unavailable", "invalid_quote_reference", "invalid_quote_request":
+			if kind != "txt" || body["quote"] == nil || (rejection.Code == "unsupported_quote_type" && rejection.HTTPStatus != http.StatusBadRequest) {
+				break
+			}
+			// Log only known codes. Upstream free text may include private content.
+			a.logger.Warn("native quote rejected", "code", rejection.Code, "http_status", rejection.HTTPStatus, "idempotency_key", key)
+			res.Status = "failed"
+			return res, &mcp.GatewayError{Code: rejection.Code, HTTPStatus: rejection.HTTPStatus}
 		case "pat_reference_unavailable", "invalid_request", "invalid_arguments", "permission_denied", "auth_required", "rate_limited", "not_found":
 			res.Status = "failed"
 			return res, &mcp.GatewayError{Code: rejection.Code}

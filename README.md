@@ -46,7 +46,7 @@ One pure-Go binary ships a built-in **English & Simplified Chinese** web console
 
 ### 💬 Natural Chats, Good-Cat Etiquette in Groups
 - **No uninvited chaos**: Pick exactly which friends and groups the assistant replies to, starting locked-down and safe on fresh installs.
-- **Smart group manners**: Wake it up with `@mentions`, custom wake phrases, or a **WeChat pat** — when patted, it replies cleanly without quoting or mentioning anyone and even decides whether to pat back, while completely ignoring pats between other group members, meow~ 😼 Choose **quote / @mention / plain reply** globally or per group, and optionally let it chime in spontaneously.
+- **Smart group manners**: Wake it up with `@mentions`, custom wake phrases, or a **WeChat pat** — when patted, it replies cleanly without quoting or mentioning anyone and even decides whether to pat back, while completely ignoring pats between other group members, meow~ 😼 Choose **quote / @mention / plain reply** globally or per group, and optionally let it chime in spontaneously. In quote mode, messages that cannot be quoted, including WeChat notes, get a plain reply without an @mention.
 - **Voice & rich media**: Let `agy` listen directly to incoming WeChat voice notes, plug in a TTS provider for spoken replies, and send images, videos, albums, links, or contact cards.
 - **Semantic sticker battles**: Auto-collect and organize stickers across **8 categories** (`Joy`, `Affection`, `Sadness`, `Anger`, `Surprise`, `Silliness`, `Everyday`, `Other`), preview semantic match rankings before sending, and tune allowed categories globally or per chat! (≧▽≦)
 

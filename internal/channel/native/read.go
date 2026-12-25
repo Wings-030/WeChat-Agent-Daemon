@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -279,6 +280,25 @@ func (m nativeMessage) resolvedTime() time.Time {
 		}
 	}
 	return time.Now().UTC()
+}
+
+// canQuote mirrors Native v4.10.1 quote_send.rs for text replies. The
+// normalized KindOther includes both quotable links and unquotable notes.
+func (m nativeMessage) canQuote() bool {
+	id, err := strconv.ParseUint(m.ServerID, 10, 64)
+	if err != nil || id == 0 || strings.HasPrefix(m.ServerID, "0") {
+		return false
+	}
+	switch m.Type {
+	case 1, 3, 34, 42, 43, 47, 48:
+		return true
+	case 49:
+		switch m.AppMessageType {
+		case 1, 3, 4, 5, 6, 8, 19, 51, 57, 87:
+			return true
+		}
+	}
+	return false
 }
 
 func (m nativeMessage) kind() channel.MessageKind {

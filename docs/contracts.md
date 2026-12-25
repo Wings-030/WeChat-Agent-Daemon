@@ -96,11 +96,12 @@
   - `message.updated`：`{messageId, threadId, direction, origin, change?}`（如 `file_upload_completed`、`voice_note_finished`）。
   - `media.ready`、`job.updated`、`send.updated`、`account.connection`（`state: renewed|auth_required|connection_unavailable`）、`account.updated`。
 - **`NativeMessage` 关键字段**：
-  - `type`：`1` 文本、`3` 图片、`34` 语音、`43` 视频、`47` 表情、`48` 位置、`49` 应用消息（`appMessageType`：`5` 链接、`6` 文件、`8` 分享表情、`19` 合并转发、`57` 引用回复）、`10000` 系统提示。
+  - `type`：`1` 文本、`3` 图片、`34` 语音、`43` 视频、`47` 表情、`48` 位置、`49` 应用消息（`appMessageType`：`5` 链接、`6` 文件、`8` 分享表情、`19` 合并转发、`24` 微信笔记、`57` 引用回复）、`10000` 系统提示。
   - `mentions`：`{state: "known"|"unknown", userIds: string[], self: bool|null, all: bool|null}`——可直接判断群内是否 @ 机器人。
   - `quote`：`{serverId, type, state: "embedded"|"missing"|"unsupported"|"recalled", senderId?, senderName?, embeddedText?, embeddedImage?, embeddedSticker?}`——`state == "recalled"` 时自动剔除引用内容。
 - **`POST /v1/accounts/{a}/sends` 请求体形态**：
   - 文本 / 引用 / @：`{"kind":"text","threadId":"...","text":"...","quote":{"messageId":"..."},"mentions":{"userIds":["..."]}}`（普通文本上限 64 KiB，引用回复上限 16 KiB）。
+  - 群聊引用模式下，微信笔记等不支持引用的消息或无有效 `serverId` 的消息直接发普通文本，省略 `quote` 和 `mentions`。仅当首次提交被明确拒绝（HTTP 400 且错误码为 `unsupported_quote_type`）时，重新核验原消息和发送权限，用新幂等键提交一次普通文本。轮询失败或发送结果未知时不补发。
   - 媒体（图/文件/视频/语音）：`{"threadId":"...","kind":"image"|"file"|"video"|"voice","sourceId":"<upload_id>","imageQuality":"standard"}`。
   - 原生表情：`{"kind":"sticker","threadId":"...","source":{"kind":"saved"|"pack"|"prepared", ...}}`。
 

@@ -15,7 +15,7 @@ func TestBatchTarget(t *testing.T) {
 		case "/v1/accounts/a/groups/g@chatroom/members/u":
 			fmt.Fprint(w, `{"state":"present","groupId":"g@chatroom","member":{"id":"u"}}`)
 		case "/v1/accounts/a/messages/old":
-			fmt.Fprint(w, `{"id":"old","threadId":"g@chatroom","senderId":"u","serverId":"1","direction":"incoming"}`)
+			fmt.Fprint(w, `{"id":"old","threadId":"g@chatroom","senderId":"u","serverId":"1","type":1,"direction":"incoming"}`)
 		case "/v1/accounts/a/messages/new":
 			fmt.Fprint(w, `{"id":"new","threadId":"g@chatroom","senderId":"u","serverId":"2","direction":"incoming","recall":{}}`)
 		default:
@@ -30,6 +30,24 @@ func TestBatchTarget(t *testing.T) {
 	}
 	if _, err := a.GroupTarget(t.Context(), "a", "g@chatroom", "u", "plain", []string{"new"}); err == nil {
 		t.Fatal("plain reply to recalled message")
+	}
+}
+
+func TestTextQuoteTargets(t *testing.T) {
+	for _, typ := range []int{1, 3, 34, 42, 43, 47, 48} {
+		if !(nativeMessage{Type: typ, ServerID: "42"}).canQuote() {
+			t.Errorf("expected quotable type %d", typ)
+		}
+	}
+	for _, sub := range []int{1, 3, 4, 5, 6, 8, 19, 51, 57, 87} {
+		if !(nativeMessage{Type: 49, AppMessageType: sub, ServerID: "42"}).canQuote() {
+			t.Errorf("expected quotable app message %d", sub)
+		}
+	}
+	for _, id := range []string{"", "0", "01", "-1", "bad", "18446744073709551616"} {
+		if (nativeMessage{Type: 1, ServerID: id}).canQuote() {
+			t.Errorf("accepted invalid server ID %q", id)
+		}
 	}
 }
 

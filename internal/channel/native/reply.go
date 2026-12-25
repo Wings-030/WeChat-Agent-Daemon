@@ -38,12 +38,12 @@ func (a *Adapter) GroupTarget(ctx context.Context, account, chat, sender, mode s
 		if m.SenderID != sender {
 			continue
 		}
-		if mode == "plain" {
-			return req, nil
-		}
-		if mode == "quote" && m.ServerID != "" && m.ServerID != "0" {
-			req.QuoteMessageID = m.ID
-		} else {
+		switch mode {
+		case "quote":
+			if m.canQuote() {
+				req.QuoteMessageID = m.ID
+			}
+		case "mention":
 			req.MentionUserIDs = []string{sender}
 		}
 		return req, nil
