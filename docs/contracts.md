@@ -7,7 +7,8 @@
 ### 1.1 目录与权限
 
 - **单账号运行**：所有会话共用 `runtime.agy.gemini_dir`、`runtime.agy.app_data_dir` 和 `runtime.agy.cwd`，只保留一套 agy 登录与全局对话存储。`agy` 将凭据文件 `antigravity-oauth-token-unified` 与 `antigravity-oauth-token-unified-session` 存储在 `<gemini-dir>/<app-data-dir>/` 内部；新建空白目录需通过 `agy acp --gemini-dir <dir> --app-data-dir <name> --login` 完成登录。
-- **当轮权限**：启动参数统一为 `--include-default-customizations=true`，不使用 `--dangerously-skip-permissions`。Go 宿主在每次 `session/request_permission` 时按该轮已核验的发送者身份判断：配置的管理员 ID 放行未被硬黑名单禁止的能力，其他人默认拒绝、只放行白名单工具。身份不落盘，也不存在独立的权限档位或启动参数。
+- **当轮权限**：启动参数统一为 `--include-default-customizations=true`，不使用 `--dangerously-skip-permissions`。Go 宿主在每次 `session/request_permission` 时核验本轮发送者权限。全局禁止规则同时检查外层调用和被包装的工具。管理员可使用其余宿主能力，普通用户默认拒绝。身份不落盘。
+- **普通用户工具**：`execute` 仅接受 `mcp__wxagd__<工具名>` 或 `call_mcp_tool`（`ServerName=wxagd` 且有明确的 `ToolName`），并查询本轮 MCP 绑定的可用工具。MCP 执行时再次校验权限和目标。普通私聊和群聊可使用宿主工具 `search_web`，仍拒绝标记为 `execute`、`edit` 或 `delete` 的搜索请求。
 - **AppArmor 沙箱降级发现**：目标主机内核开启 `kernel.apparmor_restrict_unprivileged_userns = 1`，导致 `agy acp --sandbox` 终端沙箱不可用并自动降级。因此普通会话严禁依赖 `--sandbox` 兜底，必须以 Go 宿主层 `session/request_permission` 默认拒绝为第一安全边界。
 
 - **`/reset` 缓存清理**：调用 `session/close`（若有活跃会话），并清理 `<gemini-dir>/<app-data-dir>/conversations/<sessionId>.db` 及 `<gemini-dir>/<app-data-dir>/brain/<sessionId>/`。
@@ -21,7 +22,7 @@
 | `session/load` | 使用原 `sessionId`、`cwd` 和当前进程的 `mcpServers` 恢复会话。 |
 | `session/set_model` | 传入 `sessionId` 与 `modelId`。 |
 | `session/prompt` | 传入 `sessionId` 和 `prompt` 数组，支持 `text`、`image` 与 `audio` 内容块。仅拼接 `agent_message_chunk` 正文，忽略思考片段，记录工具和用量事件。结束时读取 `stopReason` 与 `usage`。 |
-| `session/request_permission` | 用 `json.RawMessage` 原样回写请求 ID。按策略从服务端选项选择 `allow_once` 或 `reject_once` 对应的 `optionId`。 |
+| `session/request_permission` | 用 `json.RawMessage` 原样回写请求 ID。仅选择 `allow_once` 或 `reject_once` 对应的 `optionId`。缺少匹配的单次选项时返回 `cancelled`，防止授权或拒绝跨发言人生效。 |
 | `session/cancel`、`session/close` | 分别用于中断当前轮次和关闭会话。 |
 
 同一进程复用 MCP 地址，每轮更新发送者、权限、媒体目录和渠道能力，结束即撤权。进程重建后重新挂载。反向 RPC 的 ID 可能是字符串，拒绝响应示例如下。

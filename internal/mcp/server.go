@@ -224,7 +224,13 @@ func (s *Server) BindTurn(binding SessionBinding) runtime.BindMCP {
 			cancel()
 			return "", runtime.MCPServerSpec{}, nil, err
 		}
-		return token, runtime.MCPServerSpec{Name: "wxagd", URL: endpoint}, func() { cancel(); s.UnregisterSession(token) }, nil
+		server := runtime.MCPServerSpec{
+			Name: "wxagd", URL: endpoint,
+			CanUseTool: func(name string) bool {
+				return turn.Valid() && s.isToolPermitted(turn, name)
+			},
+		}
+		return token, server, func() { cancel(); s.UnregisterSession(token) }, nil
 	}
 }
 

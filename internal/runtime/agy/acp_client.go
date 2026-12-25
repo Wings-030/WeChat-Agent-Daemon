@@ -552,14 +552,11 @@ func (c *acpClient) handlePermissionRequest(rawID json.RawMessage, rawParams jso
 		allowed = c.permFn(context.Background(), params)
 	}
 
-	optionID := pickPermissionOption(params.Options, allowed)
-	resp := map[string]any{
-		"outcome": map[string]any{
-			"outcome":  "selected",
-			"optionId": optionID,
-		},
+	outcome := map[string]string{"outcome": "cancelled"}
+	if id := pickPermissionOption(params.Options, allowed); id != "" {
+		outcome = map[string]string{"outcome": "selected", "optionId": id}
 	}
-	resBytes, _ := json.Marshal(resp)
+	resBytes, _ := json.Marshal(map[string]any{"outcome": outcome})
 	if err := c.writeMessage(rpcWireMessage{JSONRPC: "2.0", ID: rawID, Result: resBytes}); err != nil {
 		c.logger.Warn("ACP permission response write failed")
 	}
@@ -646,20 +643,17 @@ func normalizeIDKey(raw json.RawMessage) string {
 }
 
 func pickPermissionOption(opts []PermissionOption, allowed bool) string {
+	// A persistent choice could outlive the sender in a shared group session.
+	kind := "reject_once"
 	if allowed {
-		for _, o := range opts {
-			if o.Kind == "allow_once" || o.Kind == "allow_always" {
-				return o.OptionID
-			}
-		}
-		return "allow"
+		kind = "allow_once"
 	}
 	for _, o := range opts {
-		if o.Kind == "reject_once" || o.Kind == "reject_always" {
+		if o.Kind == kind && o.OptionID != "" {
 			return o.OptionID
 		}
 	}
-	return "deny"
+	return ""
 }
 
 func encodeMCPServers(servers []runtime.MCPServerSpec) []map[string]any {

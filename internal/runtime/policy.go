@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -25,6 +26,7 @@ type PermissionRequest struct {
 	Engine          string
 	ToolName        string
 	ToolKind        string
+	CanUseMCPTool   func(string) bool
 	Args            map[string]any
 	MediaSandboxDir string
 }
@@ -98,36 +100,6 @@ var (
 		"shutdown_daemon":    {},
 		"wipe_data":          {},
 	}
-
-	publicMCPAllowlist = map[string]struct{}{
-		"schedule_create": {}, "schedule_list": {}, "schedule_delete": {}, "schedule_edit": {}, "schedule_pause": {}, "schedule_resume": {}, "schedule_history": {},
-		"wechat_list_stickers": {}, "wechat_list_sticker_packs": {}, "wechat_prepare_sticker": {},
-		"wechat_send_video":        {},
-		"wechat_send_media_batch":  {},
-		"wechat_send_contact_card": {},
-		"wechat_send_share":        {},
-		"wechat_group_note":        {},
-		"wechat_pat":               {},
-		"wechat_search_messages":   {},
-		"wechat_get_contact":       {},
-		"wechat_get_group":         {},
-		"wechat_group_members":     {},
-		"wechat_recall_message":    {},
-		"wechat_download_media":    {},
-		"wechat_get_chat":          {},
-		"wechat_send_voice":        {},
-		"wechat_send_text":         {},
-		"wechat_send_image":        {},
-		"wechat_send_file":         {},
-		"wechat_react_sticker":     {},
-		"wechat_send_sticker":      {},
-		"wechat_group_history":     {},
-		"wechat_list_messages":     {},
-		"wechat_get_message":       {},
-		"memory_search":            {},
-		"memory_save":              {},
-		"memory_forget":            {},
-	}
 )
 
 // PolicyEngine enforces two-profile access boundaries, global hard denylists,
@@ -184,40 +156,56 @@ func (p *PolicyEngine) Evaluate(ctx context.Context, req PermissionRequest) Perm
 }
 
 func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.SecurityConfig, patterns []string, now time.Time) PermissionDecision {
-	rawName, baseName := normalizeToolNames(req.ToolName)
-
-	// 1. Global hard denylist applies to every turn.
-	if isForbiddenHardDenylistTool(rawName, baseName) {
-		return PermissionDecision{Allowed: false, Reason: "hard_denylist_forbidden_tool"}
+	server, tool, mcp := mcpIdentity(req)
+	// Apply global restrictions to both the invocation and any wrapped tool.
+	for _, name := range []string{req.ToolName, tool} {
+		if isForbiddenHardDenylistTool(normalizeToolNames(name)) {
+			return PermissionDecision{Allowed: false, Reason: "hard_denylist_forbidden_tool"}
+		}
 	}
-
-	// The credential path denylist applies to every turn.
-	for _, val := range extractArgStrings(req.Args) {
+	values := extractArgStrings(req.Args)
+	if req.ToolName == "call_mcp_tool" {
+		// agy may serialize the inner argument object as a JSON string.
+		if raw, ok := req.Args["Arguments"].(string); ok {
+			var args map[string]any
+			if json.Unmarshal([]byte(raw), &args) == nil {
+				values = append(values, extractArgStrings(args)...)
+			}
+		}
+	}
+	for _, val := range values {
 		if IsCredentialPath(val, patterns) {
 			return PermissionDecision{Allowed: false, Reason: "hard_denylist_credential_path"}
 		}
 	}
-	// 2. The administrator ID allows all non-denylisted capabilities in any chat.
+	// The administrator ID allows all non-denylisted capabilities in any chat.
 	if req.Admin {
 		return PermissionDecision{Allowed: true, Reason: "admin_allow"}
 	}
 
-	// agy reports MCP calls as execute. Only allow named wxagd interactions
-	// whose handlers enforce the current chat and delivery policy.
+	// Only explicitly identified wxagd calls may cross the execute boundary.
 	kind := strings.ToLower(strings.TrimSpace(req.ToolKind))
-	if req.Channel == "native" && req.Engine == "agy" && kind != "edit" && kind != "delete" {
-		switch tool := interactionTool(req); tool {
-		case "wechat_pat", "wechat_list_stickers", "wechat_list_sticker_packs", "wechat_send_sticker", "wechat_react_sticker":
-			return PermissionDecision{Allowed: true, Reason: "public_allow_" + tool}
-		}
+	if kind == "edit" || kind == "delete" {
+		return PermissionDecision{Allowed: false, Reason: "public_forbidden_kind"}
 	}
-	// 3. Everyone else enforces strict default-deny.
-	switch kind {
-	case "execute", "edit", "delete":
+	if mcp {
+		if req.Engine != "agy" || server != "wxagd" || tool == "" {
+			return PermissionDecision{Allowed: false, Reason: "public_invalid_mcp_source"}
+		}
+		if req.CanUseMCPTool == nil {
+			return PermissionDecision{Allowed: false, Reason: "mcp_unbound"}
+		}
+		if !req.CanUseMCPTool(tool) {
+			return PermissionDecision{Allowed: false, Reason: "public_mcp_not_permitted"}
+		}
+		return PermissionDecision{Allowed: true, Reason: "public_allow_mcp_tool"}
+	}
+	if kind == "execute" {
 		return PermissionDecision{Allowed: false, Reason: "public_forbidden_kind"}
 	}
 
-	switch baseName {
+	// Host tools must match in full. A namespaced suffix is not a host tool.
+	switch req.ToolName {
 	case "search_web":
 		return PermissionDecision{Allowed: true, Reason: "public_allow_search_web"}
 
@@ -242,10 +230,10 @@ func (p *PolicyEngine) evaluateInternal(req PermissionRequest, sec config.Securi
 		return PermissionDecision{Allowed: true, Reason: "public_allow_media_sandbox_read"}
 	}
 
-	if _, ok := publicMCPAllowlist[baseName]; ok {
+	// Older clients can use bare MCP names for non-execute requests.
+	if req.Engine == "agy" && req.CanUseMCPTool != nil && req.CanUseMCPTool(req.ToolName) {
 		return PermissionDecision{Allowed: true, Reason: "public_allow_mcp_tool"}
 	}
-
 	return PermissionDecision{Allowed: false, Reason: "public_default_deny"}
 }
 
@@ -269,22 +257,29 @@ func (p *PolicyEngine) recordDecision(ctx context.Context, req PermissionRequest
 	})
 }
 
-func interactionTool(req PermissionRequest) string {
+// mcpIdentity reads only protocol fields. Display titles and command arguments
+// cannot establish a tool's origin.
+func mcpIdentity(req PermissionRequest) (server, tool string, mcp bool) {
+	if name, ok := strings.CutPrefix(req.ToolName, "mcp__"); ok {
+		server, tool, _ = strings.Cut(name, "__")
+		return server, tool, true
+	}
 	if req.ToolName != "call_mcp_tool" {
-		return strings.TrimPrefix(req.ToolName, "mcp__wxagd__")
+		return "", "", false
 	}
 	// Some ACP versions keep the JSON quotes around string arguments.
 	field := func(key string) string {
 		value, _ := req.Args[key].(string)
-		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
-			return value[1 : len(value)-1]
+		if strings.HasPrefix(value, `"`) {
+			var decoded string
+			if json.Unmarshal([]byte(value), &decoded) != nil {
+				return ""
+			}
+			return decoded
 		}
 		return value
 	}
-	if field("ServerName") != "wxagd" {
-		return ""
-	}
-	return field("ToolName")
+	return field("ServerName"), field("ToolName"), true
 }
 
 func normalizeToolNames(toolName string) (full string, base string) {

@@ -173,6 +173,11 @@ func TestGroupAdminTurnContext(t *testing.T) {
 		t.Fatal("queued admin survived revocation")
 	}
 	shared := e.chatSystem(cfg, "native", false, true)
+	for _, system := range []string{shared, e.chatSystem(cfg, "native", false, false), e.chatSystem(cfg, "weixinoc", false, false)} {
+		if strings.Count(system, "Use search_web") != 1 {
+			t.Fatal("missing or duplicated search guidance", system)
+		}
+	}
 	if !strings.Contains(shared, "follow-ups (+)") || strings.Contains(e.chatSystem(cfg, "native", false, false), "follow-ups (+)") {
 		t.Fatal(shared)
 	}

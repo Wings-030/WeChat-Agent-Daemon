@@ -65,6 +65,7 @@ func TestPolicyEngineIdentityDenylistSandboxAndRateLimit(t *testing.T) {
 	// 2. Public sessions allow search_web and approved MCP tools.
 	for _, name := range []string{"search_web", "mcp__wxagd__wechat_send_text", "memory_search"} {
 		dec := engine.Evaluate(ctx, PermissionRequest{
+			CanUseMCPTool:   func(tool string) bool { return tool == "wechat_send_text" || tool == "memory_search" },
 			TurnPermissions: TurnPermissions{Channel: "native", SenderID: "friend1", Admin: false},
 			ChatID:          "friend1",
 			Engine:          "agy",
@@ -213,17 +214,18 @@ func TestAuditNeverIncludesNestedSecrets(t *testing.T) {
 	}
 }
 
-func TestInteractionPermission(t *testing.T) {
+func TestBoundMCPPermission(t *testing.T) {
 	p := NewPolicyEngine(config.Default().Security, nil)
-	req := PermissionRequest{TurnPermissions: TurnPermissions{Channel: "native"}, Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool"}
+	req := PermissionRequest{
+		TurnPermissions: TurnPermissions{Channel: "native"}, Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool",
+		CanUseMCPTool: func(name string) bool { return name == "wechat_pat" || name == "wechat_send_text" },
+	}
 	for _, tc := range []struct {
 		server, tool string
 		allow        bool
 	}{
-		{"wxagd", "wechat_list_stickers", true}, {"wxagd", "wechat_list_sticker_packs", true},
-		{"wxagd", "wechat_send_sticker", true}, {"wxagd", "wechat_react_sticker", true},
-		{"other", "wechat_send_sticker", false}, {"wxagd", "wechat_prepare_sticker", false},
-		{"wxagd", "wechat_pat", true}, {`"wxagd"`, `"wechat_pat"`, true}, {"other", "wechat_pat", false}, {"wxagd", "wechat_send_text", false}, {"", "", false},
+		{"wxagd", "wechat_pat", true}, {`"wxagd"`, `"wechat_pat"`, true}, {"other", "wechat_pat", false}, {"wxagd", "wechat_send_text", true}, {"", "", false},
+		{"wxagd", "wechat_contacts", false}, {"wxagd", "search_web", false}, {"wxagd", "other__wechat_pat", false},
 	} {
 		req.Args = map[string]any{"ServerName": tc.server, "ToolName": tc.tool, "Arguments": "{}"}
 		if d := p.Evaluate(t.Context(), req); d.Allowed != tc.allow {
@@ -234,9 +236,63 @@ func TestInteractionPermission(t *testing.T) {
 	if !p.Evaluate(t.Context(), req).Allowed {
 		t.Fatal("direct pat denied")
 	}
-	req.ToolName = "run_command"
 	req.Args = map[string]any{"ServerName": "wxagd", "ToolName": "wechat_pat"}
-	if p.Evaluate(t.Context(), req).Allowed {
-		t.Fatal("command allowed")
+	for _, tc := range []struct{ name, kind, reason string }{
+		{"run_command", "execute", "public_forbidden_kind"},
+		{"wechat_pat", "execute", "public_forbidden_kind"},
+		{"mcp__other__wechat_pat", "fetch", "public_invalid_mcp_source"},
+		{"mcp__wxagd__wechat_contacts", "execute", "public_mcp_not_permitted"},
+		{"mcp__wxagd__wechat_pat", "edit", "public_forbidden_kind"},
+		{"call_mcp_tool", "delete", "public_forbidden_kind"},
+	} {
+		req.ToolName, req.ToolKind = tc.name, tc.kind
+		if d := p.Evaluate(t.Context(), req); d.Allowed || d.Reason != tc.reason {
+			t.Fatal(tc, d)
+		}
+	}
+	req.ToolKind, req.CanUseMCPTool = "execute", nil
+	if d := p.Evaluate(t.Context(), req); d.Allowed || d.Reason != "mcp_unbound" {
+		t.Fatal(d)
+	}
+}
+
+func TestWrappedMCPHardDenials(t *testing.T) {
+	p := NewPolicyEngine(config.Default().Security, nil)
+	for _, admin := range []bool{false, true} {
+		for _, tc := range []struct{ name, args, reason string }{
+			{`"wechat_open_red_packet"`, "{}", "hard_denylist_forbidden_tool"},
+			{"daemon_shutdown", "{}", "hard_denylist_forbidden_tool"},
+			{"wechat_send_file", `{"path":"/opt/wechat-native/token.json"}`, "hard_denylist_credential_path"},
+		} {
+			d := p.Evaluate(t.Context(), PermissionRequest{
+				TurnPermissions: TurnPermissions{Admin: admin}, Engine: "agy", ToolKind: "execute", ToolName: "call_mcp_tool",
+				CanUseMCPTool: func(string) bool { return true },
+				Args:          map[string]any{"ServerName": "wxagd", "ToolName": tc.name, "Arguments": tc.args},
+			})
+			if d.Allowed || d.Reason != tc.reason {
+				t.Fatal(admin, tc.name, d)
+			}
+		}
+	}
+}
+
+func TestPublicWebSearch(t *testing.T) {
+	p := NewPolicyEngine(config.Default().Security, nil)
+	for _, ch := range []string{"native", "weixinoc"} {
+		for _, tc := range []struct {
+			name, kind string
+			allow      bool
+		}{
+			{"search_web", "fetch", true}, {"search_web", "search", true}, {"search_web", "", true},
+			{"search_web", "execute", false}, {"search_web", "edit", false}, {"search_web", "delete", false},
+			{"mcp__other__search_web", "fetch", false}, {"other/search_web", "fetch", false}, {"other:search_web", "fetch", false},
+		} {
+			d := p.Evaluate(t.Context(), PermissionRequest{
+				TurnPermissions: TurnPermissions{Channel: ch}, Engine: "agy", ToolName: tc.name, ToolKind: tc.kind,
+			})
+			if d.Allowed != tc.allow {
+				t.Fatal(ch, tc, d)
+			}
+		}
 	}
 }

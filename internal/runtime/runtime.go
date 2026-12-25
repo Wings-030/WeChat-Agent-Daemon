@@ -46,6 +46,8 @@ type MCPServerSpec struct {
 	Name    string
 	URL     string
 	Headers map[string]string
+	// CanUseTool checks the live turn binding locally. Never send it to ACP.
+	CanUseTool func(string) bool `json:"-"`
 }
 
 // ImageInput carries an inbound image attachment for multimodal turns.

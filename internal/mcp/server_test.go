@@ -357,6 +357,9 @@ func TestMCPImageBridgeAndScopedMemory(t *testing.T) {
 func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	s := NewServer(ServerOptions{})
 	binding := SessionBinding{TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: "first", Admin: false}, ChatID: "room"}
+	valid := true
+	binding.Valid = func() bool { return valid }
+	binding.Capabilities.SendText = true
 	token, endpoint, release, err := s.BindTurn(binding)("")
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +371,14 @@ func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	if _, _, _, err := s.BindTurn(binding)(token); err == nil {
 		t.Fatal("overlapping activation allowed")
 	}
+	if !endpoint.CanUseTool("wechat_send_text") {
+		t.Fatal("active tool denied")
+	}
+	valid = false
+	if endpoint.CanUseTool("wechat_send_text") {
+		t.Fatal("revoked tool allowed")
+	}
+	valid = true
 	release()
 	if _, ok := s.authenticate(req); ok {
 		t.Fatal("idle endpoint authorized")
@@ -379,7 +390,7 @@ func TestTurnBindingIsInactiveBetweenPrompts(t *testing.T) {
 	}
 	defer release()
 	got, ok := s.authenticate(req)
-	if next.URL != endpoint.URL || !ok || got.SenderID != "second" {
+	if next.URL != endpoint.URL || !ok || got.SenderID != "second" || endpoint.CanUseTool("wechat_send_text") || !next.CanUseTool("wechat_send_text") {
 		t.Fatal("warm endpoint lost its current sender")
 	}
 }
@@ -662,12 +673,53 @@ func catalogFixture() (*Server, Capabilities, TurnHooks) {
 	cfg.Admins.NativeIDs = []string{"owner"}
 	cfg.Access.DMMode = "open"
 	cfg.Peripherals.TTS.Enabled = true
-	s := &Server{gateway: &catalogGateway{}, state: &store.Store{}, memory: &memory.Store{}, config: func() *config.Config { return cfg }}
+	s := NewServer(ServerOptions{Gateway: &catalogGateway{}, State: &store.Store{}, Memory: &memory.Store{}, Config: func() *config.Config { return cfg }})
 	caps := DefaultP0Capabilities()
 	caps.SendVoice = true
 	valid := func() bool { return true }
 	hooks := TurnHooks{Admin: &AdminTurn{Write: "wechat_forward", Valid: valid}, Queue: func(context.Context, SendStickerRequest) error { return nil }, React: func(context.Context, Reaction) error { return nil }}
 	return s, caps, hooks
+}
+
+func TestPublicACPUsesBoundToolCatalog(t *testing.T) {
+	s, caps, hooks := catalogFixture()
+	policy := runtime.NewPolicyEngine(s.config().Security, nil)
+	for _, tc := range []struct{ channel, chat string }{
+		{"native", "peer"}, {"native", "g@chatroom"}, {"weixinoc", "peer"},
+	} {
+		t.Run(tc.channel+"/"+tc.chat, func(t *testing.T) {
+			group := strings.HasSuffix(tc.chat, "@chatroom")
+			b := SessionBinding{
+				TurnPermissions: runtime.TurnPermissions{Channel: tc.channel, SenderID: "peer"},
+				ChatID:          tc.chat, Capabilities: caps, Hooks: hooks, Valid: hooks.Admin.Valid,
+				Audience: &memory.Audience{Group: group, Window: memory.Window(tc.channel, "account", tc.chat)},
+			}
+			_, server, release, err := s.BindTurn(b)("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			check := func(name string, want bool) {
+				t.Helper()
+				req := runtime.PermissionRequest{
+					TurnPermissions: b.TurnPermissions, ChatID: b.ChatID, Engine: "agy", ToolKind: "execute",
+					ToolName: "mcp__wxagd__" + name, CanUseMCPTool: server.CanUseTool,
+				}
+				if d := policy.Evaluate(t.Context(), req); d.Allowed != want {
+					t.Fatalf("%s: %+v", name, d)
+				}
+			}
+			for _, tool := range s.listToolsForBinding(b) {
+				check(tool.Name, true)
+			}
+			check("wechat_get_contact", false)
+			check("wechat_list_chats", false)
+			check("wechat_prepare_sticker", tc.channel == "native")
+			check("wechat_group_history", group)
+			check("schedule_create", tc.channel == "native" && !group)
+			check("memory_search", true)
+		})
+	}
 }
 
 func TestToolCatalogBindings(t *testing.T) {

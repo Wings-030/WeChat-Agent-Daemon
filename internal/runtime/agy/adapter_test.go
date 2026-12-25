@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -202,53 +203,38 @@ func TestHelperACPServer(t *testing.T) {
 				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": stop}})
 				continue
 			}
-			if mode == "permission_check" {
-				// Send two permission requests with string IDs ("1", "2").
-				send(map[string]any{
-					"jsonrpc": "2.0",
-					"id":      "1",
-					"method":  "session/request_permission",
-					"params": map[string]any{
-						"sessionId": p.SessionID,
-						"toolCall": map[string]any{
-							"toolCallId": "call_1",
-							"name":       "run_command",
-							"kind":       "execute",
-							"args":       map[string]any{"CommandLine": "id"},
-						},
-						"options": []map[string]any{
-							{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
-							{"optionId": "deny-once", "name": "Deny", "kind": "reject_once"},
-						},
-					},
-				})
-				resp1Line, _ := reader.ReadBytes('\n')
-				var resp1 rpcWireMessage
-				_ = json.Unmarshal(resp1Line, &resp1)
-
-				send(map[string]any{
-					"jsonrpc": "2.0",
-					"id":      "2",
-					"method":  "session/request_permission",
-					"params": map[string]any{
-						"sessionId": p.SessionID,
-						"toolCall": map[string]any{
-							"toolCallId": "call_2",
-							"name":       "search_web",
-							"kind":       "fetch",
-							"args":       map[string]any{"query": "weather"},
-						},
-						"options": []map[string]any{
-							{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
-							{"optionId": "deny-once", "name": "Deny", "kind": "reject_once"},
-						},
-					},
-				})
-				resp2Line, _ := reader.ReadBytes('\n')
-				var resp2 rpcWireMessage
-				_ = json.Unmarshal(resp2Line, &resp2)
-
-				reply := fmt.Sprintf("r1=%s;r2=%s", string(resp1.Result), string(resp2.Result))
+			if mode == "permission_check" || mode == "group_permissions" {
+				calls := []PermissionToolCall{
+					{Name: "run_command", Kind: "execute", Args: map[string]any{"CommandLine": "id"}},
+					{Name: "search_web", Kind: "fetch", Args: map[string]any{"query": "weather"}},
+				}
+				if mode == "group_permissions" {
+					calls = append(calls,
+						PermissionToolCall{Name: "call_mcp_tool", Kind: "execute", Args: map[string]any{"ServerName": "wxagd", "ToolName": "wechat_send_text"}},
+						PermissionToolCall{Name: "mcp__wxagd__wechat_list_chats", Kind: "execute"},
+					)
+				}
+				var results []string
+				for i, call := range calls {
+					call.ToolCallID = fmt.Sprintf("call_%d", i+1)
+					id := fmt.Sprint(i + 1)
+					send(map[string]any{
+						"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+						"params": PermissionParams{SessionID: p.SessionID, ToolCall: call, Options: []PermissionOption{
+							{OptionID: "allow-always", Kind: "allow_always"},
+							{OptionID: "deny-always", Kind: "reject_always"},
+							{OptionID: "allow-once", Name: "Allow", Kind: "allow_once"},
+							{OptionID: "deny-once", Name: "Deny", Kind: "reject_once"},
+						}},
+					})
+					line, _ := reader.ReadBytes('\n')
+					var resp rpcWireMessage
+					if json.Unmarshal(line, &resp) != nil || string(resp.ID) != fmt.Sprintf("%q", id) {
+						t.Fatal("bad permission response ID")
+					}
+					results = append(results, string(resp.Result))
+				}
+				reply := strings.Join(results, ";")
 				send(map[string]any{
 					"jsonrpc": "2.0",
 					"method":  "session/update",
@@ -686,6 +672,11 @@ func TestAgyCLIArgsIsolationReuseLoadAndReset(t *testing.T) {
 }
 
 func TestAgyPermissionStringIDAndPolicyAudit(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		if id := pickPermissionOption([]PermissionOption{{Kind: "allow_always", OptionID: "a"}, {Kind: "reject_always", OptionID: "b"}}, allow); id != "" {
+			t.Fatal("persistent permission selected", id)
+		}
+	}
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg := newTestConfig(dir)
@@ -846,22 +837,34 @@ func TestGroupPermissionChangesWithoutChangingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: db, Policy: runtime.NewPolicyEngine(cfg.Security, db), CommandFactory: fakeCommandFactory("permission_check", "")})
+	a := NewAdapter(Options{Config: func() *config.Config { return cfg }, Store: db, Policy: runtime.NewPolicyEngine(cfg.Security, db), CommandFactory: fakeCommandFactory("group_permissions", "")})
 	defer a.Close()
+	server := mcp.NewServer(mcp.ServerOptions{})
 	var sid string
 	var process *managedProc
-	for _, sender := range []string{"friend", "owner", "other", "owner"} {
+	for _, sender := range []string{"friend", "owner", "other", "friend"} {
 		spec := runtime.SessionSpec{
 			TurnPermissions: runtime.TurnPermissions{Channel: "native", SenderID: sender, Admin: runtime.IsAdmin(cfg.Admins, "native", sender, true)},
 			ChatID:          "room@chatroom",
 			Valid:           func() bool { return true },
 		}
+		spec.BindMCP = server.BindTurn(mcp.SessionBinding{
+			TurnPermissions: spec.TurnPermissions, ChatID: spec.ChatID, Valid: spec.Valid,
+			Capabilities: mcp.Capabilities{SendText: sender != "other", ListChats: true},
+		})
 		result, err := a.RunTurn(t.Context(), spec, runtime.PromptInput{Text: "check"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(result.Text, "deny-once") != (sender != "owner") {
+		results := strings.Split(result.Text, ";")
+		want := []bool{spec.Admin, true, sender != "other", spec.Admin}
+		if len(results) != len(want) {
 			t.Fatal(sender, result.Text)
+		}
+		for i, allow := range want {
+			if strings.Contains(results[i], "allow-once") != allow || strings.Contains(results[i], "deny-once") == allow {
+				t.Fatal(sender, i, results[i])
+			}
 		}
 		stored, err := db.GetChatSession(t.Context(), spec.Channel, spec.ChatID)
 		if err != nil {

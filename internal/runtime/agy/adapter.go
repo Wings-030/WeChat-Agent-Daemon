@@ -30,12 +30,17 @@ type Options struct {
 	CommandFactory CommandFactory
 }
 
+type activeTurn struct {
+	runtime.SessionSpec
+	canUseMCPTool func(string) bool
+}
+
 type managedProc struct {
 	reused       bool
 	cursor       promptCursor
 	systemPrompt string
 	mcpKey       string
-	active       atomic.Pointer[runtime.SessionSpec]
+	active       atomic.Pointer[activeTurn]
 	client       *acpClient
 	sessionID    string
 	cwd          string
@@ -141,7 +146,7 @@ func (a *Adapter) RunTurn(
 	}
 	defer cancel()
 
-	turn := spec
+	turn := activeTurn{SessionSpec: spec}
 	turn.TraceID, turn.Purpose, turn.ModelID = call.trace, purpose, model
 	cwd := a.resolveCWD(cfg)
 	if err := os.MkdirAll(cwd, 0o750); err != nil {
@@ -174,6 +179,9 @@ func (a *Adapter) RunTurn(
 		}
 		defer release()
 		mp.mcpKey = key
+		if server.Name == "wxagd" {
+			turn.canUseMCPTool = server.CanUseTool
+		}
 		spec.MCPServers = append(spec.MCPServers, server)
 	}
 	mp.active.Store(&turn)
@@ -479,6 +487,7 @@ func (a *Adapter) startProcess(ctx context.Context, cfg *config.Config, cwd stri
 			Engine:          a.Name(),
 			ToolName:        params.ToolCall.Name,
 			ToolKind:        params.ToolCall.Kind,
+			CanUseMCPTool:   spec.canUseMCPTool,
 			Args:            params.ToolCall.Args,
 			MediaSandboxDir: spec.MediaSandboxDir,
 		})
