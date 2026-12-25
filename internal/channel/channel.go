@@ -26,6 +26,7 @@ const (
 	KindFile    MessageKind = "file"
 	KindVideo   MessageKind = "video"
 	KindSticker MessageKind = "sticker"
+	KindNote    MessageKind = "note"
 	KindPat     MessageKind = "pat"
 	KindOther   MessageKind = "other"
 )

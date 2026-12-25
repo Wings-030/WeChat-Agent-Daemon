@@ -7,6 +7,7 @@ import (
 	"time"
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/config"
+	"wechat-agent-daemon/internal/prompt"
 	"wechat-agent-daemon/internal/runtime"
 	"wechat-agent-daemon/internal/store"
 )
@@ -142,7 +143,8 @@ func TestMentionFollowUps(t *testing.T) {
 	e.HandleEvent(t.Context(), ev)
 	ev.MentionsSelf = false
 	ev.SenderID = "b"
-	ev.Text = "other"
+	ev.Kind = channel.KindNote
+	ev.Text = prompt.NotePreview("other", "")
 	ev.MessageID = "other"
 	e.HandleEvent(t.Context(), ev)
 	ev.SenderID = "a"
@@ -153,6 +155,9 @@ func TestMentionFollowUps(t *testing.T) {
 		ev.Attachments = []channel.MediaAttachment{{Kind: kind, LocalPath: "file"}}
 		e.HandleEvent(t.Context(), ev)
 	}
+	ev.Kind, ev.MessageID, ev.Attachments = channel.KindNote, "n", nil
+	ev.Text = prompt.NotePreview("行程", "第一天")
+	e.HandleEvent(t.Context(), ev)
 	d := e.debouncer
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -161,8 +166,13 @@ func TestMentionFollowUps(t *testing.T) {
 	}
 	for _, p := range d.pending {
 		items := p.batch.Items
-		if len(items) != 4 || !items[0].Mention || items[1].Text != "more" || items[2].Attachments[0].Kind != channel.KindImage || !items[3].FollowUp {
+		if len(items) != 5 || !items[0].Mention || items[1].Text != "more" || items[2].Attachments[0].Kind != channel.KindImage || !items[3].FollowUp || !items[4].FollowUp || items[4].Kind != channel.KindNote {
 			t.Fatal(items)
+		}
+		lines, _, _ := assembleBatchInput(p.batch)
+		timeline := groupTimeline(p.batch, lines, []store.ChatLog{{MessageID: "n", Content: ev.Text}}, cfg.Pipeline)
+		if !strings.Contains(timeline, "+a: [WeChat note") || strings.Count(timeline, "行程") != 1 || strings.Contains(timeline, "other") {
+			t.Fatal(timeline)
 		}
 	}
 }

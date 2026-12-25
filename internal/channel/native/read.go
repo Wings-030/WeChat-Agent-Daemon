@@ -12,6 +12,7 @@ import (
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/mcp"
+	"wechat-agent-daemon/internal/prompt"
 )
 
 type directoryEntry = mcp.DirectoryEntry
@@ -74,10 +75,13 @@ func (a *Adapter) messageAction(ctx context.Context, base string, r mcp.NativeRe
 		return nil, err
 	}
 	denied := &mcp.GatewayError{Code: "permission_denied"}
-	if msg.ID != r.ID || msg.ThreadID != r.Chat || msg.Recall != nil || !r.Valid() {
+	if msg.ID != r.ID || msg.ThreadID != r.Chat || msg.Deleted || msg.Recall != nil || !r.Valid() {
 		return nil, denied
 	}
 	if r.Tool == "wechat_download_media" {
+		if msg.kind() == channel.KindNote {
+			return nil, &mcp.GatewayError{Code: "unsupported"}
+		}
 		if a.sandbox == nil {
 			return nil, denied
 		}
@@ -149,7 +153,7 @@ func (a *Adapter) searchMessages(ctx context.Context, chatID string, limit int, 
 		if m.Deleted {
 			continue
 		}
-		if chatID == "" || m.ThreadID != chatID {
+		if chatID == "" || m.ThreadID != chatID || (m.AccountID != "" && m.AccountID != a.cfg.AccountID) {
 			return nil, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 		}
 		if m.Recall == nil {
@@ -165,7 +169,7 @@ func (a *Adapter) GetMessage(ctx context.Context, chatID, messageID string) (mcp
 	if err != nil {
 		return mcp.MessageSummary{}, err
 	}
-	if msg.Recall != nil || strings.TrimSpace(chatID) == "" || msg.ThreadID != chatID || msg.ID != messageID {
+	if msg.Deleted || msg.Recall != nil || strings.TrimSpace(chatID) == "" || msg.ThreadID != chatID || msg.ID != messageID {
 		return mcp.MessageSummary{}, &mcp.GatewayError{Code: "permission_denied", Message: "message unavailable"}
 	}
 	return msg.toSummary(), nil
@@ -230,6 +234,8 @@ type nativeMessage struct {
 	AppMessageType int       `json:"appMessageType"`
 	Summary        *struct {
 		Kind        string `json:"kind"`
+		Title       string `json:"title"`
+		Excerpt     string `json:"excerpt"`
 		FromID      string `json:"fromId"`
 		PattedID    string `json:"pattedId"`
 		TargetsSelf bool   `json:"targetsSelf"`
@@ -258,8 +264,23 @@ type nativeMessage struct {
 }
 
 func (m nativeMessage) resolvedText() string {
-	if m.Recall != nil {
+	if m.Deleted || m.Recall != nil {
 		return ""
+	}
+	if m.kind() == channel.KindNote {
+		// Native renders the same preview in body. Never append it to the
+		// structured fields or expose raw app message content as note text.
+		if s := m.Summary; s != nil && s.Kind == "note" {
+			title, excerpt := strings.TrimSpace(s.Title), strings.TrimSpace(s.Excerpt)
+			if title != "" || excerpt != "" {
+				return prompt.NotePreview(title, excerpt)
+			}
+		}
+		body := strings.TrimSpace(m.Body)
+		if body == "" {
+			body = strings.TrimSpace(m.Text)
+		}
+		return prompt.NotePreview("", strings.TrimSpace(strings.TrimPrefix(body, "[Note]")))
 	}
 	if m.Body != "" {
 		return m.Body
@@ -283,7 +304,7 @@ func (m nativeMessage) resolvedTime() time.Time {
 }
 
 // canQuote mirrors Native v4.10.1 quote_send.rs for text replies. The
-// normalized KindOther includes both quotable links and unquotable notes.
+// normalized KindOther includes both quotable links and unsupported app types.
 func (m nativeMessage) canQuote() bool {
 	id, err := strconv.ParseUint(m.ServerID, 10, 64)
 	if err != nil || id == 0 || strings.HasPrefix(m.ServerID, "0") {
@@ -317,6 +338,8 @@ func (m nativeMessage) kind() channel.MessageKind {
 		switch m.AppMessageType {
 		case 6:
 			return channel.KindFile
+		case 24:
+			return channel.KindNote
 		case 57:
 			return channel.KindText
 		case 62:

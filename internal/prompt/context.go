@@ -14,6 +14,8 @@ const (
 	Current                = ">"
 	FollowUp               = "+"
 	Sticker                = "[Sticker]"
+	notePreviewLabel       = "[WeChat note preview only. Full text and attachments unavailable.]"
+	notePreviewUnavailable = "[WeChat note preview unavailable]"
 	QuotedImage            = "[Quoted image]"
 	QuotedImageUnavailable = "[Quoted image unavailable]"
 	ImageUnavailable       = "[Image unavailable]"
@@ -45,6 +47,21 @@ func Voice(seconds int) string {
 func Image(path string) string      { return fmt.Sprintf(imagePath, path) }
 func File(path string) string       { return fmt.Sprintf(filePath, path) }
 func Attachment(kind string) string { return "[" + kind + "]" }
+
+func NotePreview(title, excerpt string) string {
+	if title == "" && excerpt == "" {
+		return notePreviewUnavailable
+	}
+	lines := []string{notePreviewLabel}
+	if title != "" {
+		lines = append(lines, title)
+	}
+	if excerpt != "" && excerpt != title {
+		lines = append(lines, excerpt)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func Quote(sender, text string) string {
 	if sender == "" {
 		return fmt.Sprintf(quoteOnly, text)
@@ -105,7 +122,7 @@ func ContextFormats() map[string]string {
 		"group":    Current + " " + FollowUp,
 		"memory":   memoryLine,
 		"quote":    strings.Join([]string{quoteOnly, quoteNamed, QuotedImage, QuotedImageUnavailable}, "\n"),
-		"media":    strings.Join([]string{Sticker, imagePath, ImageUnavailable, filePath, FileUnavailable, voiceLabel, voiceDuration, VoiceUnavailable, VoiceUnreadable, VoiceUnsupported}, "\n"),
+		"media":    strings.Join([]string{Sticker, notePreviewLabel, notePreviewUnavailable, imagePath, ImageUnavailable, filePath, FileUnavailable, voiceLabel, voiceDuration, VoiceUnavailable, VoiceUnreadable, VoiceUnsupported}, "\n"),
 	}
 }
 

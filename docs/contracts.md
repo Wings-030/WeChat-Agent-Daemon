@@ -97,6 +97,7 @@
   - `media.ready`、`job.updated`、`send.updated`、`account.connection`（`state: renewed|auth_required|connection_unavailable`）、`account.updated`。
 - **`NativeMessage` 关键字段**：
   - `type`：`1` 文本、`3` 图片、`34` 语音、`43` 视频、`47` 表情、`48` 位置、`49` 应用消息（`appMessageType`：`5` 链接、`6` 文件、`8` 分享表情、`19` 合并转发、`24` 微信笔记、`57` 引用回复）、`10000` 系统提示。
+  - 微信笔记（`49/24`）映射为 `note`。入站消息和 MCP 消息查询优先使用 `summary.kind=note` 的 `title` 与 `excerpt`，缺失时使用上游文本预览。模型可见的文本标明预览范围。当前接口不提供全文或内嵌附件，`wechat_download_media` 对笔记返回 `unsupported`。
   - `mentions`：`{state: "known"|"unknown", userIds: string[], self: bool|null, all: bool|null}`——可直接判断群内是否 @ 机器人。
   - `quote`：`{serverId, type, state: "embedded"|"missing"|"unsupported"|"recalled", senderId?, senderName?, embeddedText?, embeddedImage?, embeddedSticker?}`——`state == "recalled"` 时自动剔除引用内容。
 - **`POST /v1/accounts/{a}/sends` 请求体形态**：

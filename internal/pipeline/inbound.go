@@ -214,12 +214,15 @@ func (e *Engine) handleInboundMessage(ctx context.Context, ev channel.InboundEve
 		})
 	}
 	// Only an active mention by this sender can accept unaddressed follow-ups.
-	if ev.IsGroup && ev.SenderID != "" && !ev.MentionsSelf && (ev.Kind == channel.KindText || ev.Kind == channel.KindImage || ev.Kind == channel.KindFile) {
-		item.FollowUp = true
-		if enqueue() {
-			return
+	if ev.IsGroup && ev.SenderID != "" && !ev.MentionsSelf {
+		switch ev.Kind {
+		case channel.KindText, channel.KindImage, channel.KindFile, channel.KindNote:
+			item.FollowUp = true
+			if enqueue() {
+				return
+			}
+			item.FollowUp = false
 		}
-		item.FollowUp = false
 	}
 	trig := e.acl.CheckAdmission(cfg, ev, admin)
 	if !trig.Allowed {
