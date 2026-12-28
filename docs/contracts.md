@@ -147,6 +147,8 @@
 | `ilink/bot/getconfig` | `POST` | 是 | 15s | Body `{"ilink_user_id":"<uid>","context_token":"<token>","base_info":{...}}` → 返回 `typing_ticket` |
 | `ilink/bot/sendtyping` | `POST` | 是 | 15s | Body `{"ilink_user_id":"<uid>","typing_ticket":"<ticket>","status":1\|2,"base_info":{...}}`（`1`=正在输入，`2`=取消） |
 
+`sendmessage` 回执中的非零 `ret` 或 `errcode` 优先判为拒绝。仅含正整数 `message_id`（uint64 数字或十进制字符串）的回执也能确认发送，优先使用服务端 ID。兼容仅返回零状态码的旧回执，此时沿用 `client_id`。请求失败、空回执或缺少有效确认时停止后续气泡，不自动重发。
+
 ### 3.3 消息项类型与 CDN 媒体加解密
 
 - **`item_list[].type` 常量**：

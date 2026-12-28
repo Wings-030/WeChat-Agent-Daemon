@@ -248,7 +248,7 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	}
 }
 
-func TestOCRejectsAmbiguousResponses(t *testing.T) {
+func TestOCSendReceipts(t *testing.T) {
 	db, err := store.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -257,13 +257,39 @@ func TestOCRejectsAmbiguousResponses(t *testing.T) {
 	if err = db.SaveContextToken(t.Context(), channelName, "bot", "peer", "context"); err != nil {
 		t.Fatal(err)
 	}
-	for _, body := range []string{"{}", "null", "{", `{"ret":0,"errcode":3}`} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+	for _, tc := range []struct {
+		body, wantID, wantError string
+	}{
+		{`{"message_id":18446744073709551615}`, "18446744073709551615", ""},
+		{`{"message_id":"9223372036854775809"}`, "9223372036854775809", ""},
+		{`{"message_id":42,"ret":0}`, "42", ""},
+		{`{"ret":0}`, "", ""},
+		{`{"errcode":0}`, "", ""},
+		{`{"ret":0,"errcode":3}`, "", "weixinoc_err_3"},
+		{`{"message_id":42,"ret":-1}`, "", "weixinoc_err_-1"},
+		{`{"message_id":42,"errcode":-14}`, "", "weixinoc_err_-14"},
+		{`{"message_id":0}`, "", "send_unconfirmed"},
+		{`{"message_id":18446744073709551616}`, "", "send_unconfirmed"},
+		{`{"message_id":-1}`, "", "send_unconfirmed"},
+		{`{"message_id":1.5}`, "", "send_unconfirmed"},
+		{`{"message_id":"bad"}`, "", "send_unconfirmed"},
+		{`{"message_id":null}`, "", "send_unconfirmed"},
+		{"{}", "", "send_unconfirmed"},
+		{"null", "", "send_unconfirmed"},
+		{"{", "", "send_unconfirmed"},
+		{"", "", "send_unconfirmed"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, tc.body) }))
 		a := New(Options{Store: db, Config: config.WeixinOCChannelConfig{BaseURL: srv.URL, BotID: "bot"}})
-		_, err := a.SendText(t.Context(), mcp.SendTextRequest{ChatID: "peer", Text: "test"})
+		res, err := a.SendText(t.Context(), mcp.SendTextRequest{ChatID: "peer", Text: "test"})
 		srv.Close()
-		if err == nil {
-			t.Fatalf("accepted %q", body)
+		if tc.wantError != "" {
+			var gateway *mcp.GatewayError
+			if !errors.As(err, &gateway) || gateway.Code != tc.wantError || gateway.Retryable || res.Check() == nil {
+				t.Fatalf("response %q: result=%+v err=%v, want %s", tc.body, res, err, tc.wantError)
+			}
+		} else if err != nil || res.Status != "sent" || res.MessageID == "" || (tc.wantID != "" && res.MessageID != tc.wantID) {
+			t.Fatalf("response %q: result=%+v err=%v, want success with ID %q", tc.body, res, err, tc.wantID)
 		}
 	}
 }

@@ -2,12 +2,17 @@ package pipeline
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 	"wechat-agent-daemon/internal/channel"
+	"wechat-agent-daemon/internal/channel/weixinoc"
 	"wechat-agent-daemon/internal/config"
 	"wechat-agent-daemon/internal/mcp"
 	"wechat-agent-daemon/internal/memory"
@@ -74,6 +79,59 @@ func TestDeliveryOrder(t *testing.T) {
 		if hooks.Queue(ctx, req) == nil {
 			t.Fatal("queue after finish")
 		}
+	}
+}
+
+func TestWeixinOCBubbleReceipts(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, second       string
+		attempts, recorded int
+	}{
+		{"server IDs", `{"message_id":"9223372036854775809"}`, 3, 3},
+		{"unknown stops without retry", `{}`, 2, 1},
+		{"rejection stops without retry", `{"message_id":123,"ret":-1}`, 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := store.Open(ctx, ":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.SaveContextToken(ctx, "weixinoc", "bot", "chat", "token"); err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/ilink/bot/sendmessage" {
+					t.Errorf("unexpected request to %s", r.URL.Path)
+				}
+				if calls.Add(1) == 2 {
+					_, _ = io.WriteString(w, tc.second)
+					return
+				}
+				_, _ = io.WriteString(w, `{"message_id":18446744073709551615}`)
+			}))
+			defer srv.Close()
+			e := &Engine{channels: channel.NewRegistry(), store: db}
+			e.channels.Register(weixinoc.New(weixinoc.Options{Store: db, Config: config.WeixinOCChannelConfig{BaseURL: srv.URL, BotID: "bot"}}))
+			spec := &runtime.SessionSpec{TurnPermissions: runtime.TurnPermissions{Channel: "weixinoc"}, ChatID: "chat"}
+			d := e.newDelivery(ctx, spec, "bot", func() bool { return true }, &mcp.TurnHooks{})
+			want := []string{"欸？", "没有变少吧！", "后面还有一句。"}
+			_, err = d.finish(ctx, runtime.TurnResult{Text: strings.Join(want, "")}, config.PipelineConfig{}, true)
+			if (err != nil) != (tc.recorded < len(want)) || int(calls.Load()) != tc.attempts {
+				t.Fatalf("attempts=%d, err=%v", calls.Load(), err)
+			}
+			rows, err := db.TargetHistory(ctx, "weixinoc", "bot", "chat", time.Time{}, 10)
+			if err != nil || len(rows) != tc.recorded {
+				t.Fatalf("recorded %d, err=%v", len(rows), err)
+			}
+			for i, row := range rows {
+				if row.Content != want[i] {
+					t.Fatalf("recorded %q, want %q", row.Content, want[i])
+				}
+			}
+		})
 	}
 }
 

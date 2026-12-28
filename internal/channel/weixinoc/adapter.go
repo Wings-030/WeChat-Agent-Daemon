@@ -349,13 +349,20 @@ func (a *Adapter) sendItems(ctx context.Context, peerID string, items []map[stri
 	}
 	raw, err := a.doPostJSON(ctx, a.httpClient, "/ilink/bot/sendmessage", payload)
 	var resp struct {
-		Ret     *int `json:"ret"`
-		ErrCode *int `json:"errcode"`
+		Ret       *int        `json:"ret"`
+		ErrCode   *int        `json:"errcode"`
+		MessageID json.Number `json:"message_id"`
 	}
-	if err != nil || json.Unmarshal(raw, &resp) != nil || (resp.Ret == nil && resp.ErrCode == nil) {
-		a.logger.Warn("weixinoc send not confirmed", "client_id", clientID)
+	unknown := func(reason string) (mcp.SendResult, error) {
+		a.logger.Warn("weixinoc send not confirmed", "client_id", clientID, "reason", reason)
 		res := mcp.SendResult{MessageID: clientID, Status: "unknown"}
 		return res, res.Check()
+	}
+	if err != nil {
+		return unknown("request_failed")
+	}
+	if json.Unmarshal(raw, &resp) != nil {
+		return unknown("invalid_response")
 	}
 	code := 0
 	if resp.Ret != nil {
@@ -370,6 +377,18 @@ func (a *Adapter) sendItems(ctx context.Context, peerID string, items []map[stri
 			Message:   "渠道拒绝发送",
 			Retryable: false,
 		}
+	}
+	// iLink can acknowledge a send with only a uint64 message_id, quoted or bare.
+	// Explicit errors above take precedence even when the ID is present.
+	if resp.MessageID != "" {
+		id, err := strconv.ParseUint(resp.MessageID.String(), 10, 64)
+		if err != nil || id == 0 {
+			return unknown("invalid_message_id")
+		}
+		return mcp.SendResult{MessageID: resp.MessageID.String(), Status: "sent"}, nil
+	}
+	if resp.Ret == nil && resp.ErrCode == nil {
+		return unknown("missing_receipt")
 	}
 	return mcp.SendResult{MessageID: clientID, Status: "sent"}, nil
 }
