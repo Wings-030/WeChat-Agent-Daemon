@@ -36,7 +36,7 @@ func TestNativeDiscoverAndLoginBeforeEnable(t *testing.T) {
 		case "/v1/accounts/one/auth/login":
 			logins.Add(1)
 			var req struct{ ForceQR, AllowQR bool }
-			if json.NewDecoder(r.Body).Decode(&req) != nil || req.ForceQR || !req.AllowQR {
+			if json.NewDecoder(r.Body).Decode(&req) != nil || !req.ForceQR || !req.AllowQR {
 				t.Error("wrong login strategy")
 			}
 			io.WriteString(w, `{"id":"op","state":"queued"}`)
@@ -83,12 +83,14 @@ func TestNativeDiscoverAndLoginBeforeEnable(t *testing.T) {
 	signedIn.Store(false)
 	call(s.handleNativeAccount, "GET", "account", "", 200, `"selected":""`)
 	call(s.handleNativeQRStart, "POST", "qr", "", 409, "请刷新")
+	call(s.handleNativeQRStart, "POST", "qr?account=one", "", 200, "queued")
+	call(s.handleNativeQRPoll, "GET", "qr/op?account=one", "", 200, `"qrPngBase64":"cG5n"`)
 	empty.Store(true)
 	call(s.handleNativeQRStart, "POST", "qr?create=1", "", 200, "queued")
 	call(s.handleNativeQRPoll, "GET", "qr/op?account=one", "", 200, `"qrPngBase64":"cG5n"`)
 	signedIn.Store(true)
 	call(s.handleNativeQRPoll, "GET", "qr/op?account=one", "", 200, "succeeded")
-	if mgr.Get().Channels.Native.Enabled || logins.Load() != 1 {
+	if mgr.Get().Channels.Native.Enabled || logins.Load() != 2 {
 		t.Fatal("login must not start replies")
 	}
 	call(s.handleNativeToggle, "POST", "toggle", `{"account":"one","enabled":true}`, 200, "true")

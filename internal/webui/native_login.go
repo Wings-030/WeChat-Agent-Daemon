@@ -118,7 +118,8 @@ func (s *Server) handleNativeQRStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.AccountID = account.ID
-	sess, err := native.New(native.Options{Config: c}).StartQRLogin(r.Context(), false)
+	// Saved-device login can fail without falling back to the requested QR code.
+	sess, err := native.New(native.Options{Config: c}).StartQRLogin(r.Context(), true)
 	if err != nil {
 		writeJSONError(w, 502, "无法发起登录，请检查 Agent WeChat 登录权限")
 		return
