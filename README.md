@@ -24,6 +24,15 @@
   <a href="#troubleshooting-and-maintenance">Troubleshooting</a>
 </p>
 
+> [!CAUTION]
+> **⚠️ Urgent Ban Risk Warning, Meow! Pause the Native (Friends & Groups) Channel — Never Sign In with Real WeChat Accounts! 🐱**
+>
+> Between **2026-12-27 19:34 and 19:39 (UTC+8)**, the upstream [Agent WeChat (`thisnick/agent-wechat`)](https://github.com/thisnick/agent-wechat/issues/1610) client powering our Native channel was hit by a coordinated cross-version server-side sweep from WeChat (hardcoded protocol fingerprints + ignored anti-cheat probes), causing forced logouts and **72-hour QR desktop-login restrictions** — even one-time logins, zero-message accounts, and custom device names aren't safe! 😾
+>
+> - **Never sign in to the Native channel with any real or important WeChat account, meow!** If you're already running it, disable the Native channel in the console and stop the `wx` daemon right away — **no auto-reconnecting, repeated QR scans**, or Android emulators during a restriction window! 🐾
+> - Just wanna explore the console? Run **[Local Preview](#try-it-in-30-seconds-local-preview)** instead — zero WeChat sign-in, completely risk-free, meow~
+> - Only need a personal DM assistant? **Weixin OC** uses a separate protocol and **does not depend on `agent-wechat`**, so it's unaffected by this sweep and safe to enable on its own! ✨
+
 ---
 
 ## Preview
@@ -107,7 +116,7 @@ Ready to adopt `wxagd` on your Linux server? Follow these 4 easy steps! No Go on
 
 Use **one regular (non-root) Linux user** for everything below. Make sure you have:
 - `systemd --user` support, `git`, `flock`, **Go 1.27.4+**, and **Antigravity CLI** (`agy` in `$PATH`)
-- [Agent WeChat (`wx`)](https://thisnick.github.io/agent-wechat/start/install/) for friends & groups — on first use, run `wx daemon install` (skip if already running)
+- ~~[Agent WeChat (`wx`)](https://thisnick.github.io/agent-wechat/start/install/) for friends & groups — on first use, run `wx daemon install` (skip if already running)~~ *(⚠️ **Not recommended right now**: due to upstream sweep [#1610](https://github.com/thisnick/agent-wechat/issues/1610), do not sign in to `wx` / the Native channel with a real WeChat account — skip this step and use **Weixin OC** instead.)*
 
 ### 2. Sign in to `agy`
 

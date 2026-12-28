@@ -24,6 +24,15 @@
   <a href="#运维与故障排查">运维排查</a>
 </p>
 
+> [!CAUTION]
+> **⚠️ 紧急风控警告喵！请立刻暂停 Native（好友与群聊）渠道，千万别拿真实微信号登录！🐱**
+>
+> 2026-12-27 19:34–19:39（UTC+8），Native 渠道依赖的上游 [Agent WeChat（`thisnick/agent-wechat`）](https://github.com/thisnick/agent-wechat/issues/1610) 遭到微信服务端跨版本同步拉网风控（协议层硬编码指纹 + 忽略反作弊探针），触发强制登出并**限制扫码登录其他设备 72 小时**——哪怕只登过一次、没发过消息，甚至改过设备名都逃不掉哦！😾
+>
+> - **绝对不要拿主力号或重要微信号登录 Native 渠道喵！** 已经在跑的小伙伴快到控制台关掉 Native 渠道、顺手把 `wx` 进程停掉，**千万别反复扫码或自动重连**，限制期内也别碰模拟器！🐾
+> - 想先逛逛控制台的话，直接跑 **[30 秒本地预览](#30-秒本地预览零依赖云吸一口喵)** 就好，完全不碰微信，零风险放心吸猫～
+> - 只需要私聊 AI 助手的话，**Weixin OC** 渠道走独立协议、**不依赖 `agent-wechat`**，不受这次上游风控影响，可以只单独开启它喵！✨
+
 ---
 
 ## 效果预览
@@ -107,7 +116,7 @@ go run ./cmd/wxagd -preview
 
 全程请使用**同一个普通 Linux 用户**操作，服务器需要准备好：
 - 支持 `systemd --user` 用户服务，装好 `git`、`flock`、**Go 1.27.4+** 和 **Antigravity CLI**（终端能直接跑 `agy`）
-- 要接微信好友和群聊，先按 [Agent WeChat 安装指南](https://thisnick.github.io/agent-wechat/start/install/) 装好 `wx`；首次使用跑一下 `wx daemon install`（已经在跑就跳过）
+- ~~要接微信好友和群聊，先按 [Agent WeChat 安装指南](https://thisnick.github.io/agent-wechat/start/install/) 装好 `wx`；首次使用跑一下 `wx daemon install`（已经在跑就跳过）~~ *(⚠️ **暂不建议安装**：受上游 [#1610](https://github.com/thisnick/agent-wechat/issues/1610) 风控影响，现阶段请勿在真实微信号上登录 `wx` / Native 渠道，可先跳过此步，仅使用 **Weixin OC** 渠道。)*
 
 ### 2. 登录 AI 账号
 
