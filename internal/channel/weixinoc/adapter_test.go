@@ -13,6 +13,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -245,6 +247,167 @@ func TestWeixinOCPollCDNDownloadSendAndSessionTimeoutMinus14(t *testing.T) {
 	defer mu.Unlock()
 	if len(sentBodies) != 2 || len(uploadedBytes) == 0 {
 		t.Fatalf("expected 2 sendmessage calls and encrypted CDN upload, got sends=%d uploadLen=%d", len(sentBodies), len(uploadedBytes))
+	}
+}
+
+func TestOCDeferredImageDownloads(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	image := []byte("\x89PNG\r\n\x1a\nimage-data")
+	encrypted, err := encryptAES128ECB(image, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := media.NewSandbox(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, full, param string
+		plain             bool
+		calls             int32
+	}{
+		{"prefer signed URL", "/signed", "unused", false, 1},
+		{"plain image", "/plain", "", true, 1},
+		{"expired URL", "/expired", "a+b/c=", false, 2},
+		{"untrusted URL", "https://example.invalid/download", "a+b/c=", false, 1},
+		{"temporary failure", "/transient", "", false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+					t.Error("unexpected authenticated or non-GET download")
+				}
+				switch r.URL.Path {
+				case "/c2c/signed":
+				case "/c2c/plain":
+					_, _ = w.Write(image)
+					return
+				case "/c2c/expired":
+					w.WriteHeader(http.StatusForbidden)
+					return
+				case "/c2c/transient":
+					if n == 1 {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+				case "/c2c/download":
+					if r.URL.Query().Get("encrypted_query_param") != "a+b/c=" {
+						t.Error("unexpected fallback")
+					}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				_, _ = w.Write(encrypted)
+			}))
+			defer srv.Close()
+			base := srv.URL + "/c2c"
+			full := tc.full
+			if strings.HasPrefix(full, "/") {
+				full = base + full
+			}
+			a := New(Options{Sandbox: sb, DeferMedia: true, Config: config.WeixinOCChannelConfig{BotID: "bot", CDNBaseURL: base, BotToken: "secret"}})
+			var msg ocMessage
+			raw := `{"from_user_id":"peer","item_list":[{"type":2,"image_item":{"media":{"full_url":"` + full + `","encrypt_query_param":"` + tc.param + `"}}}]}`
+			if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.plain {
+				msg.ItemList[0].ImageItem.AESKey = hex.EncodeToString(key)
+			}
+			ev := a.convertMessage(t.Context(), msg)
+			if calls.Load() != 0 {
+				t.Fatal("fetched before admission")
+			}
+			a.ResolveMedia(t.Context(), &ev)
+			if calls.Load() != tc.calls || len(ev.Attachments) != 1 || ev.Attachments[0].MimeType != "image/png" {
+				t.Fatalf("calls=%d attachments=%+v", calls.Load(), ev.Attachments)
+			}
+			data, err := os.ReadFile(ev.Attachments[0].LocalPath)
+			if err != nil || !bytes.Equal(data, image) {
+				t.Fatalf("unexpected image %q, err=%v", data, err)
+			}
+		})
+	}
+}
+
+func TestOCMediaFailures(t *testing.T) {
+	dir := t.TempDir()
+	sb, err := media.NewSandbox(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Block the channel directory to exercise sandbox write failures.
+	if err := os.WriteFile(filepath.Join(dir, channelName), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/forbidden", http.StatusFound)
+		case "/oversize":
+			w.Header().Set("Content-Length", strconv.Itoa(defaultMaxDownloadLen+1))
+		case "/busy":
+			http.Error(w, "private-body", http.StatusServiceUnavailable)
+		case "/slow":
+			<-r.Context().Done()
+		case "/broken":
+			_, _ = io.WriteString(w, "not an image")
+		case "/valid":
+			_, _ = io.WriteString(w, "\x89PNG\r\n\x1a\nimage-data")
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	a := New(Options{Sandbox: sb, Logger: logger, Config: config.WeixinOCChannelConfig{CDNBaseURL: srv.URL}})
+	if !a.trustedCDNURL("https://novac2c.cdn.weixin.qq.com/c2c/download?sig=abc") {
+		t.Fatal("rejected Weixin CDN")
+	}
+	for _, raw := range []string{"https://novac2c.cdn.weixin.qq.com.invalid/", "https://user@novac2c.cdn.weixin.qq.com/", "http://novac2c.cdn.weixin.qq.com/", "https://novac2c.cdn.weixin.qq.com:444/", "http://127.0.0.1/"} {
+		if a.trustedCDNURL(raw) {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	for _, tc := range []struct {
+		path, key, reason string
+		calls             int32
+	}{
+		{"/redirect", "", "http_302", 1},
+		{"/oversize", "", "too_large", 1},
+		{"/busy", "", "http_503", 2},
+		{"/slow", "", "timeout", 1},
+		{"/broken", "", "invalid_plain_image", 1},
+		{"/broken", "private-key", "invalid_key", 1},
+		{"/broken", "0123456789abcdef0123456789abcdef", "decrypt_failed", 1},
+		{"/valid", "", "save_failed", 1},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			logs.Reset()
+			calls.Store(0)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			ref := &ocMediaRef{FullURL: srv.URL + tc.path + "?sig=private-token"}
+			att := a.downloadCDNMedia(ctx, "private-chat", channel.KindImage, ref, tc.key, ".jpg", 0)
+			if att.LocalPath != "" || att.DownloadErr != tc.reason || calls.Load() != tc.calls {
+				t.Fatalf("calls=%d, attachment=%+v", calls.Load(), att)
+			}
+			if !strings.Contains(logs.String(), "class="+tc.reason) || strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), srv.URL) || strings.Contains(logs.String(), dir) {
+				t.Fatalf("unsafe or missing diagnostic: %s", logs.String())
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls.Store(0)
+	att := a.downloadCDNMedia(ctx, "peer", channel.KindImage, &ocMediaRef{FullURL: srv.URL + "/busy"}, "", ".jpg", 0)
+	if calls.Load() != 0 || att.DownloadErr != "cancelled" {
+		t.Fatalf("cancelled download: calls=%d, err=%s", calls.Load(), att.DownloadErr)
 	}
 }
 

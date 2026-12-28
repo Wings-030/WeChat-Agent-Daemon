@@ -8,19 +8,23 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"wechat-agent-daemon/internal/channel"
 	"wechat-agent-daemon/internal/prompt"
 )
 
 type ocMediaRef struct {
+	FullURL           string `json:"full_url,omitempty"`
 	EncryptQueryParam string `json:"encrypt_query_param"`
 	AESKey            string `json:"aes_key"`
 	EncryptType       int    `json:"encrypt_type"`
@@ -167,7 +171,7 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 		switch item.Type {
 		case 2:
 			out.Kind = channel.KindImage
-			if !out.IsFromSelf && item.ImageItem != nil && item.ImageItem.Media != nil {
+			if !out.IsFromSelf && item.ImageItem != nil {
 				att := a.downloadCDNMedia(ctx, out.ChatID, channel.KindImage, item.ImageItem.Media, item.ImageItem.AESKey, ".jpg", 0)
 				out.Attachments = append(out.Attachments, att)
 			}
@@ -199,7 +203,107 @@ func (a *Adapter) ResolveMedia(ctx context.Context, out *channel.InboundEvent) {
 			}
 		}
 	}
+}
 
+// Only fetch provider URLs on the configured CDN or a Weixin CDN host.
+// A signed URL is untrusted input and must never redirect to another service.
+func (a *Adapter) trustedCDNURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" && (u.Port() == "" || u.Port() == "443") &&
+		strings.HasSuffix(strings.ToLower(u.Hostname()), ".cdn.weixin.qq.com") {
+		return true
+	}
+	base, err := url.Parse(a.cdnBaseURL)
+	return err == nil && u.Scheme == base.Scheme && strings.EqualFold(u.Host, base.Host) &&
+		strings.HasPrefix(path.Clean(u.Path), strings.TrimRight(base.Path, "/")+"/")
+}
+
+// fetchCDN returns a log-safe reason and whether a second GET may help.
+// Never propagate raw transport errors: they can contain the signed URL.
+func (a *Adapter) fetchCDN(ctx context.Context, raw string, hasFallback bool) ([]byte, string, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, "invalid_url", false
+	}
+	client := http.Client{
+		Transport:     a.httpClient.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	transportFailure := func(err error) ([]byte, string, bool) {
+		if errors.Is(err, context.Canceled) {
+			return nil, "cancelled", false
+		}
+		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			return nil, "timeout", true
+		}
+		return nil, "network", true
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return transportFailure(err)
+	}
+	defer resp.Body.Close()
+	if code := resp.StatusCode; code != http.StatusOK {
+		return nil, fmt.Sprintf("http_%d", code), hasFallback || code == http.StatusRequestTimeout || code >= 500
+	}
+	if resp.ContentLength > defaultMaxDownloadLen {
+		return nil, "too_large", false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, defaultMaxDownloadLen+1))
+	if err != nil {
+		return transportFailure(err)
+	}
+	if len(data) > defaultMaxDownloadLen {
+		return nil, "too_large", false
+	}
+	if len(data) == 0 {
+		return nil, "empty_body", true
+	}
+	return data, "", false
+}
+
+func (a *Adapter) downloadCDNBytes(ctx context.Context, ref *ocMediaRef) ([]byte, string) {
+	var fallback string
+	if param := strings.TrimSpace(ref.EncryptQueryParam); param != "" {
+		fallback = a.cdnBaseURL + "/download?encrypted_query_param=" + url.QueryEscape(param)
+	}
+	target := strings.TrimSpace(ref.FullURL)
+	if !a.trustedCDNURL(target) {
+		if fallback == "" {
+			return nil, "missing_or_untrusted_url"
+		}
+		target = fallback
+	}
+
+	// Bound the entire download, including one fallback or transient retry.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	alternate := fallback != "" && fallback != target
+	first := ctx
+	if alternate {
+		var stop context.CancelFunc
+		first, stop = context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
+	}
+	data, reason, retry := a.fetchCDN(first, target, alternate)
+	if !retry || ctx.Err() != nil {
+		return data, reason
+	}
+	if alternate {
+		target = fallback
+	}
+	a.logger.Debug("weixinoc retrying media download", "reason", reason, "fallback", alternate)
+	if !sleepCtx(ctx, 250*time.Millisecond) {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, "timeout"
+		}
+		return nil, "cancelled"
+	}
+	data, reason, _ = a.fetchCDN(ctx, target, false)
+	return data, reason
 }
 
 func (a *Adapter) downloadCDNMedia(
@@ -211,56 +315,45 @@ func (a *Adapter) downloadCDNMedia(
 	ext string,
 	durationSec int,
 ) channel.MediaAttachment {
-	att := channel.MediaAttachment{
-		Kind:        kind,
-		DurationSec: durationSec,
+	att := channel.MediaAttachment{Kind: kind, DurationSec: durationSec}
+	fail := func(reason string) channel.MediaAttachment {
+		att.DownloadErr = reason
+		a.logger.Warn("weixinoc media download failed", "kind", kind, "class", reason)
+		return att
 	}
 	if a.sandbox == nil {
-		att.DownloadErr = "media sandbox not configured"
-		return att
+		return fail("missing_sandbox")
 	}
-	if ref == nil || strings.TrimSpace(ref.EncryptQueryParam) == "" {
-		att.DownloadErr = "missing encrypt_query_param"
-		return att
+	if ref == nil {
+		return fail("missing_media")
 	}
-
-	dlURL := fmt.Sprintf("%s/download?encrypted_query_param=%s",
-		a.cdnBaseURL, url.QueryEscape(ref.EncryptQueryParam))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
-	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
-	}
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		att.DownloadErr = fmt.Sprintf("cdn download HTTP %d", resp.StatusCode)
-		return att
-	}
-	cipherBytes, err := io.ReadAll(io.LimitReader(resp.Body, defaultMaxDownloadLen))
-	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
+	data, reason := a.downloadCDNBytes(ctx, ref)
+	if reason != "" {
+		return fail(reason)
 	}
 
-	key, err := parseInboundAESKey(overrideHexKey, ref.AESKey)
-	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
+	// iLink also serves unencrypted images. Never treat a failed decrypt as plaintext.
+	plain := data
+	if kind == channel.KindImage && overrideHexKey == "" && ref.AESKey == "" && ref.EncryptType == 0 {
+		if !strings.HasPrefix(http.DetectContentType(data), "image/") {
+			return fail("invalid_plain_image")
+		}
+	} else {
+		key, err := parseInboundAESKey(overrideHexKey, ref.AESKey)
+		if err != nil {
+			return fail("invalid_key")
+		}
+		plain, err = decryptAES128ECB(data, key)
+		if err != nil {
+			return fail("decrypt_failed")
+		}
 	}
-	plain, err := decryptAES128ECB(cipherBytes, key)
-	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
+	if kind == channel.KindImage {
+		att.MimeType = http.DetectContentType(plain)
 	}
 	saved, err := a.sandbox.SaveBytes(channelName, chatID, ext, plain)
 	if err != nil {
-		att.DownloadErr = err.Error()
-		return att
+		return fail("save_failed")
 	}
 	att.LocalPath = saved
 	return att

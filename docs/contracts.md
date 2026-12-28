@@ -160,7 +160,8 @@
 - **上传媒体类型（`getuploadurl.media_type`）**：`1` 图片、`2` 视频、`3` 文件。
 - **CDN 加解密规范（AES-128-ECB + PKCS7）**：
   - **出站上传**：生成 16 字节随机 AES 密钥（32 字符 hex）与 `filekey` → 明文做 PKCS7（16 字节块）填充并 AES-128-ECB 加密 → `POST` `Content-Type: application/octet-stream` 至 `upload_full_url`（若无则 `{cdn_base_url}/upload?encrypted_query_param={upload_param}&filekey={filekey}`）→ 从响应头 `x-encrypted-param` 取得下载句柄 → 发送消息时填入 `media: {"encrypt_query_param": "<x-encrypted-param>", "aes_key": "<base64(aes_key_hex)>", "encrypt_type": 1}`。
-  - **入站下载**：`GET {cdn_base_url}/download?encrypted_query_param={param}` → 解析 `aes_key`（Base64 解码后：16 字节直接作密钥；32 字节 ASCII hex 再 hex 解码得 16 字节）→ AES-128-ECB 解密并去除 PKCS7 填充。
+  - **入站下载**优先使用 `media.full_url`，仅接受配置的 CDN 路径下的地址或 HTTPS 的 `*.cdn.weixin.qq.com` 标准端口，不跟随重定向。备用请求为 `GET {cdn_base_url}/download?encrypted_query_param={param}`。每个附件最多下载 30 MiB，下载总时限为 60 秒，存在不同的备用地址时首次请求限时 30 秒。临时失败或切换备用地址时至多再发起一次 GET，不重试消息发送。
+  - **入站解密**优先使用图片的 `aeskey`，也可从 `media.aes_key` 的 Base64 解码结果读取 16 字节原始密钥或 32 字节十六进制文本，按 AES-128-ECB 解密并去除 PKCS7 填充。仅在图片未提供密钥且未标记加密时，按文件头识别明文图片。下载失败日志记录媒体类型和错误分类，省略签名地址、密钥和本地路径。
 - **运行约束**：
   - 必须持久化 `sync_buf` 与按用户维度的最新 `context_token`；缺少 `context_token` 时无法对该用户主动发消息。
   - **防抢拉约束**：渠道必须具备独立 `enabled` 开关，启用前严禁与其他客户端同时拉取同一账号的 `getupdates`。
